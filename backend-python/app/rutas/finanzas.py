@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.base_datos import obtener_bd
 from app.esquemas_finanzas import (
     AbonoCxcEntrada,
+    AbonoPagoItem,
     CasheaLiquidarEntrada,
     CierreMensualEntrada,
     CruceManualEntrada,
@@ -232,6 +233,7 @@ def _construir_filas_cxc_consolidadas(
     *,
     tipo: TipoCuentaPorCobrar | None = None,
     estado: EstadoCuentaPorCobrar | None = None,
+    sucursal_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """
     Devuelve las cuentas por cobrar garantizando:
@@ -251,12 +253,18 @@ def _construir_filas_cxc_consolidadas(
 
     filas_crudas = consulta.order_by(CuentaPorCobrar.id.desc()).all()
 
-    # Filtrar ventas anuladas o devueltas
+    # Filtrar ventas anuladas o devueltas (y sucursal si aplica)
     filas_validas = [
         c
         for c in filas_crudas
-        if c.venta is None
-        or c.venta.estado not in (EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value)
+        if (
+            c.venta is None
+            or c.venta.estado not in (EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value)
+        )
+        and (
+            sucursal_id is None
+            or (c.venta is not None and c.venta.sucursal_id == sucursal_id)
+        )
     ]
 
     # Agrupar por (tipo, venta_id) cuando tipo == CASHEA y venta_id no es None
@@ -328,11 +336,13 @@ def _construir_filas_cxc_consolidadas(
                 "cxc_ids": cxc_ids,
                 "venta_id": c.venta_id,
                 "numero_venta": v.numero_venta if v else None,
+                "sucursal_id": v.sucursal_id if v else None,
                 "sucursal": v.sucursal.nombre if v and v.sucursal else None,
                 "fecha_venta": v.fecha.isoformat() if v else None,
                 "tipo": c.tipo,
                 "cliente": c.cliente.nombre if c.cliente else "Cliente general",
                 "monto_original_usd": redondear_usd(monto_original_agg),
+                "monto_abonado_usd": redondear_usd(max(Decimal("0"), monto_original_agg - saldo_pendiente_agg)),
                 "saldo_pendiente_usd": redondear_usd(saldo_pendiente_agg),
                 "total_regular_usd": redondear_usd(total_reg),
                 "precio_regular_bs": redondear_usd(precio_reg_bs),
@@ -348,107 +358,225 @@ def _construir_filas_cxc_consolidadas(
     return resultado
 
 
+ROLES_COBROS_TIENDA = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.ENCARGADO,
+    RolUsuario.LIDER,
+    RolUsuario.ASESORA,
+)
+
+
 @enrutador.get("/cuentas-por-cobrar")
 def listar_cuentas_por_cobrar(
     tipo: TipoCuentaPorCobrar | None = Query(default=None),
     estado: EstadoCuentaPorCobrar | None = Query(default=None),
-    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_COBROS_TIENDA)),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
-    return _construir_filas_cxc_consolidadas(bd, tipo=tipo, estado=estado)
+    es_admin = usuario_actual.rol in (RolUsuario.DIRECCION.value, RolUsuario.ADMINISTRACION.value)
+    tipo_efectivo = tipo if es_admin else TipoCuentaPorCobrar.CLIENTE
+    sucursal_filtro = None if es_admin else usuario_actual.sucursal_id
+    return _construir_filas_cxc_consolidadas(
+        bd,
+        tipo=tipo_efectivo,
+        estado=estado,
+        sucursal_id=sucursal_filtro,
+    )
 
 
 @enrutador.post("/cuentas-por-cobrar/{cxc_id}/abono")
 def registrar_abono_cxc(
     cxc_id: int,
     datos: AbonoCxcEntrada,
-    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_COBROS_TIENDA)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     fecha_op = datos.fecha or obtener_fecha_hoy()
     verificar_mes_abierto(bd, fecha_op)
 
-    cxc = bd.query(CuentaPorCobrar).filter(CuentaPorCobrar.id == cxc_id).first()
+    cxc = (
+        bd.query(CuentaPorCobrar)
+        .options(joinedload(CuentaPorCobrar.venta))
+        .filter(CuentaPorCobrar.id == cxc_id)
+        .first()
+    )
     if cxc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cuenta por cobrar no encontrada.")
     if cxc.estado != EstadoCuentaPorCobrar.PENDIENTE.value:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Esta cuenta ya no está pendiente.")
 
-    inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_id).first()
-    if inst is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento no encontrado.")
+    es_admin = usuario_actual.rol in (RolUsuario.DIRECCION.value, RolUsuario.ADMINISTRACION.value)
+    if not es_admin:
+        if cxc.tipo != TipoCuentaPorCobrar.CLIENTE.value:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo Dirección o Administración pueden liquidar cuentas Cashea.",
+            )
+        if (
+            usuario_actual.sucursal_id is not None
+            and cxc.venta is not None
+            and cxc.venta.sucursal_id != usuario_actual.sucursal_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo puedes registrar abonos de notas emitidas en tu sucursal.",
+            )
 
-    tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == fecha_op).first()
-    if inst.moneda == MonedaInstrumento.BS.value and tasa is None:
+    # Normalizar pago único o multipagos
+    items_pago: list[AbonoPagoItem] = []
+    if datos.pagos and len(datos.pagos) > 0:
+        items_pago = list(datos.pagos)
+    elif datos.instrumento_id is not None and datos.monto_moneda_origen is not None:
+        items_pago = [
+            AbonoPagoItem(
+                instrumento_id=datos.instrumento_id,
+                monto_moneda_origen=datos.monto_moneda_origen,
+                referencia=datos.referencia,
+            )
+        ]
+    else:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No existe tasa del día para registrar abonos en bolívares.",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Debes indicar al menos un método de pago y un monto mayor a cero.",
         )
 
+    tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == fecha_op).first()
     tasa_bcv = tasa.tasa_bcv if tasa else Decimal("0")
     tasa_usdt = tasa.tasa_usdt if tasa else Decimal("0")
 
-    if inst.moneda == MonedaInstrumento.BS.value:
-        usd_nominal = (datos.monto_moneda_origen / tasa_bcv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        usd_real = (datos.monto_moneda_origen / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if tasa_usdt > 0 else usd_nominal
-    else:
-        usd_nominal = datos.monto_moneda_origen
-        usd_real = datos.monto_moneda_origen
+    total_usd_nominal = Decimal("0.00")
+    pagos_registrados: list[dict[str, Any]] = []
+    lineas_asiento_debe: list[dict[str, Any]] = []
+    referencias_usadas: list[str] = []
 
-    bd.add(
-        Pago(
-            venta_id=cxc.venta_id,
-            instrumento_id=inst.id,
-            fecha=fecha_op,
-            tipo_movimiento=TipoMovimientoPago.INGRESO.value,
-            tipo_documento=TipoDocumentoPago.ABONO.value,
-            monto_moneda_origen=datos.monto_moneda_origen,
-            moneda=inst.moneda,
-            tasa_bcv_dia=tasa_bcv,
-            tasa_usdt_dia=tasa_usdt,
-            usd_nominal=usd_nominal,
-            usd_real=usd_real,
-            cubre_promo_usd=usd_nominal,
-            referencia=datos.referencia.strip(),
-            estado_verificacion=(
-                EstadoVerificacionPago.PENDIENTE.value
-                if inst.requiere_verificacion
-                else EstadoVerificacionPago.CONFIRMADO.value
+    for item in items_pago:
+        inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == item.instrumento_id).first()
+        if inst is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Instrumento #{item.instrumento_id} no encontrado.",
+            )
+        nom_low = (inst.nombre or "").lower()
+        if "cuenta por cobrar" in nom_low or "cashea" in nom_low:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"No se puede registrar un abono usando el instrumento '{inst.nombre}'.",
+            )
+        if inst.moneda == MonedaInstrumento.BS.value and (tasa is None or tasa_bcv <= 0):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No existe tasa BCV del día para registrar abonos en bolívares.",
+            )
+
+        if inst.moneda == MonedaInstrumento.BS.value:
+            usd_nominal = (item.monto_moneda_origen / tasa_bcv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            usd_real = (
+                (item.monto_moneda_origen / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if tasa_usdt > 0
+                else usd_nominal
+            )
+        else:
+            usd_nominal = item.monto_moneda_origen.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            usd_real = usd_nominal
+
+        ref_limpia = (item.referencia or "").strip()
+        if ref_limpia:
+            referencias_usadas.append(ref_limpia)
+
+        bd.add(
+            Pago(
+                venta_id=cxc.venta_id,
+                instrumento_id=inst.id,
+                fecha=fecha_op,
+                tipo_movimiento=TipoMovimientoPago.INGRESO.value,
+                tipo_documento=TipoDocumentoPago.ABONO.value,
+                monto_moneda_origen=item.monto_moneda_origen,
+                moneda=inst.moneda,
+                tasa_bcv_dia=tasa_bcv,
+                tasa_usdt_dia=tasa_usdt,
+                usd_nominal=usd_nominal,
+                usd_real=usd_real,
+                cubre_promo_usd=usd_nominal,
+                referencia=ref_limpia,
+                estado_verificacion=(
+                    EstadoVerificacionPago.PENDIENTE.value
+                    if inst.requiere_verificacion
+                    else EstadoVerificacionPago.CONFIRMADO.value
+                ),
+            )
+        )
+        total_usd_nominal += usd_nominal
+        pagos_registrados.append(
+            {
+                "instrumento_id": inst.id,
+                "instrumento": inst.nombre,
+                "moneda": inst.moneda,
+                "monto_moneda_origen": redondear_usd(item.monto_moneda_origen),
+                "usd_nominal": redondear_usd(usd_nominal),
+                "referencia": ref_limpia,
+            }
+        )
+        lineas_asiento_debe.append(
+            {
+                "codigo_cuenta": "1.1.01",
+                "debe_usd": usd_nominal,
+                "descripcion": f"Abono por {inst.nombre}",
+            }
+        )
+
+    saldo_anterior = Decimal(cxc.saldo_pendiente_usd or 0)
+    if total_usd_nominal > saldo_anterior + Decimal("0.50"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"El total abonado (${total_usd_nominal:.2f}) excede el saldo pendiente "
+                f"(${saldo_anterior:.2f})."
             ),
         )
-    )
 
-    cxc.saldo_pendiente_usd = max(Decimal("0"), cxc.saldo_pendiente_usd - usd_nominal)
+    cxc.saldo_pendiente_usd = max(Decimal("0"), saldo_anterior - total_usd_nominal)
+    liquidada = False
     if cxc.saldo_pendiente_usd <= Decimal("0.50"):
         cxc.saldo_pendiente_usd = Decimal("0")
         cxc.estado = EstadoCuentaPorCobrar.PAGADA.value
+        liquidada = True
         venta = bd.query(Venta).filter(Venta.id == cxc.venta_id).first()
         if venta and venta.estado == EstadoVenta.CON_SALDO.value:
             venta.estado = EstadoVenta.CUADRADA.value
 
-    if usd_nominal > Decimal("0.00"):
+    if total_usd_nominal > Decimal("0.00"):
         from app.servicios.contabilidad_service import registrar_asiento
 
         cta_cxc = "1.1.03" if cxc.tipo == TipoCuentaPorCobrar.CASHEA.value else "1.1.02"
+        ref_asiento = " / ".join(referencias_usadas)[:110] if referencias_usadas else f"CXC-{cxc.id}"
         registrar_asiento(
             bd,
             fecha=fecha_op,
-            referencia=datos.referencia.strip() or f"CXC-{cxc.id}",
+            referencia=ref_asiento,
             modulo_origen="COBROS",
             entidad_id=cxc.id,
-            descripcion=f"Abono a cuenta por cobrar #{cxc.id} ({cxc.tipo})",
+            descripcion=(
+                f"Abono multipago ({len(pagos_registrados)} métodos) a cuenta por cobrar #{cxc.id} ({cxc.tipo})"
+                if len(pagos_registrados) > 1
+                else f"Abono a cuenta por cobrar #{cxc.id} ({cxc.tipo})"
+            ),
             lineas=[
-                {"codigo_cuenta": "1.1.01", "debe_usd": usd_nominal, "descripcion": f"Ingreso por {inst.nombre}"},
-                {"codigo_cuenta": cta_cxc, "haber_usd": usd_nominal, "descripcion": f"Cancelación CxC #{cxc.id}"},
+                *lineas_asiento_debe,
+                {"codigo_cuenta": cta_cxc, "haber_usd": total_usd_nominal, "descripcion": f"Cancelación CxC #{cxc.id}"},
             ],
-            creado_por_id=_usuario.id,
+            creado_por_id=usuario_actual.id,
         )
 
     bd.commit()
     return {
         "id": cxc.id,
+        "venta_id": cxc.venta_id,
         "saldo_pendiente_usd": redondear_usd(cxc.saldo_pendiente_usd),
+        "total_abonado_usd": redondear_usd(total_usd_nominal),
         "estado": cxc.estado,
+        "liquidada": liquidada,
+        "pagos_registrados": pagos_registrados,
     }
 
 
