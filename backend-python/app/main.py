@@ -131,6 +131,8 @@ def asegurar_columnas_compatibles() -> None:
             ("debe_cambiar_clave", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("recuperacion_token_hash", "VARCHAR(255) NULL"),
             ("recuperacion_expira_en", f"{tipo_ts_usr} NULL"),
+            ("google_sub", "VARCHAR(255) NULL"),
+            ("ultimo_acceso_en", f"{tipo_ts_usr} NULL"),
             ("equipo_venta_id", "INTEGER NULL"),
         ]
         for nombre_col, ddl_col in nuevas_usuarios:
@@ -139,6 +141,13 @@ def asegurar_columnas_compatibles() -> None:
                     conexion.execute(
                         text(f"ALTER TABLE usuarios ADD COLUMN {nombre_col} {ddl_col}")
                     )
+        with motor.begin() as conexion:
+            conexion.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_usuarios_google_sub "
+                    "ON usuarios (google_sub)"
+                )
+            )
         if motor.dialect.name == "postgresql":
             with motor.begin() as conexion:
                 conexion.execute(

@@ -1,15 +1,54 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Lock, Mail } from "lucide-react";
 import LogoTekio from "@/components/LogoTekio";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 
+const GOOGLE_CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "").trim();
+
+interface GoogleCredentialResponse {
+  credential?: string;
+}
+
+interface GoogleAccountsId {
+  initialize: (config: {
+    client_id: string;
+    callback: (resp: GoogleCredentialResponse) => void;
+    auto_select?: boolean;
+    cancel_on_tap_outside?: boolean;
+  }) => void;
+  renderButton: (
+    parent: HTMLElement,
+    options: {
+      theme?: "outline" | "filled_blue" | "filled_black";
+      size?: "large" | "medium" | "small";
+      text?: "signin_with" | "signup_with" | "continue_with" | "signin";
+      shape?: "rectangular" | "pill" | "circle" | "square";
+      logo_alignment?: "left" | "center";
+      width?: string | number;
+      locale?: string;
+    }
+  ) => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: GoogleAccountsId;
+      };
+    };
+  }
+}
+
 export default function PaginaLogin() {
-  const { usuario, cargandoSesion, iniciarSesion } = usarSesion();
+  const { usuario, cargandoSesion, iniciarSesion, iniciarSesionGoogle } = usarSesion();
   const router = useRouter();
+  const contenedorGoogleRef = useRef<HTMLDivElement | null>(null);
+  const [enviandoGoogle, setEnviandoGoogle] = useState(false);
 
   const [correo, setCorreo] = useState("");
   const [clave, setClave] = useState("");
@@ -84,6 +123,82 @@ export default function PaginaLogin() {
       router.replace("/dashboard/tasas");
     }
   }, [usuario, cargandoSesion, router]);
+
+  const manejarCredencialGoogle = useCallback(
+    async (resp: GoogleCredentialResponse) => {
+      const credencial = (resp?.credential || "").trim();
+      if (!credencial) {
+        setError("No se recibió la credencial de Google. Intenta nuevamente.");
+        return;
+      }
+      setError(null);
+      setEnviandoGoogle(true);
+      try {
+        await iniciarSesionGoogle(credencial);
+        router.replace("/dashboard/tasas");
+      } catch (err) {
+        if (err instanceof ErrorApi) {
+          setError(err.message);
+        } else {
+          setError("No se pudo validar el acceso con Google.");
+        }
+      } finally {
+        setEnviandoGoogle(false);
+      }
+    },
+    [iniciarSesionGoogle, router]
+  );
+
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID) return;
+
+    const inicializarBoton = () => {
+      const gsi = window.google?.accounts?.id;
+      const nodo = contenedorGoogleRef.current;
+      if (!gsi || !nodo) return;
+      gsi.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: (r) => {
+          void manejarCredencialGoogle(r);
+        },
+        auto_select: false,
+        cancel_on_tap_outside: true,
+      });
+      nodo.innerHTML = "";
+      gsi.renderButton(nodo, {
+        theme: "outline",
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        logo_alignment: "left",
+        width: 340,
+        locale: "es",
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      inicializarBoton();
+      return;
+    }
+
+    const existente = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]'
+    );
+    if (existente) {
+      existente.addEventListener("load", inicializarBoton);
+      return () => existente.removeEventListener("load", inicializarBoton);
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = inicializarBoton;
+    document.head.appendChild(script);
+    return () => {
+      script.onload = null;
+    };
+  }, [manejarCredencialGoogle]);
 
   const manejarEnvio = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -228,6 +343,31 @@ export default function PaginaLogin() {
               </button>
             </div>
           </form>
+
+          {GOOGLE_CLIENT_ID && (
+            <div className="space-y-3 pt-1">
+              <div className="relative flex items-center justify-center">
+                <div className="w-full border-t border-neutral-200" />
+                <span className="px-3 bg-white/90 text-[11px] font-semibold text-neutral-400 uppercase tracking-wider shrink-0">
+                  o
+                </span>
+                <div className="w-full border-t border-neutral-200" />
+              </div>
+              <div className="flex flex-col items-center gap-2">
+                <div
+                  ref={contenedorGoogleRef}
+                  className={`flex justify-center w-full min-h-[44px] ${
+                    enviandoGoogle ? "opacity-60 pointer-events-none" : ""
+                  }`}
+                />
+                {enviandoGoogle && (
+                  <p className="text-xs font-semibold text-[#E85A28]">
+                    Validando cuenta de Google...
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           {modalRec && (
             <div className="rounded-2xl border border-[#E85A28]/35 bg-[#FDF0EB]/70 p-4 space-y-3 text-xs">

@@ -82,6 +82,8 @@ class Usuario(Base):
     debe_cambiar_clave: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     recuperacion_token_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     recuperacion_expira_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
+    ultimo_acceso_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), nullable=True)
     equipo_venta_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -93,6 +95,10 @@ class Usuario(Base):
     @property
     def tiene_acceso_sistema(self) -> bool:
         return bool(self.tiene_acceso)
+
+    @property
+    def debe_cambiar_password(self) -> bool:
+        return bool(self.debe_cambiar_clave)
 
 
 class TasaDiaria(Base):

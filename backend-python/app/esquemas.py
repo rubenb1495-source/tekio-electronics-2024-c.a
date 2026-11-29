@@ -125,10 +125,13 @@ class UsuarioSalida(BaseModel):
     intentos_fallidos_login: int = 0
     cuenta_bloqueada: bool = False
     debe_cambiar_clave: bool = False
+    debe_cambiar_password: bool = False
     bloqueado_hasta: datetime | None = None
     bloqueado_en: datetime | None = None
+    google_sub: str | None = None
     activo: bool
     motivo_estado: str | None = None
+    ultimo_acceso_en: datetime | None = None
     creado_en: datetime
     sucursal: SucursalSalida | None = None
     acceso_compartir: AccesoTemporalSalida | None = None
@@ -136,7 +139,13 @@ class UsuarioSalida(BaseModel):
 
 class LoginSalida(BaseModel):
     token: str
+    access_token: str | None = None
+    token_type: str = "bearer"
     usuario: UsuarioSalida
+
+
+class GoogleLoginEntrada(BaseModel):
+    credential: str = Field(min_length=10)
 
 
 class UsuarioCrearEntrada(ModeloEntradaLimpio):
@@ -347,7 +356,7 @@ class TasasPaginadasSalida(BaseModel):
 # ---------------- Catálogo y Precios ----------------
 
 class ArticuloCrearEntrada(ModeloEntradaLimpio):
-    sku: str = Field(min_length=2, max_length=80)
+    sku: str | None = Field(default=None, max_length=80)
     descripcion: str = Field(min_length=2, max_length=255)
     tipo: TipoArticulo
     categoria: str = Field(default="General", min_length=1, max_length=100)
@@ -358,8 +367,13 @@ class ArticuloCrearEntrada(ModeloEntradaLimpio):
 
     @field_validator("sku")
     @classmethod
-    def validar_sku(cls, valor: str) -> str:
-        return normalizar_sku(valor)
+    def validar_sku(cls, valor: str | None) -> str | None:
+        if valor is None or not str(valor).strip():
+            return None
+        normalizado = normalizar_sku(valor)
+        if len(normalizado) < 2:
+            raise ValueError("El SKU debe tener al menos 2 caracteres.")
+        return normalizado
 
     @field_validator("descripcion", "categoria")
     @classmethod

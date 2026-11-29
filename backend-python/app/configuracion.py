@@ -51,6 +51,13 @@ class Configuracion(BaseSettings):
     # URL pública del frontend para enlaces de acceso compartible
     FRONTEND_URL: str = "https://tekio-admin-two.vercel.app"
 
+    # Google Identity Services / OAuth 2.0
+    GOOGLE_CLIENT_ID: str = ""
+
+    @property
+    def google_client_id_efectivo(self) -> str:
+        return (self.GOOGLE_CLIENT_ID or os.getenv("GOOGLE_CLIENT_ID", "")).strip()
+
     @property
     def url_frontend_efectiva(self) -> str:
         return (self.FRONTEND_URL.strip() or "https://tekio-admin-two.vercel.app").rstrip("/")

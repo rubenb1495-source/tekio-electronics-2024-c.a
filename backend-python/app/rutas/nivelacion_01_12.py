@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
 from app.core.permisos import Permiso, es_rol_admin, puede_ver_costos, require_permiso
+from app.esquemas import ModeloEntradaLimpio
 from app.modelos import RolUsuario, Sucursal, TasaDiaria, Usuario
 from app.modelos_admin_finanzas import AuditoriaSistema
 from app.modelos_finanzas import (
@@ -657,3 +658,65 @@ def balance_general_compat(
         "ecuacion_cuadrada": cuadrada,
         "diferencia": round(dif, 2),
     }
+
+
+# =============================================================================
+# 6. GENERACIÓN AUTOMÁTICA DE SKU PARA COMPONENTES / REPUESTOS / ACCESORIOS
+# =============================================================================
+
+
+class ComponenteCrearEntrada(ModeloEntradaLimpio):
+    sku: str | None = Field(default=None, max_length=80)
+    descripcion: str = Field(min_length=2, max_length=255)
+    tipo: str = Field(default="COMPONENTE", max_length=30)
+    categoria: str = Field(default="General", min_length=1, max_length=100)
+    precio_promo_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    precio_regular_fijo_usd: Decimal | None = Field(default=None, ge=0)
+    costo_referencia_usd: Decimal | None = Field(default=None, ge=0)
+
+
+@enrutador.get("/api/inventario/componentes/sugerir-sku")
+def sugerir_sku_componente(
+    descripcion: str = Query(..., min_length=1, max_length=255),
+    categoria: str | None = Query(default=None, max_length=100),
+    _usuario: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve en tiempo real el SKU sugerido y único a partir de la descripción y categoría."""
+    from app.utils.sku import construir_sku_base, generar_sku_desde_descripcion
+
+    sku_base = construir_sku_base(descripcion, categoria=categoria)
+    sku_sugerido = generar_sku_desde_descripcion(bd, descripcion, categoria=categoria)
+    return {
+        "sku_sugerido": sku_sugerido,
+        "sku_base": sku_base,
+        "es_correlativo": sku_sugerido != sku_base,
+    }
+
+
+@enrutador.post("/api/inventario/componentes", status_code=status.HTTP_201_CREATED)
+def crear_componente_inventario(
+    datos: ComponenteCrearEntrada,
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.GESTIONAR_CATALOGO)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Crea un componente, repuesto o accesorio en el catálogo con SKU opcional (autogenerado si viene vacío)."""
+    from app.esquemas import ArticuloCrearEntrada
+    from app.modelos import TipoArticulo
+    from app.rutas.catalogo import crear_articulo_catalogo
+
+    tipo_norm = (datos.tipo or "COMPONENTE").strip().upper()
+    if tipo_norm not in ("COMPONENTE", "ACCESORIO", "EQUIPO", "SERVICIO"):
+        tipo_norm = "COMPONENTE"
+
+    entrada = ArticuloCrearEntrada(
+        sku=datos.sku,
+        descripcion=datos.descripcion,
+        tipo=TipoArticulo(tipo_norm),
+        categoria=datos.categoria,
+        precio_promo_usd=datos.precio_promo_usd,
+        precio_regular_fijo_usd=datos.precio_regular_fijo_usd,
+        costo_referencia_usd=datos.costo_referencia_usd,
+    )
+    return crear_articulo_catalogo(datos=entrada, usuario_actual=usuario_actual, bd=bd)
+
