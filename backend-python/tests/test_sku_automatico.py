@@ -41,12 +41,14 @@ def cliente():
     if director is None:
         director = Usuario(
             nombre="Director SKU Test",
+            username="director_sku_test",
             correo="director@tekio.local",
-            password_hash=generar_hash_clave("Password123!"),
+            clave_hash=generar_hash_clave("Password123!"),
             rol=RolUsuario.DIRECCION.value,
             sucursal_id=suc.id if suc else None,
             activo=True,
-            debe_cambiar_password=False,
+            tiene_acceso=True,
+            debe_cambiar_clave=False,
         )
         bd.add(director)
         bd.commit()
@@ -193,7 +195,7 @@ def test_carga_masiva_xlsx_sin_sku_genera_codigos_unicos(cliente):
     buf.seek(0)
 
     r_prev = cliente.post(
-        "/api/apertura/preview?tipo=inventario_componentes",
+        "/api/finanzas/apertura/importar/inventario_componentes/preview",
         headers=headers,
         files={
             "archivo": (
@@ -205,8 +207,8 @@ def test_carga_masiva_xlsx_sin_sku_genera_codigos_unicos(cliente):
     )
     assert r_prev.status_code == 200, r_prev.text
     prev = r_prev.json()
-    assert prev["filas_validas"] == 3
-    assert prev["filas_con_error"] == 0
+    assert prev["validas"] == 3
+    assert prev["con_errores"] == 0
 
     skus_prev = [f["datos"]["sku"] for f in prev["filas"]]
     assert skus_prev[0] == "RAM-DDR4-8GB-KINGSTON"
@@ -216,9 +218,15 @@ def test_carga_masiva_xlsx_sin_sku_genera_codigos_unicos(cliente):
 
     # Confirmar carga y verificar que todos queden persistidos con SKU único en catálogo
     r_conf = cliente.post(
-        "/api/apertura/confirmar",
+        "/api/finanzas/apertura/importar/inventario_componentes/confirmar",
         headers=headers,
-        json={"tipo": "inventario_componentes", "filas": [f["datos"] for f in prev["filas"]]},
+        files={
+            "archivo": (
+                "03_Inventario_Componentes_Accesorios.xlsx",
+                buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
     )
     assert r_conf.status_code == 201, r_conf.text
 
