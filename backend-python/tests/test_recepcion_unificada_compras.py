@@ -77,10 +77,12 @@ def test_recepcion_unificada_uno_a_uno_y_masiva_xlsx_con_prorrateo_y_duplicados(
     r_tpl = cliente.get("/api/logistica/compras/plantilla-recepcion.xlsx", headers=cab_dir)
     assert r_tpl.status_code == 200, r_tpl.text
     wb_tpl = load_workbook(io.BytesIO(r_tpl.content))
-    headers_tpl = [wb_tpl.active.cell(row=2, column=c).value for c in range(1, 10)]
+    headers_tpl = [wb_tpl.active.cell(row=2, column=c).value for c in range(1, 12)]
     assert headers_tpl == [
         "serial",
+        "sku",
         "sku_o_modelo",
+        "categoria",
         "ram",
         "almacenamiento",
         "condicion_llegada",

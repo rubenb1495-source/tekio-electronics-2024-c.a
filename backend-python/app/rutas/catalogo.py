@@ -32,6 +32,7 @@ from app.modelos import (
 from app.core.permisos import Permiso, require_permiso, sanear_respuesta_costos
 from app.rutas.tasas import obtener_fecha_hoy
 from app.servicios.auditoria_service import registrar_auditoria
+from app.utils.sku import generar_sku_desde_descripcion
 from app.seguridad import (
     ROLES_ADMINISTRATIVOS,
     obtener_usuario_actual,
@@ -198,18 +199,27 @@ def crear_articulo_catalogo(
     usuario_actual: Usuario = Depends(require_permiso(Permiso.GESTIONAR_CATALOGO)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
-    existente = bd.query(CatalogoArticulo).filter(CatalogoArticulo.sku == datos.sku).first()
+    sku_final = (
+        datos.sku
+        if datos.sku
+        else generar_sku_desde_descripcion(
+            bd,
+            datos.descripcion,
+            categoria=datos.categoria,
+        )
+    )
+    existente = bd.query(CatalogoArticulo).filter(CatalogoArticulo.sku == sku_final).first()
     if existente is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"El SKU '{datos.sku}' ya existe en el catálogo. No se permiten duplicados.",
+            detail=f"El SKU '{sku_final}' ya existe en el catálogo. No se permiten duplicados.",
         )
 
     hoy = obtener_fecha_hoy()
     fecha_vigencia = datos.fecha_vigencia or hoy
 
     nuevo_articulo = CatalogoArticulo(
-        sku=datos.sku,
+        sku=sku_final,
         descripcion=datos.descripcion,
         tipo=datos.tipo.value,
         categoria=datos.categoria,

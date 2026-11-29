@@ -229,3 +229,116 @@ export function formatearPorcentaje(valor: number | null | undefined): string {
     maximumFractionDigits: 2,
   })}%`;
 }
+
+const CONECTORES_SKU = new Set([
+  "DE",
+  "DEL",
+  "LA",
+  "LAS",
+  "EL",
+  "LOS",
+  "PARA",
+  "CON",
+  "EN",
+  "Y",
+]);
+
+const PREFIJOS_CAT_SKU: Record<string, string> = {
+  RAM: "RAM",
+  MEMORIA: "RAM",
+  "MEMORIA RAM": "RAM",
+  SSD: "SSD",
+  DISCO: "SSD",
+  ALMACENAMIENTO: "SSD",
+  CARG: "CARG",
+  CARGADOR: "CARG",
+  CARGADORES: "CARG",
+  ADAPTADOR: "CARG",
+  BAT: "BAT",
+  BATERIA: "BAT",
+  BATERIAS: "BAT",
+  ACC: "ACC",
+  ACCESORIO: "ACC",
+  ACCESORIOS: "ACC",
+  REP: "REP",
+  REPUESTO: "REP",
+  REPUESTOS: "REP",
+  TEC: "TEC",
+  TECLADO: "TEC",
+  PANT: "PANT",
+  PANTALLA: "PANT",
+};
+
+const CATS_GENERICAS_SKU = new Set([
+  "",
+  "GENERAL",
+  "COMPONENTE",
+  "COMPONENTES",
+  "OTRO",
+  "OTROS",
+]);
+
+export function generarSkuDesdeDescripcionCliente(
+  descripcion: string,
+  categoria?: string | null,
+  maxLen = 32
+): string {
+  const limpiar = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toUpperCase();
+
+  let tokens = limpiar(descripcion || "")
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t && !CONECTORES_SKU.has(t));
+
+  let prefijo: string | null = null;
+  if (categoria) {
+    const normCat = limpiar(categoria)
+      .replace(/[^A-Z0-9 ]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!CATS_GENERICAS_SKU.has(normCat)) {
+      prefijo =
+        PREFIJOS_CAT_SKU[normCat] ||
+        PREFIJOS_CAT_SKU[normCat.split(" ")[0]] ||
+        normCat.split(" ")[0].slice(0, 6);
+    }
+  }
+
+  if (tokens.length >= 2 && tokens[0] === "MEMORIA" && tokens[1] === "RAM") {
+    tokens = tokens.slice(1);
+    if (!prefijo) prefijo = "RAM";
+  } else if (tokens.length > 0) {
+    if (tokens[0] === "BATERIA" || tokens[0] === "BATERIAS") {
+      tokens = ["BAT", ...tokens.slice(1)];
+      if (!prefijo) prefijo = "BAT";
+    } else if (tokens[0] === "CARGADOR" || tokens[0] === "CARGADORES") {
+      tokens = ["CARG", ...tokens.slice(1)];
+      if (!prefijo) prefijo = "CARG";
+    }
+  }
+
+  if (prefijo) {
+    if (tokens.length === 0) {
+      tokens = [prefijo];
+    } else if (tokens[0] === prefijo) {
+      // ok
+    } else if (PREFIJOS_CAT_SKU[tokens[0]] === prefijo) {
+      tokens[0] = prefijo;
+    } else {
+      tokens = [prefijo, ...tokens];
+    }
+  }
+
+  if (tokens.length === 0) return "";
+  let base = tokens.join("-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
+  if (base.length > maxLen) {
+    base = base.slice(0, maxLen).replace(/-+$/g, "");
+  }
+  return base;
+}
+

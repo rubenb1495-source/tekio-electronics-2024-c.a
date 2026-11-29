@@ -19,8 +19,10 @@ from sqlalchemy.orm import Session, joinedload
 from app.base_datos import obtener_bd
 from app.core.empresa import RAZON_SOCIAL, RIF
 from app.core.validacion import ModeloEntradaLimpio
+from app.esquemas import normalizar_sku
 from app.esquemas_logistica import normalizar_serial
-from app.modelos import CatalogoArticulo, Sucursal, Usuario
+from app.modelos import CatalogoArticulo, CatalogoPrecio, Sucursal, TipoArticulo, Usuario
+from app.utils.sku import generar_sku_desde_descripcion
 from app.modelos_logistica import (
     Compra,
     CompraComponente,
@@ -112,9 +114,14 @@ class EquipoRecepcionEntrada(ModeloEntradaLimpio):
 
 
 class ComponenteRecepcionEntrada(ModeloEntradaLimpio):
-    articulo_id: int
+    articulo_id: int | None = None
+    sku: str | None = Field(default=None, max_length=80)
+    descripcion: str | None = Field(default=None, max_length=255)
+    categoria: str = Field(default="REPUESTO", max_length=100)
+    tipo: Literal["COMPONENTE", "ACCESORIO"] = "COMPONENTE"
     cantidad: int = Field(gt=0)
     costo_unitario_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    precio_promo_usd: Decimal | None = Field(default=None, ge=0)
 
 
 class RecepcionCompraEntrada(ModeloEntradaLimpio):
@@ -210,7 +217,7 @@ def descargar_plantilla_recepcion_xlsx(
     font_banner = Font(bold=True, color="FFFFFF", size=11)
     font_hdr = Font(bold=True, color="191818", size=10)
 
-    ws.merge_cells("A1:I1")
+    ws.merge_cells("A1:K1")
     ws["A1"] = f"{RAZON_SOCIAL} (RIF {RIF}) — Plantilla Oficial de Recepción Masiva de Compras"
     ws["A1"].fill = fill_banner
     ws["A1"].font = font_banner
@@ -219,7 +226,9 @@ def descargar_plantilla_recepcion_xlsx(
 
     headers = [
         "serial",
+        "sku",
         "sku_o_modelo",
+        "categoria",
         "ram",
         "almacenamiento",
         "condicion_llegada",
@@ -236,13 +245,36 @@ def descargar_plantilla_recepcion_xlsx(
         c.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[2].height = 20
 
-    ws.append(["SN-EJEMPLO-001", "Lenovo ThinkPad T14", "16GB", "512GB SSD", "EXCELENTE", "SI", "Sin detalles", "POR_PREPARAR", 1])
-    ws.append(["SN-EJEMPLO-002", "Dell Latitude 5420", "8GB", "256GB SSD", "CON_DETALLES", "NO", "Rayón leve en tapa, sin cargador", "POR_PREPARAR", 1])
-    ws.append(["", "RAM-8GB-DDR4", "", "", "EXCELENTE", "NO", "Accesorio/Componente por cantidad", "LISTO", 5])
+    instrucciones = [
+        "Serial único (dejar vacío para componentes/accesorios)",
+        "Opcional: dejar vacío para generar automáticamente desde la descripción",
+        "Modelo del equipo o descripción del componente/accesorio",
+        "Laptop | RAM | SSD | CARGADOR | BATERIA | ACCESORIO | REPUESTO",
+        "Solo equipos (ej. 16GB)",
+        "Solo equipos (ej. 512GB SSD)",
+        "EXCELENTE | BUENO | CON_DETALLES | CON_FALLA",
+        "SI | NO",
+        "Detalles de llegada",
+        "POR_PREPARAR | EN_REVISION | HOSPITAL | LISTO",
+        "Entero >= 1",
+    ]
+    ws.append(instrucciones)
+    fill_inst = PatternFill(start_color="FDF0EB", end_color="FDF0EB", fill_type="solid")
+    font_inst = Font(italic=True, color="7A2E14", size=9)
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=3, column=col_idx)
+        c.fill = fill_inst
+        c.font = font_inst
+        c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    ws.row_dimensions[3].height = 26
 
-    for idx_col, col in enumerate(ws.iter_cols(min_row=2, max_row=5, min_col=1, max_col=len(headers)), start=1):
+    ws.append(["SN-EJEMPLO-001", "", "Lenovo ThinkPad T14", "Laptop", "16GB", "512GB SSD", "EXCELENTE", "SI", "Sin detalles", "POR_PREPARAR", 1])
+    ws.append(["SN-EJEMPLO-002", "", "Dell Latitude 5420", "Laptop", "8GB", "256GB SSD", "CON_DETALLES", "NO", "Rayón leve en tapa, sin cargador", "POR_PREPARAR", 1])
+    ws.append(["", "", "Memoria RAM DDR4 8GB Kingston", "RAM", "", "", "EXCELENTE", "NO", "Accesorio/Componente con SKU automático", "LISTO", 5])
+
+    for idx_col, col in enumerate(ws.iter_cols(min_row=2, max_row=6, min_col=1, max_col=len(headers)), start=1):
         max_len = max((len(str(cell.value or "")) for cell in col), default=12)
-        ws.column_dimensions[get_column_letter(idx_col)].width = min(max(max_len + 3, 14), 36)
+        ws.column_dimensions[get_column_letter(idx_col)].width = min(max(max_len + 3, 16), 38)
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -444,13 +476,87 @@ def _ejecutar_recepcion_compra_atomica(
             valor_total_equipos += primer_costo_eq
 
         componentes_recibidos = 0
+        componentes_detalle: list[dict[str, Any]] = []
         for comp_in in datos.componentes:
-            art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == comp_in.articulo_id).first()
-            if art is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Artículo/componente ID {comp_in.articulo_id} no encontrado.",
-                )
+            art: CatalogoArticulo | None = None
+            if comp_in.articulo_id is not None:
+                art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == comp_in.articulo_id).first()
+                if art is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Artículo/componente ID {comp_in.articulo_id} no encontrado.",
+                    )
+            else:
+                sku_raw = (comp_in.sku or "").strip()
+                desc_comp = (comp_in.descripcion or "").strip()
+                cat_comp = (comp_in.categoria or "REPUESTO").strip() or "REPUESTO"
+                if sku_raw:
+                    sku_norm = normalizar_sku(sku_raw)
+                    art = (
+                        bd.query(CatalogoArticulo)
+                        .filter(func.upper(CatalogoArticulo.sku) == sku_norm.upper())
+                        .first()
+                    )
+                    if art is None:
+                        if not desc_comp:
+                            raise HTTPException(
+                                status_code=status.HTTP_404_NOT_FOUND,
+                                detail=f"SKU '{sku_norm}' no existe en el catálogo y falta la descripción para crearlo.",
+                            )
+                        tipo_val = (
+                            TipoArticulo.ACCESORIO.value
+                            if comp_in.tipo == "ACCESORIO" or cat_comp.upper() == "ACCESORIO"
+                            else TipoArticulo.COMPONENTE.value
+                        )
+                        art = CatalogoArticulo(
+                            sku=sku_norm,
+                            descripcion=desc_comp,
+                            tipo=tipo_val,
+                            categoria=cat_comp,
+                            activo=True,
+                        )
+                        bd.add(art)
+                        bd.flush()
+                        bd.add(
+                            CatalogoPrecio(
+                                articulo_id=art.id,
+                                fecha_vigencia=hoy,
+                                costo_referencia_usd=_d2(comp_in.costo_unitario_usd),
+                                precio_promo_usd=_d2(comp_in.precio_promo_usd or comp_in.costo_unitario_usd),
+                                creado_por_id=usuario_actual.id,
+                            )
+                        )
+                else:
+                    if not desc_comp:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Cada componente nuevo debe incluir articulo_id o una descripción para generar su SKU automáticamente.",
+                        )
+                    sku_auto = generar_sku_desde_descripcion(bd, desc_comp, categoria=cat_comp)
+                    tipo_val = (
+                        TipoArticulo.ACCESORIO.value
+                        if comp_in.tipo == "ACCESORIO" or cat_comp.upper() == "ACCESORIO"
+                        else TipoArticulo.COMPONENTE.value
+                    )
+                    art = CatalogoArticulo(
+                        sku=sku_auto,
+                        descripcion=desc_comp,
+                        tipo=tipo_val,
+                        categoria=cat_comp,
+                        activo=True,
+                    )
+                    bd.add(art)
+                    bd.flush()
+                    bd.add(
+                        CatalogoPrecio(
+                            articulo_id=art.id,
+                            fecha_vigencia=hoy,
+                            costo_referencia_usd=_d2(comp_in.costo_unitario_usd),
+                            precio_promo_usd=_d2(comp_in.precio_promo_usd or comp_in.costo_unitario_usd),
+                            creado_por_id=usuario_actual.id,
+                        )
+                    )
+
             bd.add(
                 CompraComponente(
                     compra_id=compra.id,
@@ -475,6 +581,15 @@ def _ejecutar_recepcion_compra_atomica(
             )
             componentes_recibidos += comp_in.cantidad
             valor_total_componentes += _d2(comp_in.costo_unitario_usd) * Decimal(comp_in.cantidad)
+            componentes_detalle.append(
+                {
+                    "articulo_id": art.id,
+                    "sku": art.sku,
+                    "descripcion": art.descripcion,
+                    "categoria": art.categoria,
+                    "cantidad": comp_in.cantidad,
+                }
+            )
 
         # Actualizar estado de compra (RECIBIDA_PARCIAL vs RECIBIDA)
         total_eq_compra = len(compra.equipos or []) + len(equipos_creados)
@@ -571,6 +686,7 @@ def _ejecutar_recepcion_compra_atomica(
         "sucursal_destino": sucursal.nombre,
         "equipos_recibidos": len(equipos_creados),
         "componentes_recibidos": componentes_recibidos,
+        "componentes": componentes_detalle,
         "total_equipos_compra": total_eq_compra,
         "asiento_id": asiento_id,
         "equipos": [
@@ -651,6 +767,10 @@ def _leer_archivo_recepcion(contenido: bytes, nombre: str) -> list[dict[str, Any
     for row in todas[idx_h + 1 :]:
         if not any(c is not None and str(c).strip() for c in row):
             continue
+        primera_celda = str(row[0] or "").strip().lower()
+        segunda_celda = str(row[1] or "").strip().lower() if len(row) > 1 else ""
+        if primera_celda.startswith("serial único") or segunda_celda.startswith("opcional:"):
+            continue
         salida.append({headers[i]: (row[i] if i < len(row) else None) for i in range(len(headers))})
     return salida
 
@@ -690,6 +810,7 @@ async def preview_recepcion_masiva_compra(
 
     seriales_bd = {r[0].upper() for r in bd.query(Equipo.serial).all()}
     seriales_archivo: set[str] = set()
+    skus_generados_archivo: set[str] = set()
 
     filas_validacion: list[dict[str, Any]] = []
     validas = 0
@@ -698,7 +819,10 @@ async def preview_recepcion_masiva_compra(
     for idx, row in enumerate(filas_raw, start=1):
         errores: list[str] = []
         serial_crudo = str(row.get("serial") or "").strip()
-        sku_o_modelo = str(row.get("sku_o_modelo") or row.get("modelo") or row.get("sku") or "").strip()
+        sku_col = str(row.get("sku") or row.get("codigo") or "").strip()
+        desc_col = str(row.get("descripcion") or row.get("nombre") or "").strip()
+        sku_o_modelo = str(row.get("sku_o_modelo") or row.get("modelo") or desc_col or sku_col or "").strip()
+        categoria_col = str(row.get("categoria") or "").strip()
         ram = str(row.get("ram") or "").strip()
         almacenamiento = str(row.get("almacenamiento") or row.get("ssd") or "").strip()
         cond = str(row.get("condicion_llegada") or "BUENO").strip().upper() or "BUENO"
@@ -717,7 +841,10 @@ async def preview_recepcion_masiva_compra(
             errores.append(f"Estado inicial inválido '{estado_ini}' (usa POR_PREPARAR o HOSPITAL).")
             estado_ini = "POR_PREPARAR"
 
-        art_match = mapa_sku.get(sku_o_modelo.upper())
+        clave_lookup = (sku_col or sku_o_modelo).upper()
+        art_match = mapa_sku.get(clave_lookup) if clave_lookup else None
+        sku_sugerido = art_match.sku if art_match else ""
+        sku_auto = False
 
         if serial_crudo:
             sn = normalizar_serial(serial_crudo)
@@ -733,7 +860,24 @@ async def preview_recepcion_masiva_compra(
             sn = ""
             tipo_fila = "COMPONENTE"
             if art_match is None:
-                errores.append(f"SKU '{sku_o_modelo}' no encontrado en el catálogo para componente/accesorio.")
+                desc_efectiva = desc_col or sku_o_modelo
+                if sku_col:
+                    sku_sugerido = normalizar_sku(sku_col)
+                    if not desc_efectiva or desc_efectiva.upper() == sku_col.upper():
+                        errores.append(
+                            f"SKU '{sku_col}' no encontrado en el catálogo; agrega descripción para crearlo automáticamente."
+                        )
+                elif desc_efectiva:
+                    sku_sugerido = generar_sku_desde_descripcion(
+                        bd,
+                        desc_efectiva,
+                        categoria=categoria_col or "REPUESTO",
+                        skus_reservados=skus_generados_archivo,
+                    )
+                    sku_auto = True
+                    skus_generados_archivo.add(sku_sugerido.upper())
+                else:
+                    errores.append("Falta SKU o descripción para el componente/accesorio.")
             if cantidad <= 0:
                 errores.append("La cantidad debe ser mayor a 0.")
 
@@ -750,7 +894,11 @@ async def preview_recepcion_masiva_compra(
                 "valida": es_valida,
                 "errores": errores,
                 "serial": sn,
+                "sku": sku_sugerido,
+                "sku_generado_auto": sku_auto,
                 "sku_o_modelo": sku_o_modelo,
+                "descripcion": desc_col or sku_o_modelo,
+                "categoria": categoria_col or ("Laptop" if tipo_fila == "EQUIPO" else "REPUESTO"),
                 "articulo_id": art_match.id if art_match else None,
                 "ram": ram,
                 "almacenamiento": almacenamiento,

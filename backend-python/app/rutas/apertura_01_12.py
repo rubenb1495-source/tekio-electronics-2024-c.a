@@ -499,40 +499,59 @@ def _validar_planilla(tipo: str, contenido: bytes, bd: Session) -> dict[str, Any
             )
 
     elif tipo == "inventario_componentes":
+        from app.utils.sku import generar_sku_desde_descripcion
+
         ws = wb.active
+        skus_generados_preview: set[str] = set()
         for nro, d in _leer_hoja_dict(ws):
             errs = []
             suc_txt = str(d.get("sucursal") or "").strip()
             suc = _resolver_sucursal(bd, suc_txt)
-            sku = str(d.get("sku") or "").strip().upper()
-            nombre = str(d.get("nombre") or "").strip()
+            sku_raw = str(d.get("sku") or "").strip().upper()
+            nombre = str(d.get("nombre") or d.get("descripcion") or "").strip()
+            categoria = str(d.get("categoria") or "REPUESTO").strip().upper()
             cant_dec = _parse_dec(d.get("cantidad_inicial"))
             costo = _parse_dec(d.get("costo_unitario_usd"), Decimal("0"))
             precio = _parse_dec(d.get("precio_venta_usd"), Decimal("0"))
             if suc is None:
                 errs.append(f"Sucursal no reconocida: '{suc_txt}'")
-            if not sku:
-                errs.append("SKU obligatorio")
             if not nombre:
                 errs.append("Nombre obligatorio")
+            sku_auto = False
+            if sku_raw:
+                sku = sku_raw
+            elif nombre:
+                sku = generar_sku_desde_descripcion(
+                    bd,
+                    nombre,
+                    categoria=categoria,
+                    skus_reservados=skus_generados_preview,
+                )
+                sku_auto = True
+            else:
+                sku = ""
+            if sku:
+                skus_generados_preview.add(sku.upper())
             if cant_dec is None or int(cant_dec) <= 0:
                 errs.append("cantidad_inicial debe ser entero > 0")
             if costo is None or costo < 0:
                 errs.append("costo_unitario_usd inválido")
             cant = int(cant_dec) if cant_dec and cant_dec > 0 else 0
             total_linea = _q2((costo or Decimal("0")) * cant)
+            etiqueta_auto = " [SKU auto]" if sku_auto else ""
             filas_out.append(
                 {
                     "fila": nro,
                     "valida": len(errs) == 0,
                     "errores": errs,
-                    "resumen": f"{sku} — {nombre} (x{cant})",
+                    "resumen": f"{sku}{etiqueta_auto} — {nombre} (x{cant})",
                     "monto_usd": float(total_linea),
                     "datos": {
                         "sucursal_id": suc.id if suc else None,
                         "sku": sku,
+                        "sku_generado_auto": sku_auto,
                         "nombre": nombre,
-                        "categoria": str(d.get("categoria") or "REPUESTO").strip().upper(),
+                        "categoria": categoria,
                         "cantidad_inicial": cant,
                         "costo_unitario_usd": float(_q2(costo or 0)),
                         "precio_venta_usd": float(_q2(precio or 0)),
@@ -921,10 +940,19 @@ async def confirmar_importar_apertura(
                 )
 
         elif tipo == "inventario_componentes":
+            from app.utils.sku import generar_sku_desde_descripcion
+
             for d in filas_validas:
+                sku_final = str(d.get("sku") or "").strip().upper()
+                if not sku_final:
+                    sku_final = generar_sku_desde_descripcion(
+                        bd,
+                        d["nombre"],
+                        categoria=d.get("categoria"),
+                    )
                 art = (
                     bd.query(CatalogoArticulo)
-                    .filter(func.upper(CatalogoArticulo.sku) == d["sku"].upper())
+                    .filter(func.upper(CatalogoArticulo.sku) == sku_final.upper())
                     .first()
                 )
                 tipo_art = (
@@ -934,7 +962,7 @@ async def confirmar_importar_apertura(
                 )
                 if art is None:
                     art = CatalogoArticulo(
-                        sku=d["sku"],
+                        sku=sku_final,
                         descripcion=d["nombre"],
                         tipo=tipo_art,
                         categoria=d["categoria"],

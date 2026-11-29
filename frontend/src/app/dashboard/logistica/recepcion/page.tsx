@@ -21,6 +21,7 @@ import {
   ErrorApi,
   fechaHoyCaracas,
   formatearUsd,
+  generarSkuDesdeDescripcionCliente,
   solicitarApi,
   subirArchivoApi,
 } from "@/servicios/api";
@@ -79,6 +80,10 @@ interface FilaEquipoEscaneado {
 interface FilaComponenteRecepcion {
   uid: string;
   articulo_id: string;
+  descripcion: string;
+  categoria: string;
+  sku: string;
+  sku_manual: boolean;
   cantidad: string;
   costo_unitario_usd: string;
 }
@@ -89,7 +94,11 @@ interface FilaPreviewMasiva {
   valida: boolean;
   errores: string[];
   serial: string;
+  sku?: string;
+  sku_generado_auto?: boolean;
   sku_o_modelo: string;
+  descripcion?: string;
+  categoria?: string;
   articulo_id: number | null;
   ram: string;
   almacenamiento: string;
@@ -286,7 +295,9 @@ function ContenidoRecepcionUnificada() {
     }
     const eqValidos = equiposLista.filter((eq) => eq.serial.trim().length >= 2);
     const compValidos = componentesLista.filter(
-      (c) => c.articulo_id && Number(c.cantidad) > 0
+      (c) =>
+        (Boolean(c.articulo_id) || c.descripcion.trim().length >= 2) &&
+        Number(c.cantidad) > 0
     );
     if (eqValidos.length === 0 && compValidos.length === 0) {
       setError("Escanea o agrega al menos un equipo serializado o un componente.");
@@ -324,11 +335,22 @@ function ContenidoRecepcionUnificada() {
               ? Number(eq.primer_costo_usd)
               : null,
           })),
-          componentes: compValidos.map((c) => ({
-            articulo_id: Number(c.articulo_id),
-            cantidad: Number(c.cantidad),
-            costo_unitario_usd: Number(c.costo_unitario_usd || 0),
-          })),
+          componentes: compValidos.map((c) =>
+            c.articulo_id
+              ? {
+                  articulo_id: Number(c.articulo_id),
+                  cantidad: Number(c.cantidad),
+                  costo_unitario_usd: Number(c.costo_unitario_usd || 0),
+                }
+              : {
+                  articulo_id: null,
+                  sku: c.sku_manual && c.sku.trim() ? c.sku.trim() : null,
+                  descripcion: c.descripcion.trim(),
+                  categoria: c.categoria || "REPUESTO",
+                  cantidad: Number(c.cantidad),
+                  costo_unitario_usd: Number(c.costo_unitario_usd || 0),
+                }
+          ),
         }),
       });
       setExito(
@@ -413,9 +435,16 @@ function ContenidoRecepcionUnificada() {
               estado_inicial: f.estado_inicial,
             })),
           componentes: filasValidas
-            .filter((f) => f.tipo === "COMPONENTE" && f.articulo_id !== null)
+            .filter(
+              (f) =>
+                f.tipo === "COMPONENTE" &&
+                (f.articulo_id !== null || Boolean((f.descripcion || f.sku_o_modelo || "").trim()))
+            )
             .map((f) => ({
               articulo_id: f.articulo_id,
+              sku: f.articulo_id === null ? (f.sku || null) : null,
+              descripcion: f.articulo_id === null ? (f.descripcion || f.sku_o_modelo) : null,
+              categoria: f.categoria || "REPUESTO",
               cantidad: f.cantidad,
               costo_unitario_usd: 0,
             })),
@@ -897,7 +926,16 @@ function ContenidoRecepcionUnificada() {
                       onClick={() =>
                         setComponentesLista((prev) => [
                           ...prev,
-                          { uid: `${Date.now()}-${Math.random()}`, articulo_id: "", cantidad: "1", costo_unitario_usd: "0" },
+                          {
+                            uid: `${Date.now()}-${Math.random()}`,
+                            articulo_id: "",
+                            descripcion: "",
+                            categoria: "REPUESTO",
+                            sku: "",
+                            sku_manual: false,
+                            cantidad: "1",
+                            costo_unitario_usd: "0",
+                          },
                         ])
                       }
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-300 bg-white text-xs font-bold text-[#191818] cursor-pointer"
@@ -907,57 +945,128 @@ function ContenidoRecepcionUnificada() {
                     </button>
                   </div>
                   {componentesLista.map((comp, idx) => (
-                    <div key={comp.uid} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
-                      <select
-                        value={comp.articulo_id}
-                        onChange={(e) => {
-                          const copia = [...componentesLista];
-                          copia[idx] = { ...comp, articulo_id: e.target.value };
-                          setComponentesLista(copia);
-                        }}
-                        className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs"
-                      >
-                        <option value="">Selecciona componente / accesorio...</option>
-                        {articulosComponentes.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.sku} — {a.descripcion}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        min={1}
-                        value={comp.cantidad}
-                        onChange={(e) => {
-                          const copia = [...componentesLista];
-                          copia[idx] = { ...comp, cantidad: e.target.value };
-                          setComponentesLista(copia);
-                        }}
-                        placeholder="Cantidad"
-                        className="px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs"
-                      />
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          value={comp.costo_unitario_usd}
+                    <div key={comp.uid} className="p-2.5 rounded-xl border border-neutral-200 bg-[#F6F6F6]/60 space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                        <select
+                          value={comp.articulo_id}
                           onChange={(e) => {
                             const copia = [...componentesLista];
-                            copia[idx] = { ...comp, costo_unitario_usd: e.target.value };
+                            copia[idx] = { ...comp, articulo_id: e.target.value };
                             setComponentesLista(copia);
                           }}
-                          placeholder="Costo USD"
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setComponentesLista((prev) => prev.filter((x) => x.uid !== comp.uid))}
-                          className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                          className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                          <option value="">+ Nuevo componente (SKU automático)...</option>
+                          {articulosComponentes.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.sku} — {a.descripcion}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          value={comp.cantidad}
+                          onChange={(e) => {
+                            const copia = [...componentesLista];
+                            copia[idx] = { ...comp, cantidad: e.target.value };
+                            setComponentesLista(copia);
+                          }}
+                          placeholder="Cantidad"
+                          className="px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs tabular-nums"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            value={comp.costo_unitario_usd}
+                            onChange={(e) => {
+                              const copia = [...componentesLista];
+                              copia[idx] = { ...comp, costo_unitario_usd: e.target.value };
+                              setComponentesLista(copia);
+                            }}
+                            placeholder="Costo USD"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setComponentesLista((prev) => prev.filter((x) => x.uid !== comp.uid))}
+                            className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
+
+                      {!comp.articulo_id && (
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                          <input
+                            type="text"
+                            value={comp.descripcion}
+                            onChange={(e) => {
+                              const nuevaDesc = e.target.value;
+                              const copia = [...componentesLista];
+                              copia[idx] = {
+                                ...comp,
+                                descripcion: nuevaDesc,
+                                sku: comp.sku_manual
+                                  ? comp.sku
+                                  : generarSkuDesdeDescripcionCliente(nuevaDesc, comp.categoria),
+                              };
+                              setComponentesLista(copia);
+                            }}
+                            placeholder="Descripción (ej. Cargador Lenovo 65W Tipo C)"
+                            className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs"
+                          />
+                          <select
+                            value={comp.categoria}
+                            onChange={(e) => {
+                              const nuevaCat = e.target.value;
+                              const copia = [...componentesLista];
+                              copia[idx] = {
+                                ...comp,
+                                categoria: nuevaCat,
+                                sku: comp.sku_manual
+                                  ? comp.sku
+                                  : generarSkuDesdeDescripcionCliente(comp.descripcion, nuevaCat),
+                              };
+                              setComponentesLista(copia);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs"
+                          >
+                            <option value="RAM">RAM</option>
+                            <option value="SSD">SSD</option>
+                            <option value="CARGADOR">CARGADOR</option>
+                            <option value="BATERIA">BATERIA</option>
+                            <option value="ACCESORIO">ACCESORIO</option>
+                            <option value="REPUESTO">REPUESTO</option>
+                          </select>
+                          <div className="relative">
+                            <input
+                              type="text"
+                              value={comp.sku}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const copia = [...componentesLista];
+                                copia[idx] = {
+                                  ...comp,
+                                  sku: val,
+                                  sku_manual: val.trim().length > 0,
+                                };
+                                setComponentesLista(copia);
+                              }}
+                              placeholder="SKU (Automático)"
+                              className="w-full px-2.5 py-1.5 pr-16 rounded-lg border border-neutral-300 bg-white text-xs font-mono"
+                            />
+                            {!comp.sku_manual && comp.sku.trim() && (
+                              <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#FDF0EB] text-[#E85A28]">
+                                Auto
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

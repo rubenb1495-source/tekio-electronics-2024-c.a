@@ -279,7 +279,7 @@ def generar_plantilla_oficial_apertura(tipo: str) -> bytes:
             ],
             instrucciones=[
                 "Tekio Central | Tekio Gran Bazar | Depósito / Tekio Support",
-                "SKU único normalizado (ej. RAM-DDR4-8GB)",
+                "Opcional: dejar vacío para generar automáticamente desde la descripción",
                 "Descripción clara del componente o accesorio",
                 "RAM | SSD | CARGADOR | BATERIA | ACCESORIO | REPUESTO",
                 "Cantidad física entera (> 0)",
