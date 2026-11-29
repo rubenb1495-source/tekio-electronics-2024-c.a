@@ -133,6 +133,12 @@ export default function DisenoDashboard({
           visible: true,
         },
         {
+          href: "/dashboard/ventas-en-vivo",
+          etiqueta: "Ventas en Vivo",
+          icono: <BarChart3 className="w-4 h-4 shrink-0" />,
+          visible: true,
+        },
+        {
           href: "/dashboard/cotizaciones",
           etiqueta: "Cotizaciones",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,

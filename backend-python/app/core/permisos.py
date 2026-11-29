@@ -20,6 +20,7 @@ ROLES_OPERATIVOS_POS: frozenset[str] = frozenset({
     RolUsuario.LOGISTICA.value,
     RolUsuario.ENCARGADO.value,
     RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
     RolUsuario.ASESORA.value,
 })
 
@@ -32,6 +33,7 @@ ROLES_GESTION_LOGISTICA: frozenset[str] = frozenset({
 ROLES_TRASLADOS_SUCURSAL: frozenset[str] = ROLES_GESTION_LOGISTICA | frozenset({
     RolUsuario.ENCARGADO.value,
     RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
 })
 
 

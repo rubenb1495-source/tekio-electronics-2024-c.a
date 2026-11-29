@@ -4,6 +4,7 @@ export type RolUsuario =
   | "LOGISTICA"
   | "ENCARGADO"
   | "LIDER"
+  | "LIDER_VENTAS"
   | "ASESORA"
   | "TECNICO";
 

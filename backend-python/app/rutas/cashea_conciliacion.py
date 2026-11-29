@@ -267,18 +267,20 @@ def listar_conciliacion_cashea(
     fecha_fin: date | None = Query(default=None),
     sucursal_id: int | None = Query(default=None),
     buscar: str | None = Query(default=None),
+    orden_cashea: str | None = Query(default=None),
     _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Listado consolidado de Conciliación Financiera Cashea (estrictamente 1 fila por venta.id)."""
     filtro_estado = (estado or estado_conciliacion or "TODOS").strip().upper()
+    filtro_buscar = (orden_cashea or buscar or "").strip() or None
     items, conteo = _consultar_ventas_cashea(
         bd,
         estado_conciliacion=filtro_estado,
         fecha_inicio=fecha_inicio,
         fecha_fin=fecha_fin,
         sucursal_id=sucursal_id,
-        buscar=buscar,
+        buscar=filtro_buscar,
     )
 
     financiado = sum((Decimal(str(i["monto_original_usd"])) for i in items), Decimal("0.00"))

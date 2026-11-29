@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import ssl
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -15,6 +17,7 @@ from app.modelos import OrigenTasa, TasaDiaria
 from app.rutas.tasas import obtener_fecha_hoy, obtener_ultimo_recargo
 
 
+URL_BCV_OFICIAL = "https://www.bcv.org.ve/"
 URL_DOLARAPI_VE = "https://ve.dolarapi.com/v1/dolares"
 HORAS_REFRESCO_AUTO = 4
 ALERTA_VERIFICAR_PROXIMO_HABIL = "Verificar tasa BCV del próximo día hábil"
@@ -199,17 +202,87 @@ def consultar_dolarapi_venezuela(timeout: float = 5.0) -> tuple[Decimal, Decimal
     return tasa_bcv, tasa_usdt, "ve.dolarapi.com"
 
 
+def consultar_bcv_oficial_directo(timeout: float = 6.0) -> tuple[Decimal, date | None]:
+    """
+    Consulta directamente la página oficial del Banco Central de Venezuela (bcv.org.ve)
+    extrayendo la tasa oficial USD y la fecha valor publicada (`content="YYYY-MM-DD..."`).
+    En fines de semana/feriados el BCV publica la tasa con fecha valor del próximo día hábil.
+    """
+    req = urllib.request.Request(
+        URL_BCV_OFICIAL,
+        headers={
+            "Accept": "text/html,application/xhtml+xml",
+            "User-Agent": "Mozilla/5.0 (compatible; TekioAdmin/1.0)",
+        },
+    )
+    html = ""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+    except Exception:
+        # El certificado raíz de bcv.org.ve suele fallar en algunos contenedores Linux/Vercel
+        ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+
+    m_usd = re.search(
+        r'id=["\']dolar["\'].*?<strong>\s*([0-9.,]+)\s*</strong>',
+        html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not m_usd:
+        raise ValueError("No se encontró el bloque de tasa USD en bcv.org.ve")
+
+    raw_val = m_usd.group(1).strip().replace(".", "").replace(",", ".")
+    tasa_bcv = _a_decimal_4(raw_val)
+    if tasa_bcv <= 0:
+        raise ValueError("Tasa BCV inválida desde bcv.org.ve")
+
+    fecha_valor: date | None = None
+    m_fecha = re.search(
+        r'class=["\'][^"\']*date-display-single[^"\']*["\'][^>]*content=["\'](\d{4}-\d{2}-\d{2})',
+        html,
+        flags=re.IGNORECASE,
+    )
+    if m_fecha:
+        try:
+            fecha_valor = date.fromisoformat(m_fecha.group(1))
+        except ValueError:
+            fecha_valor = None
+
+    return tasa_bcv, fecha_valor
+
+
 def consultar_fuente_bcv_con_fecha_valor(
     timeout: float = 5.0,
 ) -> tuple[Decimal, Decimal, str, date | None]:
     """
-    Wrapper compatible con mocks de `consultar_dolarapi_venezuela` que devuelvan
-    3-tupla `(bcv, usdt, fuente)` o 4-tupla `(bcv, usdt, fuente, fecha_valor)`.
+    Obtiene Tasa BCV (priorizando consulta directa a bcv.org.ve con su fecha_valor oficial)
+    y Tasa USDT vigente desde ve.dolarapi.com. Mantiene 100% compatibilidad con mocks
+    unitarios de `consultar_dolarapi_venezuela`.
     """
-    res = consultar_dolarapi_venezuela(timeout=timeout)
-    if isinstance(res, tuple) and len(res) >= 4:
-        return res[0], res[1], str(res[2]), _parsear_fecha_api(res[3])
-    return res[0], res[1], str(res[2]), None
+    bcv_directo: Decimal | None = None
+    fv_directo: date | None = None
+    try:
+        bcv_directo, fv_directo = consultar_bcv_oficial_directo(timeout=timeout)
+    except Exception:
+        bcv_directo = None
+        fv_directo = None
+
+    try:
+        res = consultar_dolarapi_venezuela(timeout=timeout)
+        if isinstance(res, tuple) and len(res) >= 4:
+            bcv_api, usdt_api, fuente_api, fv_api = res[0], res[1], str(res[2]), _parsear_fecha_api(res[3])
+        else:
+            bcv_api, usdt_api, fuente_api, fv_api = res[0], res[1], str(res[2]), None
+    except Exception:
+        if bcv_directo is not None:
+            return bcv_directo, bcv_directo, "bcv.org.ve", fv_directo
+        raise
+
+    if bcv_directo is not None:
+        return bcv_directo, usdt_api, "bcv.org.ve+dolarapi", fv_directo or fv_api
+    return bcv_api, usdt_api, fuente_api, fv_api
 
 
 def _buscar_tasa_proximo_dia_habil_en_bd(

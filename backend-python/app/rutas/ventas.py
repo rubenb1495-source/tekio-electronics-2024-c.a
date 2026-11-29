@@ -845,7 +845,7 @@ def crear_venta(
 
     cashea_orden_norm: str | None = None
     if calc["usa_cashea"]:
-        orden_cruda = (datos.cashea_numero_orden or "").strip()
+        orden_cruda = (datos.cashea_numero_orden or datos.numero_orden_cashea or "").strip()
         if not orden_cruda:
             for p_calc in calc["pagos"]:
                 if "cashea" in p_calc["instrumento"].nombre.lower():
@@ -969,6 +969,43 @@ def crear_venta(
     )
     bd.add(venta)
     bd.flush()
+
+    if datos.vuelto_pago_movil is not None and datos.vuelto_pago_movil.monto_usd > Decimal("0"):
+        from datetime import timedelta as _td
+        from app.modelos_finanzas import VueltoPagoMovil
+        from app.servicios.tasas_service import obtener_fecha_valor_bcv_esperada
+
+        vpm = datos.vuelto_pago_movil
+        tasa_usdt_v = calc["tasa_usdt"] if calc["tasa_usdt"] > 0 else calc["tasa_bcv"]
+        if tasa_usdt_v <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No existe tasa USDT vigente para calcular el vuelto por Pago Móvil.",
+            )
+        monto_bs_v = (vpm.monto_usd * tasa_usdt_v).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        fecha_limite_v = obtener_fecha_valor_bcv_esperada(fecha_op + _td(days=1))
+        cliente_nom = vpm.cliente_nombre.strip()
+        if not cliente_nom and venta.cliente_id:
+            cli_obj = bd.query(Tercero).filter(Tercero.id == venta.cliente_id).first()
+            if cli_obj:
+                cliente_nom = cli_obj.nombre
+        bd.add(
+            VueltoPagoMovil(
+                venta_id=venta.id,
+                sucursal_id=venta.sucursal_id,
+                cliente_nombre=cliente_nom or "Cliente general",
+                banco_destino=vpm.banco_destino.strip(),
+                telefono_destino=vpm.telefono_destino.strip(),
+                cedula_destino=vpm.cedula_destino.strip(),
+                monto_usd=vpm.monto_usd,
+                tasa_usdt_aplicada=tasa_usdt_v,
+                monto_bs=monto_bs_v,
+                fecha_creacion=fecha_op,
+                fecha_limite_pago=fecha_limite_v,
+                estado="PENDIENTE",
+                nota=vpm.nota.strip(),
+            )
+        )
 
     for det in calc["detalles"]:
         bd.add(

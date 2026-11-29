@@ -18,7 +18,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import admin_finanzas, apertura_01_12, autenticacion, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, operaciones, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import admin_finanzas, apertura_01_12, autenticacion, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -131,6 +131,7 @@ def asegurar_columnas_compatibles() -> None:
             ("debe_cambiar_clave", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("recuperacion_token_hash", "VARCHAR(255) NULL"),
             ("recuperacion_expira_en", f"{tipo_ts_usr} NULL"),
+            ("equipo_venta_id", "INTEGER NULL"),
         ]
         for nombre_col, ddl_col in nuevas_usuarios:
             if nombre_col not in columnas_usr:
@@ -367,3 +368,4 @@ app.include_router(admin_finanzas.enrutador)
 app.include_router(apertura_01_12.enrutador)
 app.include_router(contabilidad_prestamos.enrutador)
 app.include_router(respaldo.enrutador)
+app.include_router(nivelacion_01_12.enrutador)

@@ -288,3 +288,15 @@ def actualizar_tasa_hoy(
         .first()
     )
     return serializar_tasa(tasa_actualizada)
+
+
+@enrutador.post("/sincronizar")
+def sincronizar_tasa_bcv_endpoint(
+    _usuario: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> TasaHoySalida:
+    """Sincroniza en vivo la tasa BCV (directo desde bcv.org.ve respetando fecha valor) y USDT."""
+    from app.servicios.tasas_service import sincronizar_tasas_dia
+
+    sincronizar_tasas_dia(bd, forzar=True)
+    return obtener_tasa_hoy(_usuario=_usuario, bd=bd)

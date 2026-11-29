@@ -309,3 +309,47 @@ class CasheaLoteLiquidacion(Base):
 
     instrumento_destino = relationship("InstrumentoFinanciero")
     creado_por = relationship("Usuario")
+
+
+class VueltoPagoMovil(Base):
+    __tablename__ = "vueltos_pago_movil"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    venta_id: Mapped[int | None] = mapped_column(ForeignKey("ventas.id"), index=True, nullable=True)
+    sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=True)
+    cliente_nombre: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    banco_destino: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    telefono_destino: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    cedula_destino: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    monto_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    tasa_usdt_aplicada: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    monto_bs: Mapped[Decimal] = mapped_column(Numeric(16, 2), nullable=False)
+    fecha_creacion: Mapped[date] = mapped_column(Date, index=True, nullable=False)
+    fecha_limite_pago: Mapped[date] = mapped_column(Date, index=True, nullable=False)
+    estado: Mapped[str] = mapped_column(String(20), default="PENDIENTE", index=True, nullable=False)
+    instrumento_pago_id: Mapped[int | None] = mapped_column(ForeignKey("instrumentos_financieros.id"), nullable=True)
+    referencia_pago: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    pagado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    pagado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    venta = relationship("Venta")
+    sucursal = relationship("Sucursal")
+    instrumento_pago = relationship("InstrumentoFinanciero")
+    pagado_por = relationship("Usuario")
+
+
+class EquipoVentas(Base):
+    __tablename__ = "equipos_ventas"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    nombre: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), nullable=True)
+    lider_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    meta_mensual_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("10000.00"), nullable=False)
+    activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    sucursal = relationship("Sucursal")
+    lider = relationship("Usuario")
