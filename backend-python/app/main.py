@@ -153,6 +153,8 @@ def asegurar_columnas_compatibles() -> None:
             ("recargo_confirmado_hoy", "BOOLEAN NOT NULL DEFAULT TRUE"),
             ("fuente", "VARCHAR(80) NOT NULL DEFAULT 'manual'"),
             ("ultima_sincronizacion", f"{tipo_ts} NULL"),
+            ("fecha_valor_bcv", "DATE"),
+            ("verificar_proximo_dia_habil", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ]
         for nombre_col, ddl_col in nuevas_tasas:
             if nombre_col not in columnas_tasas:

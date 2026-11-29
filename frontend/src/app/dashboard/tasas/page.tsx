@@ -6,10 +6,15 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  Copy,
   Save,
   TrendingUp,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import {
+  copiarTextoPortapapeles,
+  formatearWhatsAppTasasMatutinas,
+} from "@/lib/whatsapp";
 import {
   ErrorApi,
   esRolAdministrativo,
@@ -120,15 +125,44 @@ export default function PaginaTasas() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-black text-slate-900">
-          Tasas Diarias y Diferencial Cambiario
-        </h2>
-        <p className="text-sm text-slate-500">
-          Las tasas de fechas pasadas son inmutables para preservar el historial
-          financiero.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-black text-slate-900">
+            Tasas Diarias y Diferencial Cambiario
+          </h2>
+          <p className="text-sm text-slate-500">
+            Las tasas de fechas pasadas son inmutables para preservar el historial
+            financiero.
+          </p>
+        </div>
+        {tasaHoy && tasaHoy.tasa_bcv && (
+          <button
+            type="button"
+            onClick={async () => {
+              await copiarTextoPortapapeles(formatearWhatsAppTasasMatutinas(tasaHoy));
+              setMensajeExito("Mensaje matutino de tasas copiado para WhatsApp.");
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Copiar Tasa del Día (WhatsApp)
+          </button>
+        )}
       </div>
+
+      {/* Alerta si falta confirmar tasa BCV del próximo día hábil (sábado/domingo) */}
+      {tasaHoy?.alerta_proximo_dia_habil && (
+        <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-900">
+          <AlertTriangle className="w-5 h-5 mt-0.5 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-bold text-sm">{tasaHoy.alerta_proximo_dia_habil}</p>
+            <p className="text-xs mt-0.5 text-amber-800">
+              En sábado y domingo debe aplicarse la tasa BCV del próximo día hábil{" "}
+              {tasaHoy.etiqueta_vigencia_bcv ? `(${tasaHoy.etiqueta_vigencia_bcv})` : ""}. Confírmala o ingrésala manualmente.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Alerta si falta la tasa de hoy */}
       {tasaHoy && !tasaHoy.permite_bolivares && (
@@ -156,6 +190,11 @@ export default function PaginaTasas() {
           <p className="text-2xl font-black text-emerald-700 mt-1">
             {formatearBs(tasaHoy?.tasa_bcv)}
           </p>
+          {tasaHoy?.etiqueta_vigencia_bcv && (
+            <p className="text-xs font-bold text-[#E85A28] mt-1">
+              ({tasaHoy.etiqueta_vigencia_bcv})
+            </p>
+          )}
         </div>
         <div className="bg-white p-5 rounded-2xl border border-slate-200">
           <p className="text-xs font-bold uppercase text-slate-500">

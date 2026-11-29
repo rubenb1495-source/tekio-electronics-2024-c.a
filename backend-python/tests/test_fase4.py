@@ -141,7 +141,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "sucursal_id": infot_id,
             "sin_cargador": True,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 200.0}],
         },
     )
     assert resp_infot.status_code == 403
@@ -154,7 +154,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "sucursal_id": central_id,
             "sin_cargador": True,
             "items": [{"equipo_id": eq_bodega["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 250.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 250.0}],
         },
     )
     assert resp_otra_suc.status_code == 400
@@ -166,7 +166,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
         json={
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0}],
         },
     ).json()
     assert sim["falta_usd_promo"] == 100.0
@@ -182,7 +182,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "sin_cargador": True,
             "items": [{"equipo_id": eq_central["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
                 {
                     "instrumento_id": insts["Pago móvil Mercantil (Bs)"],
                     "monto_moneda_origen": 7800.0,
@@ -210,7 +210,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "sucursal_id": central_id,
             "sin_cargador": True,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 200.0}],
         },
     )
     assert resp_revender.status_code == 400
@@ -268,7 +268,7 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
             "asesor_id": asesora_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["COM-EQ-1"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 1000.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 1000.0}],
         },
     ).json()
 
@@ -281,7 +281,7 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
             "asesor_id": lider_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["COM-EQ-2"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 500.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 500.0}],
         },
     ).json()
 
@@ -294,7 +294,7 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
             "asesor_id": asesora_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["COM-EQ-3"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 300.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 300.0}],
         },
     ).json()
     cliente.post(f"/api/ventas/{v3['id']}/anular", headers=cab_dir, json={"motivo": "Error de factura"})
@@ -396,7 +396,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 100.0},
             ],
         },
@@ -422,7 +422,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sin_cargador": True,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 100.0},
             ],
         },
@@ -438,7 +438,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 160.0},
             ],
         },
@@ -457,7 +457,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sin_cargador": True,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 160.0},
             ],
         },
@@ -581,7 +581,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
                     "descripcion_servicio": "Cambio de pin de carga",
                 }
             ],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 40.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 40.0}],
         },
     )
     assert resp_sin_tec.status_code == 400
@@ -729,7 +729,7 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
                 {"equipo_id": eq["id"], "precio_pactado_usd": 320.0},
                 {"articulo_id": carg_id, "cantidad": 1, "precio_pactado_usd": 0.0},
             ],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 320.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 320.0}],
         },
     )
     assert resp_vta.status_code == 201, resp_vta.text
@@ -839,7 +839,7 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
             "asesor_id": lider_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["MULTI-1"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 500.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 500.0}],
         },
     ).status_code == 201
 
@@ -852,7 +852,7 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
             "asesor_id": asesora_c["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["MULTI-2"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 400.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 400.0}],
         },
     ).status_code == 201
 
@@ -865,7 +865,7 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
             "asesor_id": asesora_gb["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["MULTI-3"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 600.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 600.0}],
         },
     ).status_code == 201
 
@@ -979,7 +979,7 @@ def test_creacion_rapida_clientes_natural_juridico_duplicado_409_y_pdf(
             "asesor_id": asesora_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eq["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 350.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 350.0}],
         },
     )
     assert resp_vta.status_code == 201, resp_vta.text
@@ -1090,7 +1090,7 @@ def test_pdf_sin_etiquetas_internas_monto_total_regular_bs_y_envio_nacional(
             "canal_visita": "Instagram",
             "sin_cargador": True,
             "items": [{"equipo_id": eq_promo["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 200.0}],
         },
     ).json()
     pdf_promo = _extraer_texto_pdf(

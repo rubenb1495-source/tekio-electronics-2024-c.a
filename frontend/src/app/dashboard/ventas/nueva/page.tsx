@@ -1027,6 +1027,19 @@ export default function PaginaNuevaVentaPOS() {
           Combina equipos por serial, repuestos/componentes y mano de obra de
           servicio técnico con cálculo en vivo de Precio Promo y Regular.
         </p>
+        {tasaHoy?.etiqueta_vigencia_bcv && tasaHoy.tasa_bcv && (
+          <div className="inline-flex flex-wrap items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-[#FDF0EB] border border-[#E85A28]/30 text-xs font-bold text-[#191818]">
+            <span>
+              Tasa BCV: {formatearBs(tasaHoy.tasa_bcv)}{" "}
+              <span className="text-[#E85A28]">({tasaHoy.etiqueta_vigencia_bcv})</span>
+            </span>
+            {tasaHoy.alerta_proximo_dia_habil && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px]">
+                {tasaHoy.alerta_proximo_dia_habil}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {cotizacionNumero && (

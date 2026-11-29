@@ -37,9 +37,29 @@ def calcular_brecha_porcentaje(tasa_bcv: Decimal, tasa_usdt: Decimal) -> float:
 
 
 def serializar_tasa(tasa: TasaDiaria) -> TasaSalida:
+    from app.servicios.tasas_service import (
+        ALERTA_VERIFICAR_PROXIMO_HABIL,
+        es_fin_de_semana,
+        formatear_etiqueta_vigencia_bcv,
+        obtener_fecha_valor_bcv_esperada,
+    )
+
+    fv = tasa.fecha_valor_bcv or obtener_fecha_valor_bcv_esperada(tasa.fecha)
+    fin_sem = es_fin_de_semana(tasa.fecha)
+    etiqueta = formatear_etiqueta_vigencia_bcv(tasa.fecha, fv)
+    alerta_prox = (
+        ALERTA_VERIFICAR_PROXIMO_HABIL
+        if bool(getattr(tasa, "verificar_proximo_dia_habil", False))
+        else None
+    )
     return TasaSalida(
         id=tasa.id,
         fecha=tasa.fecha,
+        fecha_operacion=tasa.fecha,
+        fecha_valor_bcv=fv,
+        es_fin_de_semana=fin_sem,
+        etiqueta_vigencia_bcv=etiqueta,
+        alerta_proximo_dia_habil=alerta_prox,
         tasa_bcv=float(tasa.tasa_bcv),
         tasa_usdt=float(tasa.tasa_usdt),
         recargo_porcentaje=float(tasa.recargo_porcentaje),
@@ -61,22 +81,47 @@ def obtener_tasa_hoy(
     _usuario: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> TasaHoySalida:
+    from app.servicios.tasas_service import (
+        ALERTA_VERIFICAR_PROXIMO_HABIL,
+        es_fin_de_semana,
+        formatear_etiqueta_vigencia_bcv,
+        obtener_fecha_valor_bcv_esperada,
+    )
+
     hoy = obtener_fecha_hoy()
+    fv_esperada = obtener_fecha_valor_bcv_esperada(hoy)
+    fin_sem = es_fin_de_semana(hoy)
     tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == hoy).first()
 
     if tasa is None:
         recargo_heredado = obtener_ultimo_recargo(bd)
         return TasaHoySalida(
             fecha=hoy,
+            fecha_operacion=hoy,
+            fecha_valor_bcv=fv_esperada,
+            es_fin_de_semana=fin_sem,
+            etiqueta_vigencia_bcv=formatear_etiqueta_vigencia_bcv(hoy, fv_esperada),
+            alerta_proximo_dia_habil=ALERTA_VERIFICAR_PROXIMO_HABIL if fin_sem else None,
             permite_bolivares=False,
             alerta="Sin tasa del día — Cobros en Bs bloqueados",
             recargo_porcentaje=float(recargo_heredado) if recargo_heredado is not None else None,
         )
 
+    fv_real = tasa.fecha_valor_bcv or fv_esperada
+    alerta_prox = (
+        ALERTA_VERIFICAR_PROXIMO_HABIL
+        if bool(getattr(tasa, "verificar_proximo_dia_habil", False))
+        else None
+    )
     return TasaHoySalida(
         fecha=tasa.fecha,
+        fecha_operacion=tasa.fecha,
+        fecha_valor_bcv=fv_real,
+        es_fin_de_semana=fin_sem,
+        etiqueta_vigencia_bcv=formatear_etiqueta_vigencia_bcv(tasa.fecha, fv_real),
+        alerta_proximo_dia_habil=alerta_prox,
         permite_bolivares=True,
-        alerta=None,
+        alerta=alerta_prox,
         tasa_bcv=float(tasa.tasa_bcv),
         tasa_usdt=float(tasa.tasa_usdt),
         recargo_porcentaje=float(tasa.recargo_porcentaje),
@@ -147,12 +192,17 @@ def crear_tasa(
                 detail="Debes indicar el porcentaje de recargo al registrar la primera tasa.",
             )
 
+    from app.servicios.tasas_service import obtener_fecha_valor_bcv_esperada
+
+    fv_nueva = datos.fecha_valor_bcv or obtener_fecha_valor_bcv_esperada(datos.fecha)
     nueva = TasaDiaria(
         fecha=datos.fecha,
+        fecha_valor_bcv=fv_nueva,
         tasa_bcv=datos.tasa_bcv,
         tasa_usdt=datos.tasa_usdt,
         recargo_porcentaje=recargo,
         origen=OrigenTasa.MANUAL.value,
+        verificar_proximo_dia_habil=False,
         publicado_por_id=usuario_actual.id,
         nota=datos.nota.strip(),
     )
@@ -183,6 +233,9 @@ def actualizar_tasa_hoy(
         .first()
     )
 
+    from app.servicios.tasas_service import obtener_fecha_valor_bcv_esperada
+
+    fv_hoy = datos.fecha_valor_bcv or obtener_fecha_valor_bcv_esperada(hoy)
     if tasa is None:
         if datos.tasa_bcv is None or datos.tasa_usdt is None:
             raise HTTPException(
@@ -199,15 +252,21 @@ def actualizar_tasa_hoy(
                 )
         tasa = TasaDiaria(
             fecha=hoy,
+            fecha_valor_bcv=fv_hoy,
             tasa_bcv=datos.tasa_bcv,
             tasa_usdt=datos.tasa_usdt,
             recargo_porcentaje=recargo,
             origen=OrigenTasa.MANUAL.value,
+            verificar_proximo_dia_habil=False,
             publicado_por_id=usuario_actual.id,
             nota=(datos.nota or "").strip(),
         )
         bd.add(tasa)
     else:
+        if datos.fecha_valor_bcv is not None:
+            tasa.fecha_valor_bcv = datos.fecha_valor_bcv
+        elif tasa.fecha_valor_bcv is None:
+            tasa.fecha_valor_bcv = fv_hoy
         if datos.tasa_bcv is not None:
             tasa.tasa_bcv = datos.tasa_bcv
         if datos.tasa_usdt is not None:
@@ -218,6 +277,7 @@ def actualizar_tasa_hoy(
             tasa.nota = datos.nota.strip()
         tasa.origen = OrigenTasa.MANUAL.value
         tasa.recargo_confirmado_hoy = True
+        tasa.verificar_proximo_dia_habil = False
         tasa.publicado_por_id = usuario_actual.id
 
     bd.commit()

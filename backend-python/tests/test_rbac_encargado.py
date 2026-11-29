@@ -238,7 +238,10 @@ def test_rbac_estricto_encargado_vs_administracion(cliente: TestClient) -> None:
     # 2.6 Consulta de bancos/pagos/saldos globales -> 403
     assert cliente.get("/api/finanzas/pagos", headers=cab_enc).status_code == 403
     assert cliente.get("/api/finanzas/tablero", headers=cab_enc).status_code == 403
-    assert cliente.get("/api/finanzas/cuentas-por-cobrar", headers=cab_enc).status_code == 403
+    # Apartados de clientes de su propia sucursal sí son visibles (sin Cashea ni otras sedes)
+    r_cxc_enc = cliente.get("/api/finanzas/cuentas-por-cobrar", headers=cab_enc)
+    assert r_cxc_enc.status_code == 200
+    assert all(x.get("tipo") == "CLIENTE" for x in r_cxc_enc.json())
 
     # 2.7 Cierre de caja de OTRA sucursal (2) -> 403
     assert (

@@ -32,6 +32,7 @@ export default function ModalRecargoDiario() {
   const [mostrarAjusteManual, setMostrarAjusteManual] = useState(false);
   const [bcvManual, setBcvManual] = useState("");
   const [usdtManual, setUsdtManual] = useState("");
+  const [fechaValorManual, setFechaValorManual] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,10 +43,13 @@ export default function ModalRecargoDiario() {
     if (recargoStr === "" && sugerido > 0) {
       setRecargoStr(String(sugerido));
     }
-    if (faltanTasas && esAdmin) {
+    if (tasaHoy.fecha_valor_bcv && fechaValorManual === "") {
+      setFechaValorManual(tasaHoy.fecha_valor_bcv);
+    }
+    if ((faltanTasas || Boolean(tasaHoy.alerta_proximo_dia_habil)) && esAdmin) {
       setMostrarAjusteManual(true);
     }
-  }, [debeBloquear, tasaHoy, faltanTasas, esAdmin, recargoStr]);
+  }, [debeBloquear, tasaHoy, faltanTasas, esAdmin, recargoStr, fechaValorManual]);
 
   // Bloquear tecla Escape mientras el modal obligatorio esté activo
   useEffect(() => {
@@ -83,12 +87,13 @@ export default function ModalRecargoDiario() {
       return;
     }
 
-    const payload: Record<string, number> = {
+    const payload: Record<string, number | string> = {
       porcentaje_recargo: pctNum,
     };
     if (esAdmin && mostrarAjusteManual) {
       if (Number(bcvManual) > 0) payload.tasa_bcv = Number(bcvManual);
       if (Number(usdtManual) > 0) payload.tasa_usdt = Number(usdtManual);
+      if (fechaValorManual.trim()) payload.fecha_valor_bcv = fechaValorManual.trim();
     }
 
     setGuardando(true);
@@ -147,6 +152,20 @@ export default function ModalRecargoDiario() {
           </button>
         </div>
 
+        {/* Alerta de verificación fin de semana / próximo día hábil */}
+        {tasaHoy.alerta_proximo_dia_habil && (
+          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900">
+            <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+            <div>
+              <p className="font-bold">{tasaHoy.alerta_proximo_dia_habil}</p>
+              <p className="text-[11px] text-amber-800 mt-0.5">
+                En fin de semana debe aplicarse la tasa BCV del próximo día hábil{" "}
+                {tasaHoy.etiqueta_vigencia_bcv ? `(${tasaHoy.etiqueta_vigencia_bcv})` : ""}. Confírmala o ingrésala manualmente.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Tasas sincronizadas automáticamente */}
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-xl bg-neutral-50/90 border border-neutral-200/90 p-3.5">
@@ -156,6 +175,11 @@ export default function ModalRecargoDiario() {
             <p className="text-xl font-black text-[#191818] mt-0.5 tabular-nums">
               {bcvEfectiva > 0 ? formatearBs(bcvEfectiva) : "Sin conexión"}
             </p>
+            {tasaHoy.etiqueta_vigencia_bcv && (
+              <p className="text-[11px] font-bold text-[#E85A28] mt-0.5">
+                ({tasaHoy.etiqueta_vigencia_bcv})
+              </p>
+            )}
             <p className="text-[10px] text-neutral-400 mt-0.5">
               Fuente: {tasaHoy.fuente || "automática"}
             </p>
@@ -265,6 +289,17 @@ export default function ModalRecargoDiario() {
                       value={usdtManual}
                       onChange={(e) => setUsdtManual(e.target.value)}
                       placeholder={String(tasaHoy.tasa_usdt || "")}
+                      className="w-full px-3 py-2 rounded-lg border border-neutral-300 text-xs tabular-nums bg-white"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                      Fecha valor BCV (próximo día hábil)
+                    </label>
+                    <input
+                      type="date"
+                      value={fechaValorManual}
+                      onChange={(e) => setFechaValorManual(e.target.value)}
                       className="w-full px-3 py-2 rounded-lg border border-neutral-300 text-xs tabular-nums bg-white"
                     />
                   </div>

@@ -872,3 +872,30 @@ export function construirEnlaceWhatsAppDirecto(mensaje: string, telefono?: strin
   }
   return `https://wa.me/?text=${textoCodificado}`;
 }
+
+/**
+ * Mensaje matutino oficial de tasas para el equipo (incluye etiqueta de próximo día hábil en fines de semana).
+ */
+export function formatearWhatsAppTasasMatutinas(tasa: {
+  fecha: string;
+  tasa_bcv: number | null;
+  tasa_usdt: number | null;
+  recargo_porcentaje: number | null;
+  brecha_porcentaje?: number | null;
+  etiqueta_vigencia_bcv?: string | null;
+}): string {
+  const bcvTxt = tasa.tasa_bcv ? formatearBs(tasa.tasa_bcv) : "Pendiente";
+  const vigenciaTxt = tasa.etiqueta_vigencia_bcv ? ` (${tasa.etiqueta_vigencia_bcv})` : "";
+  const usdtTxt = tasa.tasa_usdt ? formatearBs(tasa.tasa_usdt) : "Pendiente";
+  const recargoTxt =
+    tasa.recargo_porcentaje !== null && tasa.recargo_porcentaje !== undefined
+      ? `${tasa.recargo_porcentaje.toFixed(2)}%`
+      : "—";
+  return [
+    "☀️ *TASAS DEL DÍA · TEKIO ELECTRONICS*",
+    `📅 Fecha operación: *${formatearFechaLatam(tasa.fecha)}*`,
+    `💱 *Tasa BCV:* ${bcvTxt}${vigenciaTxt}`,
+    `💵 *Tasa USDT:* ${usdtTxt}`,
+    `📈 *Recargo del día:* ${recargoTxt}`,
+  ].join("\n");
+}

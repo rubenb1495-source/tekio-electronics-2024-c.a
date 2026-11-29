@@ -1,23 +1,155 @@
 from __future__ import annotations
 
 import json
+import os
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app.configuracion import configuracion
 from app.modelos import OrigenTasa, TasaDiaria
 from app.rutas.tasas import obtener_fecha_hoy, obtener_ultimo_recargo
 
 
 URL_DOLARAPI_VE = "https://ve.dolarapi.com/v1/dolares"
 HORAS_REFRESCO_AUTO = 4
+ALERTA_VERIFICAR_PROXIMO_HABIL = "Verificar tasa BCV del próximo día hábil"
+
+_DIAS_SEMANA_CORTO = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+
+# Feriados bancarios / nacionales fijos de Venezuela (mes, día)
+FERIADOS_FIJOS_VE: set[tuple[int, int]] = {
+    (1, 1),    # Año Nuevo
+    (4, 19),   # Declaración de la Independencia
+    (5, 1),    # Día del Trabajador
+    (6, 24),   # Batalla de Carabobo
+    (7, 5),    # Día de la Independencia
+    (7, 24),   # Natalicio del Libertador
+    (10, 12),  # Día de la Resistencia Indígena
+    (12, 24),  # Víspera de Navidad (bancario)
+    (12, 25),  # Navidad
+    (12, 31),  # Fin de Año (bancario)
+}
+
+# Feriados bancarios móviles / lunes bancarios conocidos de Venezuela (SUDEBAN)
+FERIADOS_MOVILES_VE: set[date] = {
+    # 2025
+    date(2025, 1, 6), date(2025, 3, 3), date(2025, 3, 4), date(2025, 4, 17),
+    date(2025, 4, 18), date(2025, 5, 26), date(2025, 6, 16), date(2025, 6, 23),
+    date(2025, 8, 18), date(2025, 9, 15), date(2025, 10, 27), date(2025, 11, 24),
+    date(2025, 12, 8),
+    # 2026
+    date(2026, 1, 12), date(2026, 2, 16), date(2026, 2, 17), date(2026, 3, 23),
+    date(2026, 4, 2), date(2026, 4, 3), date(2026, 5, 18), date(2026, 6, 8),
+    date(2026, 6, 15), date(2026, 6, 29), date(2026, 8, 17), date(2026, 9, 14),
+    date(2026, 10, 26), date(2026, 11, 2), date(2026, 11, 23), date(2026, 12, 7),
+    # 2027
+    date(2027, 1, 11), date(2027, 2, 8), date(2027, 2, 9), date(2027, 3, 25),
+    date(2027, 3, 26), date(2027, 5, 10), date(2027, 5, 31), date(2027, 6, 28),
+    date(2027, 8, 16), date(2027, 9, 13), date(2027, 11, 1), date(2027, 12, 6),
+}
+
+
+def _obtener_feriados_extra_env() -> set[date]:
+    raw = os.getenv("FERIADOS_BANCARIOS_VE", "").strip()
+    if not raw:
+        return set()
+    res: set[date] = set()
+    for token in raw.split(","):
+        t = token.strip()
+        if not t:
+            continue
+        try:
+            res.add(date.fromisoformat(t))
+        except ValueError:
+            continue
+    return res
+
+
+def es_fin_de_semana(fecha: date) -> bool:
+    """True si es sábado (5) o domingo (6)."""
+    return fecha.weekday() >= 5
+
+
+def es_feriado_bancario_ve(fecha: date, feriados: set[date] | None = None) -> bool:
+    if feriados is not None:
+        return fecha in feriados
+    if (fecha.month, fecha.day) in FERIADOS_FIJOS_VE:
+        return True
+    if fecha in FERIADOS_MOVILES_VE:
+        return True
+    if fecha in _obtener_feriados_extra_env():
+        return True
+    return False
+
+
+def es_dia_habil_bancario(fecha: date, feriados: set[date] | None = None) -> bool:
+    """Lunes a viernes que no sea feriado bancario en Venezuela."""
+    return fecha.weekday() < 5 and not es_feriado_bancario_ve(fecha, feriados=feriados)
+
+
+def obtener_fecha_valor_bcv_esperada(
+    fecha_operacion: date,
+    feriados: set[date] | None = None,
+) -> date:
+    """
+    Regla oficial BCV Venezuela (America/Caracas):
+    - Lunes a Viernes hábil: usa la tasa oficial vigente de ese mismo día (`fecha_operacion`).
+    - A partir del Sábado (00:00) y todo el Domingo (o día no hábil):
+      avanza hasta el próximo día hábil bancario (lunes, o martes si el lunes es feriado).
+    """
+    if es_dia_habil_bancario(fecha_operacion, feriados=feriados):
+        return fecha_operacion
+    cursor = fecha_operacion + timedelta(days=1)
+    for _ in range(15):
+        if es_dia_habil_bancario(cursor, feriados=feriados):
+            return cursor
+        cursor += timedelta(days=1)
+    return cursor
+
+
+def formatear_etiqueta_vigencia_bcv(
+    fecha_operacion: date,
+    fecha_valor_bcv: date | None,
+) -> str | None:
+    """
+    Devuelve la etiqueta visible para UI/WhatsApp cuando se aplica tasa del próximo día hábil
+    (ej. 'Próximo día hábil: Lun 30/11'). En días hábiles normales devuelve None.
+    """
+    if fecha_valor_bcv is None:
+        return None
+    if es_fin_de_semana(fecha_operacion) or fecha_valor_bcv > fecha_operacion:
+        dia_txt = _DIAS_SEMANA_CORTO[fecha_valor_bcv.weekday()]
+        return f"Próximo día hábil: {dia_txt} {fecha_valor_bcv.strftime('%d/%m')}"
+    return None
 
 
 def _a_decimal_4(valor: Any) -> Decimal:
     return Decimal(str(valor)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+
+def _parsear_fecha_api(valor: Any) -> date | None:
+    if not valor:
+        return None
+    if isinstance(valor, date) and not isinstance(valor, datetime):
+        return valor
+    txt = str(valor).strip()
+    if not txt:
+        return None
+    try:
+        dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(ZoneInfo(configuracion.ZONA_HORARIA))
+        return dt.date()
+    except Exception:
+        try:
+            return date.fromisoformat(txt[:10])
+        except Exception:
+            return None
 
 
 def consultar_dolarapi_venezuela(timeout: float = 5.0) -> tuple[Decimal, Decimal, str]:
@@ -67,16 +199,75 @@ def consultar_dolarapi_venezuela(timeout: float = 5.0) -> tuple[Decimal, Decimal
     return tasa_bcv, tasa_usdt, "ve.dolarapi.com"
 
 
-def sincronizar_tasas_dia(bd: Session, forzar: bool = False) -> TasaDiaria | None:
+def consultar_fuente_bcv_con_fecha_valor(
+    timeout: float = 5.0,
+) -> tuple[Decimal, Decimal, str, date | None]:
+    """
+    Wrapper compatible con mocks de `consultar_dolarapi_venezuela` que devuelvan
+    3-tupla `(bcv, usdt, fuente)` o 4-tupla `(bcv, usdt, fuente, fecha_valor)`.
+    """
+    res = consultar_dolarapi_venezuela(timeout=timeout)
+    if isinstance(res, tuple) and len(res) >= 4:
+        return res[0], res[1], str(res[2]), _parsear_fecha_api(res[3])
+    return res[0], res[1], str(res[2]), None
+
+
+def _buscar_tasa_proximo_dia_habil_en_bd(
+    bd: Session,
+    fecha_valor_esperada: date,
+) -> TasaDiaria | None:
+    """
+    Busca si ya existe en BD una tasa publicada para `fecha_valor_esperada`
+    (ya sea registrada directamente con `fecha == fecha_valor_esperada` o con
+    `fecha_valor_bcv == fecha_valor_esperada` y verificada).
+    """
+    directa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == fecha_valor_esperada).first()
+    if directa is not None:
+        return directa
+    por_valor = (
+        bd.query(TasaDiaria)
+        .filter(
+            TasaDiaria.fecha_valor_bcv == fecha_valor_esperada,
+            TasaDiaria.verificar_proximo_dia_habil.is_(False),
+        )
+        .order_by(TasaDiaria.fecha.desc(), TasaDiaria.id.desc())
+        .first()
+    )
+    return por_valor
+
+
+def _obtener_tasa_dia_habil_anterior(bd: Session, fecha_operacion: date) -> TasaDiaria | None:
+    """Devuelve la última tasa registrada antes de `fecha_operacion` (ej. viernes)."""
+    return (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha < fecha_operacion)
+        .order_by(TasaDiaria.fecha.desc(), TasaDiaria.id.desc())
+        .first()
+    )
+
+
+def sincronizar_tasas_dia(
+    bd: Session,
+    forzar: bool = False,
+    *,
+    fecha_actual: date | None = None,
+    feriados: set[date] | None = None,
+) -> TasaDiaria | None:
     """
     Obtiene o sincroniza el registro de tasas para hoy (America/Caracas).
-    - Si no existe registro para hoy, consulta la API externa (con fallback al último
-      registro en BD) y crea la fila con recargo_confirmado_hoy = False.
-    - Si ya existe y forzar=True o pasaron más de 4h desde ultima_sincronizacion,
-      refresca BCV y USDT conservando recargo_confirmado_hoy y recargo_porcentaje.
+    - Lunes a Viernes hábil: usa la tasa BCV vigente del día (`fecha_valor_bcv = hoy`).
+    - A partir del Sábado (00:00) y todo el Domingo:
+      resuelve automáticamente la tasa del próximo día hábil (`fecha_valor_esperada`,
+      ej. lunes o martes si el lunes es feriado), priorizando una tasa ya publicada
+      para esa fecha valor o la tasa actualizada de la fuente externa.
+      Si la fuente falla o sigue devolviendo la misma tasa congelada del viernes sin
+      confirmación de fecha valor futura, activa `verificar_proximo_dia_habil = True`
+      para alertar en el modal de apertura/tasas.
     """
-    hoy = obtener_fecha_hoy()
+    hoy = fecha_actual or obtener_fecha_hoy()
     ahora_utc = datetime.now(timezone.utc)
+    fecha_valor_esperada = obtener_fecha_valor_bcv_esperada(hoy, feriados=feriados)
+    requiere_proximo_habil = es_fin_de_semana(hoy) or fecha_valor_esperada > hoy
 
     tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == hoy).first()
 
@@ -92,49 +283,108 @@ def sincronizar_tasas_dia(bd: Session, forzar: bool = False) -> TasaDiaria | Non
                 necesita_sync = True
 
     if not necesita_sync:
+        # Asegurar fecha_valor_bcv coherente si faltaba en registros antiguos
+        if tasa is not None and tasa.fecha_valor_bcv is None:
+            tasa.fecha_valor_bcv = fecha_valor_esperada
+            bd.commit()
+            bd.refresh(tasa)
         return tasa
 
     tasa_bcv: Decimal | None = None
     tasa_usdt: Decimal | None = None
     fuente = "ve.dolarapi.com"
+    fecha_valor_final: date = fecha_valor_esperada
+    verificar_proximo = False
 
-    try:
-        tasa_bcv, tasa_usdt, fuente = consultar_dolarapi_venezuela(timeout=5.0)
-    except Exception:
-        # Fallback seguro al último registro guardado en BD
-        ultima_bd = (
-            bd.query(TasaDiaria)
-            .order_by(TasaDiaria.fecha.desc(), TasaDiaria.id.desc())
-            .first()
-        )
-        if ultima_bd is not None:
-            tasa_bcv = ultima_bd.tasa_bcv
-            tasa_usdt = ultima_bd.tasa_usdt
-            fuente = "fallback_db"
-        else:
-            return tasa
+    # 1. En fin de semana / feriado, verificar primero si ya existe tasa publicada del próximo día hábil en BD
+    tasa_habil_bd = (
+        _buscar_tasa_proximo_dia_habil_en_bd(bd, fecha_valor_esperada)
+        if requiere_proximo_habil
+        else None
+    )
+    tasa_anterior = _obtener_tasa_dia_habil_anterior(bd, hoy)
+
+    if tasa_habil_bd is not None:
+        tasa_bcv = tasa_habil_bd.tasa_bcv
+        tasa_usdt = tasa_habil_bd.tasa_usdt
+        fuente = f"bcv_proximo_habil ({fecha_valor_esperada.isoformat()})"
+        verificar_proximo = False
+        # Refrescar USDT en vivo si es posible, sin pisar la BCV del próximo día hábil
+        try:
+            _bcv_api, usdt_api, _f_api, _fv_api = consultar_fuente_bcv_con_fecha_valor(timeout=5.0)
+            if usdt_api > 0:
+                tasa_usdt = usdt_api
+        except Exception:
+            pass
+    else:
+        try:
+            bcv_api, usdt_api, fuente_api, fecha_valor_api = consultar_fuente_bcv_con_fecha_valor(timeout=5.0)
+            tasa_bcv = bcv_api
+            tasa_usdt = usdt_api
+            fuente = fuente_api
+
+            if requiere_proximo_habil:
+                # Si la API informa fecha valor explícita anterior al próximo día hábil,
+                # o devolvió exactamente la misma tasa del viernes sin confirmar fecha valor futura,
+                # alertamos para verificar la tasa del próximo día hábil.
+                misma_que_viernes = (
+                    tasa_anterior is not None
+                    and _a_decimal_4(tasa_anterior.tasa_bcv) == _a_decimal_4(bcv_api)
+                )
+                if fecha_valor_api is not None and fecha_valor_api >= fecha_valor_esperada:
+                    fecha_valor_final = fecha_valor_api
+                    verificar_proximo = False
+                elif fecha_valor_api is not None and fecha_valor_api < fecha_valor_esperada:
+                    verificar_proximo = True
+                elif misma_que_viernes:
+                    verificar_proximo = True
+                else:
+                    # La tasa publicada cambió respecto al viernes -> es la nueva tasa del próximo día hábil
+                    verificar_proximo = False
+        except Exception:
+            # Fallback seguro al último registro guardado en BD
+            if tasa_anterior is not None:
+                tasa_bcv = tasa_anterior.tasa_bcv
+                tasa_usdt = tasa_anterior.tasa_usdt
+                fuente = "fallback_db"
+                if requiere_proximo_habil:
+                    verificar_proximo = True
+            else:
+                return tasa
 
     assert tasa_bcv is not None and tasa_usdt is not None
+
+    nota_sync = (
+        f"Tasa BCV próximo día hábil ({fecha_valor_final.isoformat()})"
+        if requiere_proximo_habil
+        else "Sincronización automática diaria"
+    )
 
     if tasa is None:
         recargo_heredado = obtener_ultimo_recargo(bd)
         tasa = TasaDiaria(
             fecha=hoy,
+            fecha_valor_bcv=fecha_valor_final,
             tasa_bcv=tasa_bcv,
             tasa_usdt=tasa_usdt,
             recargo_porcentaje=recargo_heredado if recargo_heredado is not None else Decimal("0"),
             origen=OrigenTasa.AUTOMATICO.value,
             recargo_confirmado_hoy=False,
+            verificar_proximo_dia_habil=verificar_proximo,
             fuente=fuente,
             ultima_sincronizacion=ahora_utc,
-            nota="Sincronización automática diaria",
+            nota=nota_sync,
         )
         bd.add(tasa)
     else:
+        tasa.fecha_valor_bcv = fecha_valor_final
         tasa.tasa_bcv = tasa_bcv
         tasa.tasa_usdt = tasa_usdt
         tasa.fuente = fuente
+        tasa.verificar_proximo_dia_habil = verificar_proximo
         tasa.ultima_sincronizacion = ahora_utc
+        if requiere_proximo_habil and not tasa.nota:
+            tasa.nota = nota_sync
 
     bd.commit()
     bd.refresh(tasa)

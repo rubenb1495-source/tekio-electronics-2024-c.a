@@ -65,6 +65,11 @@ export interface RespuestaLogin {
 
 export interface TasaHoy {
   fecha: string;
+  fecha_operacion?: string | null;
+  fecha_valor_bcv?: string | null;
+  es_fin_de_semana?: boolean;
+  etiqueta_vigencia_bcv?: string | null;
+  alerta_proximo_dia_habil?: string | null;
   permite_bolivares: boolean;
   alerta: string | null;
   tasa_bcv: number | null;
@@ -82,6 +87,11 @@ export interface TasaHoy {
 export interface TasaDiaria {
   id: number;
   fecha: string;
+  fecha_operacion?: string | null;
+  fecha_valor_bcv?: string | null;
+  es_fin_de_semana?: boolean;
+  etiqueta_vigencia_bcv?: string | null;
+  alerta_proximo_dia_habil?: string | null;
   tasa_bcv: number;
   tasa_usdt: number;
   recargo_porcentaje: number;

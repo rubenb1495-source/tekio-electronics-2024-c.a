@@ -98,10 +98,12 @@ class TasaDiaria(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     fecha: Mapped[date] = mapped_column(Date, unique=True, index=True, nullable=False)
+    fecha_valor_bcv: Mapped[date | None] = mapped_column(Date, nullable=True)
     tasa_bcv: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
     tasa_usdt: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
     recargo_porcentaje: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
     recargo_confirmado_hoy: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    verificar_proximo_dia_habil: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     origen: Mapped[str] = mapped_column(String(20), default=OrigenTasa.MANUAL.value, nullable=False)
     fuente: Mapped[str] = mapped_column(String(80), default="manual", nullable=False)
     ultima_sincronizacion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

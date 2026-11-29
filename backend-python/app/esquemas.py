@@ -286,6 +286,7 @@ class UsuarioEstadoEntrada(ModeloEntradaLimpio):
 
 class TasaCrearEntrada(ModeloEntradaLimpio):
     fecha: date
+    fecha_valor_bcv: date | None = None
     tasa_bcv: Decimal = Field(gt=0)
     tasa_usdt: Decimal = Field(gt=0)
     recargo_porcentaje: Decimal | None = Field(default=None, ge=0, le=500)
@@ -293,6 +294,7 @@ class TasaCrearEntrada(ModeloEntradaLimpio):
 
 
 class TasaActualizarHoyEntrada(ModeloEntradaLimpio):
+    fecha_valor_bcv: date | None = None
     tasa_bcv: Decimal | None = Field(default=None, gt=0)
     tasa_usdt: Decimal | None = Field(default=None, gt=0)
     recargo_porcentaje: Decimal | None = Field(default=None, ge=0, le=500)
@@ -302,6 +304,11 @@ class TasaActualizarHoyEntrada(ModeloEntradaLimpio):
 class TasaSalida(BaseModel):
     id: int
     fecha: date
+    fecha_operacion: date | None = None
+    fecha_valor_bcv: date | None = None
+    es_fin_de_semana: bool = False
+    etiqueta_vigencia_bcv: str | None = None
+    alerta_proximo_dia_habil: str | None = None
     tasa_bcv: float
     tasa_usdt: float
     recargo_porcentaje: float
@@ -314,6 +321,11 @@ class TasaSalida(BaseModel):
 
 class TasaHoySalida(BaseModel):
     fecha: date
+    fecha_operacion: date | None = None
+    fecha_valor_bcv: date | None = None
+    es_fin_de_semana: bool = False
+    etiqueta_vigencia_bcv: str | None = None
+    alerta_proximo_dia_habil: str | None = None
     permite_bolivares: bool
     alerta: str | None = None
     tasa_bcv: float | None = None

@@ -1467,32 +1467,61 @@ def cerrar_mes(
 from pydantic import BaseModel as _PydanticBaseModel, Field as _PydanticField
 from app.modelos import OrigenTasa as _OrigenTasa
 from app.rutas.tasas import calcular_brecha_porcentaje as _calcular_brecha_pct
-from app.servicios.tasas_service import sincronizar_tasas_dia as _sincronizar_tasas_dia
+from app.servicios.tasas_service import (
+    ALERTA_VERIFICAR_PROXIMO_HABIL as _ALERTA_PROX_HABIL,
+    es_fin_de_semana as _es_fin_de_semana,
+    formatear_etiqueta_vigencia_bcv as _formatear_etiqueta_vigencia_bcv,
+    obtener_fecha_valor_bcv_esperada as _obtener_fv_bcv_esperada,
+    sincronizar_tasas_dia as _sincronizar_tasas_dia,
+)
 
 
 class RecargoDiarioEntrada(_PydanticBaseModel):
     porcentaje_recargo: Decimal = _PydanticField(ge=0, le=100)
     tasa_bcv: Decimal | None = _PydanticField(default=None, gt=0)
     tasa_usdt: Decimal | None = _PydanticField(default=None, gt=0)
+    fecha_valor_bcv: date | None = None
 
 
 def _serializar_tasa_automatica(tasa: TasaDiaria | None, hoy: date) -> dict[str, Any]:
+    fv_esperada = _obtener_fv_bcv_esperada(hoy)
+    fin_sem = _es_fin_de_semana(hoy)
     if tasa is None:
         return {
             "fecha": hoy.isoformat(),
+            "fecha_operacion": hoy.isoformat(),
+            "fecha_valor_bcv": fv_esperada.isoformat(),
+            "es_fin_de_semana": fin_sem,
+            "etiqueta_vigencia_bcv": _formatear_etiqueta_vigencia_bcv(hoy, fv_esperada),
+            "alerta_proximo_dia_habil": _ALERTA_PROX_HABIL if fin_sem else None,
             "tasa_bcv": None,
             "tasa_usdt": None,
             "porcentaje_recargo": None,
             "recargo_porcentaje": None,
             "recargo_confirmado_hoy": False,
             "permite_bolivares": False,
-            "alerta": "Sin tasa del día — Confirma el recargo diario y las tasas",
+            "alerta": (
+                _ALERTA_PROX_HABIL
+                if fin_sem
+                else "Sin tasa del día — Confirma el recargo diario y las tasas"
+            ),
             "brecha_porcentaje": None,
             "fuente": "sin_conexion",
             "actualizado_en": None,
         }
+    fv_real = getattr(tasa, "fecha_valor_bcv", None) or fv_esperada
+    alerta_prox = (
+        _ALERTA_PROX_HABIL
+        if bool(getattr(tasa, "verificar_proximo_dia_habil", False))
+        else None
+    )
     return {
         "fecha": tasa.fecha.isoformat(),
+        "fecha_operacion": tasa.fecha.isoformat(),
+        "fecha_valor_bcv": fv_real.isoformat(),
+        "es_fin_de_semana": _es_fin_de_semana(tasa.fecha),
+        "etiqueta_vigencia_bcv": _formatear_etiqueta_vigencia_bcv(tasa.fecha, fv_real),
+        "alerta_proximo_dia_habil": alerta_prox,
         "tasa_bcv": float(tasa.tasa_bcv),
         "tasa_usdt": float(tasa.tasa_usdt),
         "porcentaje_recargo": float(tasa.recargo_porcentaje),
@@ -1500,9 +1529,13 @@ def _serializar_tasa_automatica(tasa: TasaDiaria | None, hoy: date) -> dict[str,
         "recargo_confirmado_hoy": bool(tasa.recargo_confirmado_hoy),
         "permite_bolivares": bool(tasa.tasa_bcv and tasa.tasa_bcv > 0),
         "alerta": (
-            None
-            if tasa.recargo_confirmado_hoy
-            else "Pendiente confirmar porcentaje de recargo del día"
+            alerta_prox
+            if alerta_prox
+            else (
+                None
+                if tasa.recargo_confirmado_hoy
+                else "Pendiente confirmar porcentaje de recargo del día"
+            )
         ),
         "brecha_porcentaje": _calcular_brecha_pct(tasa.tasa_bcv, tasa.tasa_usdt),
         "fuente": getattr(tasa, "fuente", "manual") or "manual",
@@ -1546,6 +1579,7 @@ def confirmar_recargo_diario(
             detail="Solo Dirección o Administración pueden ajustar manualmente las tasas BCV/USDT.",
         )
 
+    fv_objetivo = datos.fecha_valor_bcv or _obtener_fv_bcv_esperada(hoy)
     if tasa is None:
         if datos.tasa_bcv is None or datos.tasa_usdt is None:
             raise HTTPException(
@@ -1554,10 +1588,12 @@ def confirmar_recargo_diario(
             )
         tasa = TasaDiaria(
             fecha=hoy,
+            fecha_valor_bcv=fv_objetivo,
             tasa_bcv=datos.tasa_bcv,
             tasa_usdt=datos.tasa_usdt,
             recargo_porcentaje=datos.porcentaje_recargo,
             recargo_confirmado_hoy=True,
+            verificar_proximo_dia_habil=False,
             origen=_OrigenTasa.MANUAL.value,
             fuente="manual_emergencia",
             publicado_por_id=usuario_actual.id,
@@ -1568,12 +1604,19 @@ def confirmar_recargo_diario(
         tasa.recargo_porcentaje = datos.porcentaje_recargo
         tasa.recargo_confirmado_hoy = True
         tasa.publicado_por_id = usuario_actual.id
+        if datos.fecha_valor_bcv is not None:
+            tasa.fecha_valor_bcv = datos.fecha_valor_bcv
+        elif tasa.fecha_valor_bcv is None:
+            tasa.fecha_valor_bcv = fv_objetivo
         if datos.tasa_bcv is not None:
             tasa.tasa_bcv = datos.tasa_bcv
             tasa.fuente = "manual_emergencia"
+            tasa.verificar_proximo_dia_habil = False
         if datos.tasa_usdt is not None:
             tasa.tasa_usdt = datos.tasa_usdt
             tasa.fuente = "manual_emergencia"
+        if usuario_actual.rol in ROLES_ADMINISTRATIVOS:
+            tasa.verificar_proximo_dia_habil = False
 
     bd.commit()
     bd.refresh(tasa)

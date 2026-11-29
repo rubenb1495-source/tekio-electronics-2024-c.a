@@ -559,9 +559,21 @@ export default function DisenoDashboard({
                 <div className="h-7 w-72 rounded-lg bg-gray-200/70 animate-pulse" />
               ) : tasaHoy && tasaHoy.permite_bolivares ? (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs cifra-tabular">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 border border-gray-200/80 text-[#191818] font-bold">
-                    <span className="text-gray-500 font-medium">BCV</span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-bold ${
+                      tasaHoy.alerta_proximo_dia_habil
+                        ? "bg-amber-50 border-amber-300 text-amber-900"
+                        : "bg-white/80 border-gray-200/80 text-[#191818]"
+                    }`}
+                    title={tasaHoy.alerta_proximo_dia_habil || undefined}
+                  >
+                    <span className="text-gray-500 font-medium">Tasa BCV:</span>
                     {formatearBs(tasaHoy.tasa_bcv)}
+                    {tasaHoy.etiqueta_vigencia_bcv && (
+                      <span className="text-[10px] font-semibold text-[#E85A28] ml-0.5">
+                        ({tasaHoy.etiqueta_vigencia_bcv})
+                      </span>
+                    )}
                   </span>
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 border border-gray-200/80 text-[#191818] font-bold">
                     <span className="text-gray-500 font-medium">USDT</span>
