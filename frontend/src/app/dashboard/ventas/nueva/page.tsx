@@ -70,9 +70,9 @@ interface FilaPago {
 const ROLES_VENDEDORES = new Set([
   "ASESORA",
   "LIDER",
+  "LIDER_VENTAS",
+  "ENCARGADO",
   "TECNICO",
-  "ADMINISTRACION",
-  "DIRECCION",
 ]);
 
 function redondear2(valor: number): number {
