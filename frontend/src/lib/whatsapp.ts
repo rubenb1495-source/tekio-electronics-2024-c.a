@@ -404,7 +404,12 @@ export function formatearWhatsAppListaPrecios(
 
   lineas.push(
     "",
-    "🛡️ _Todos nuestros equipos incluyen 180 días de garantía Tekio Electronics._",
+    "────────────────────────",
+    "ℹ️ *CONDICIONES DE NUESTROS EQUIPOS:*",
+    "• Equipos *Refurbished (usados certificados)* en excelente estado.",
+    "• *6 meses de garantía*.",
+    "• Batería con *aval mínimo de duración de 2 horas*.",
+    "────────────────────────",
     "📲 WhatsApp: +58 424-4152658 · Valencia, Edo. Carabobo"
   );
   return lineas.join("\n");
