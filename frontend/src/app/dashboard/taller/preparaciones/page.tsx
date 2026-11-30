@@ -5,11 +5,15 @@ import {
   AlertCircle,
   BellRing,
   CheckCircle2,
+  Download,
+  FileSpreadsheet,
   Plus,
   Trash2,
   Wrench,
 } from "lucide-react";
+import ModalCargaMasivaPreparacion from "@/components/ModalCargaMasivaPreparacion";
 import {
+  descargarPdfApi,
   ErrorApi,
   extraerMensajeError,
   solicitarApi,
@@ -23,8 +27,10 @@ import type {
 } from "@/tipos/taller";
 
 const ESTADOS_TALLER: EstadoEquipo[] = [
+  "EN_REVISION",
   "POR_PREPARAR",
   "EN_PREPARACION",
+  "POR_INCIDENCIA",
   "LISTO",
   "HOSPITAL",
   "RESERVADO",
@@ -32,8 +38,10 @@ const ESTADOS_TALLER: EstadoEquipo[] = [
 ];
 
 const ESTADOS_EN_COLA = new Set<string>([
+  "EN_REVISION",
   "POR_PREPARAR",
   "EN_PREPARACION",
+  "POR_INCIDENCIA",
   "HOSPITAL",
 ]);
 
@@ -70,6 +78,7 @@ export default function PaginaPreparaciones() {
     RepuestoFaltanteFila[]
   >([{ descripcion: "", cantidad: "1" }]);
   const [guardando, setGuardando] = useState(false);
+  const [modalCargaMasiva, setModalCargaMasiva] = useState(false);
 
   // Cambio de estado individual y masivo en cola
   const [seleccionadosIds, setSeleccionadosIds] = useState<number[]>([]);
@@ -320,15 +329,50 @@ export default function PaginaPreparaciones() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-black text-slate-900">
-          Taller · Preparaciones por Serial
-        </h2>
-        <p className="text-sm text-slate-500">
-          Atiende equipos por preparar, descuenta componentes de Bodega y
-          reporta repuestos faltantes a Logística.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-black text-slate-900">
+            Taller · Preparaciones por Serial
+          </h2>
+          <p className="text-sm text-slate-500">
+            Atiende equipos por preparar, descuenta componentes de Bodega y
+            reporta repuestos faltantes a Logística.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              void descargarPdfApi(
+                "/api/preparacion/carga-masiva/plantilla?formato=xlsx",
+                "tekio_plantilla_preparacion_28cols.xlsx"
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-bold text-[#191818] cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-[#E85A28]" />
+            Descargar Plantilla (28 columnas)
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalCargaMasiva(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-black cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Carga Masiva (CSV / Excel)
+          </button>
+        </div>
       </div>
+
+      <ModalCargaMasivaPreparacion
+        abierto={modalCargaMasiva}
+        onCerrar={() => setModalCargaMasiva(false)}
+        onExito={(msg) => {
+          setExito(msg);
+          void cargarDatos();
+        }}
+      />
 
       {/* Tarjetas superiores */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

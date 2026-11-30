@@ -274,15 +274,40 @@ def _calcular_alertas_internas(bd: Session, hoy: date) -> dict[str, Any]:
             }
         )
 
+    # 6. Alertas de Taller: Requisiciones de repuestos ya RECIBIDOS en almacén (casados por Serial)
+    from app.modelos_logistica import RequisicionRepuesto
+
+    reqs_recibidas = (
+        bd.query(RequisicionRepuesto)
+        .filter(RequisicionRepuesto.estado == "RECIBIDO")
+        .order_by(RequisicionRepuesto.fecha_actualizacion.desc())
+        .limit(30)
+        .all()
+    )
+    alertas_repuestos_recibidos = [
+        {
+            "requisicion_id": r.id,
+            "codigo": r.codigo,
+            "serial_equipo": r.serial_equipo,
+            "marca_modelo": r.marca_modelo,
+            "repuesto_solicitado": r.repuesto_solicitado,
+            "prioridad": r.prioridad,
+            "mensaje": f"Repuesto disponible en almacén para Serial {r.serial_equipo}: {r.repuesto_solicitado} ({r.codigo}).",
+        }
+        for r in reqs_recibidas
+    ]
+
     return {
         "fecha_corte": hoy.isoformat(),
-        "total_alertas": len(stock_bajo) + len(cxp_alertas),
+        "total_alertas": len(stock_bajo) + len(cxp_alertas) + len(alertas_repuestos_recibidos),
         "total_stock_bajo": len(stock_bajo),
         "total_cxp": len(cxp_alertas),
         "total_seguridad": len(alertas_seguridad),
+        "total_repuestos_recibidos": len(alertas_repuestos_recibidos),
         "stock_bajo": stock_bajo,
         "cxp_por_vencer": cxp_alertas,
         "alertas_seguridad": alertas_seguridad,
+        "alertas_repuestos_recibidos": alertas_repuestos_recibidos,
     }
 
 

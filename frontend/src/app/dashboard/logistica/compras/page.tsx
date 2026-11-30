@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
+import PanelRequisicionesRepuestos from "@/components/PanelRequisicionesRepuestos";
 import PanelTrackingsInternacionales from "@/components/PanelTrackingsInternacionales";
 import {
   ErrorApi,
@@ -52,6 +53,7 @@ interface EquipoFormulario {
 }
 
 export default function PaginaCompras() {
+  const [pestana, setPestana] = useState<"COMPRAS" | "REQUISICIONES">("COMPRAS");
   const [compras, setCompras] = useState<CompraResumen[]>([]);
   const [busqueda, setBusqueda] = useState("");
   const [proveedores, setProveedores] = useState<Tercero[]>([]);
@@ -312,29 +314,62 @@ export default function PaginaCompras() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-sm font-bold text-slate-800 cursor-pointer">
-            <Upload className="w-4 h-4 text-[#E85A28]" />
-            <span>
-              {validandoArchivo ? "Validando..." : "Importar Excel/CSV"}
-            </span>
-            <input
-              type="file"
-              accept=".xlsx,.csv"
-              onChange={manejarSubirArchivo}
-              className="hidden"
-            />
-          </label>
+          <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-1">
+            <button
+              type="button"
+              onClick={() => setPestana("COMPRAS")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                pestana === "COMPRAS"
+                  ? "bg-white text-[#191818] shadow-xs"
+                  : "text-neutral-600 hover:text-[#191818]"
+              }`}
+            >
+              Compras e Importaciones
+            </button>
+            <button
+              type="button"
+              onClick={() => setPestana("REQUISICIONES")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                pestana === "REQUISICIONES"
+                  ? "bg-[#E85A28] text-white shadow-xs"
+                  : "text-neutral-600 hover:text-[#191818]"
+              }`}
+            >
+              Requisiciones de Repuestos
+            </button>
+          </div>
+          {pestana === "COMPRAS" && (
+            <>
+              <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-sm font-bold text-slate-800 cursor-pointer">
+                <Upload className="w-4 h-4 text-[#E85A28]" />
+                <span>
+                  {validandoArchivo ? "Validando..." : "Importar Excel/CSV"}
+                </span>
+                <input
+                  type="file"
+                  accept=".xlsx,.csv"
+                  onChange={manejarSubirArchivo}
+                  className="hidden"
+                />
+              </label>
 
-          <button
-            type="button"
-            onClick={() => setModalNueva(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Nueva compra
-          </button>
+              <button
+                type="button"
+                onClick={() => setModalNueva(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Nueva compra
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {pestana === "REQUISICIONES" ? (
+        <PanelRequisicionesRepuestos />
+      ) : (
+        <>
 
       <PanelImportacionMasiva
         flujoInicial="compras_internacionales"
@@ -763,6 +798,8 @@ export default function PaginaCompras() {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

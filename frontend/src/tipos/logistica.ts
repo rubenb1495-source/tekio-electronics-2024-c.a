@@ -11,8 +11,10 @@ export type ModalidadGuia = "AEREO" | "MARITIMO";
 export type EstadoGuia = "EN_TRANSITO" | "RECIBIDA";
 export type EstadoEquipo =
   | "EN_TRANSITO"
+  | "EN_REVISION"
   | "POR_PREPARAR"
   | "EN_PREPARACION"
+  | "POR_INCIDENCIA"
   | "LISTO"
   | "HOSPITAL"
   | "RESERVADO"
