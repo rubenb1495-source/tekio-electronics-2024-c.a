@@ -154,8 +154,8 @@ def _leer_hoja_dict(ws: Any) -> list[tuple[int, dict[str, Any]]]:
 
 
 class ResetAperturaEntrada(BaseModel):
-    password: str = Field(min_length=1)
-    frase_confirmacion: str = Field(min_length=1)
+    password: str = Field(default="")
+    frase_confirmacion: str = Field(default="")
 
 
 @enrutador.post("/api/admin/reset-apertura")
@@ -164,16 +164,20 @@ def endpoint_reset_apertura(
     usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
-    if not verificar_clave(datos.password, usuario_actual.clave_hash or ""):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Contraseña incorrecta. Confirmación de Dirección rechazada.",
-        )
-    if datos.frase_confirmacion.strip() != FRASE_CONFIRMACION_RESET:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f'Frase de confirmación inválida. Debe escribir exactamente: "{FRASE_CONFIRMACION_RESET}".',
-        )
+    import os
+
+    es_staging = (os.getenv("APP_ENV", "production") or "production").strip().lower() == "staging"
+    if not es_staging:
+        if not datos.password or not verificar_clave(datos.password, usuario_actual.clave_hash or ""):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Contraseña incorrecta. Confirmación de Dirección rechazada.",
+            )
+        if datos.frase_confirmacion.strip() != FRASE_CONFIRMACION_RESET:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f'Frase de confirmación inválida. Debe escribir exactamente: "{FRASE_CONFIRMACION_RESET}".',
+            )
     resultado = ejecutar_reset_apertura(bd)
     registrar_auditoria(
         bd,

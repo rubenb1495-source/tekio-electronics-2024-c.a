@@ -354,9 +354,17 @@ async def manejar_error_validacion_422(
     )
 
 
+@app.get("/api/health", tags=["Sistema"])
 @app.get("/api/salud", tags=["Sistema"])
 def verificar_salud() -> dict[str, str]:
-    return {"estado": "activo", "servicio": "Tekio Electronics API - Fase 1"}
+    import os
+
+    entorno = (os.getenv("APP_ENV", "production") or "production").strip().lower()
+    return {
+        "estado": "activo",
+        "servicio": "Tekio Electronics API - Fase 1",
+        "entorno": entorno,
+    }
 
 
 app.include_router(autenticacion.enrutador)
