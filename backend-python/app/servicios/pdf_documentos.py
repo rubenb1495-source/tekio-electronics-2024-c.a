@@ -310,6 +310,7 @@ def generar_pdf_lista_precios(
     fecha_emision: date,
     tasa_bcv: Decimal = Decimal("0"),
     tipo_precio: str = "PROMO",
+    contacto_asesora: dict[str, Any] | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=letter)
@@ -317,12 +318,26 @@ def generar_pdf_lista_precios(
     pagina = 1
     es_regular = (tipo_precio or "PROMO").upper() == "REGULAR"
 
+    contacto_etiqueta = ""
+    if contacto_asesora:
+        nom_a = str(contacto_asesora.get("nombre") or "").strip()
+        tel_a = str(contacto_asesora.get("telefono") or "").strip()
+        et_a = str(contacto_asesora.get("etiqueta") or "").strip()
+        if nom_a and tel_a:
+            contacto_etiqueta = f"Asesora: {nom_a} · Tel: {tel_a}"
+        elif et_a:
+            contacto_etiqueta = et_a
+        elif tel_a:
+            contacto_etiqueta = f"Asesoría y Pedidos: {tel_a}"
+
     def iniciar_pagina(num_pag: int) -> float:
         sub_der = (
             (f"Tasa BCV ref.: Bs. {tasa_bcv:,.2f}" if tasa_bcv > 0 else "Precios sujetos a tasa BCV vigente")
             if es_regular
             else "Precios en USD Divisas"
         )
+        if contacto_etiqueta:
+            sub_der = f"{contacto_etiqueta}  |  {sub_der}"
         y_inicio = _dibujar_encabezado_corporativo(
             pdf,
             ancho,
@@ -474,11 +489,14 @@ def generar_pdf_lista_precios(
         else "Precios expresados en USD Divisas. Disponibilidad sujeta a inventario al momento de la compra."
     )
     pdf.drawString(0.50 * inch, 0.55 * inch, texto_pie)
-    pdf.drawString(
-        0.50 * inch,
-        0.41 * inch,
-        "Equipos Refurbished certificados · 6 meses de garantía · Batería aval mínimo 2 horas · WhatsApp: +58 424-4152658",
+    pie_contacto = (
+        f"Asesoría y Pedidos · {contacto_etiqueta}"
+        if contacto_etiqueta
+        else "Equipos Refurbished certificados · 6 meses de garantía · Batería aval mínimo 2 horas"
     )
+    pdf.setFillColorRGB(0.910, 0.353, 0.157)
+    pdf.setFont("Helvetica-Bold", 8.0)
+    pdf.drawString(0.50 * inch, 0.41 * inch, pie_contacto[:115])
 
     pdf.save()
     return buffer.getvalue()

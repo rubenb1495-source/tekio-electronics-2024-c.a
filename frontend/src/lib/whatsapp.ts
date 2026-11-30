@@ -409,9 +409,24 @@ export function formatearWhatsAppListaPrecios(
     "• Equipos *Refurbished (usados certificados)* en excelente estado.",
     "• *6 meses de garantía*.",
     "• Batería con *aval mínimo de duración de 2 horas*.",
-    "────────────────────────",
-    "📲 WhatsApp: +58 424-4152658 · Valencia, Edo. Carabobo"
+    "────────────────────────"
   );
+
+  const contacto = lista.contacto_asesora;
+  if (contacto && contacto.multiples && contacto.multiples.length > 1) {
+    lineas.push("📲 *Asesoría y Pedidos:*");
+    for (const m of contacto.multiples) {
+      lineas.push(`• ${m.nombre} (${m.sucursal}): ${m.telefono}`);
+    }
+  } else if (contacto && contacto.nombre && contacto.telefono) {
+    lineas.push(
+      `📲 *Asesoría y Pedidos:* ${contacto.nombre} · ${contacto.telefono}`
+    );
+  } else if (contacto && contacto.etiqueta) {
+    lineas.push(`📲 *Asesoría y Pedidos:* ${contacto.etiqueta}`);
+  } else {
+    lineas.push("📲 *Asesoría y Pedidos:* Ventas Tekio · 0412-5284961");
+  }
   return lineas.join("\n");
 }
 

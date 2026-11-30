@@ -58,6 +58,27 @@ export interface ItemListaPrecio {
   precio_bs?: number | null;
 }
 
+export interface ContactoAsesoraLista {
+  usuario_id?: number | null;
+  nombre: string;
+  telefono: string;
+  etiqueta: string;
+  multiples?: Array<{
+    nombre: string;
+    telefono: string;
+    sucursal: string;
+  }>;
+}
+
+export interface AsesoraContactoOption {
+  id: number;
+  nombre: string;
+  rol: string;
+  telefono: string;
+  sucursal_id: number | null;
+  sucursal: string;
+}
+
 export interface ListaPreciosRespuesta {
   fecha_emision: string;
   sucursal: string;
@@ -66,6 +87,8 @@ export interface ListaPreciosRespuesta {
   total_modelos: number;
   total_unidades: number;
   items: ItemListaPrecio[];
+  contacto_asesora?: ContactoAsesoraLista;
+  asesoras_disponibles?: AsesoraContactoOption[];
 }
 
 export interface CotizacionDetalleItem {

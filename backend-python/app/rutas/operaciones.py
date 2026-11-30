@@ -815,28 +815,183 @@ def _construir_lista_precios(
     return respuesta
 
 
+ROLES_ASESORIA_LISTA: tuple[str, ...] = (
+    RolUsuario.ASESORA.value,
+    RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.ENCARGADO.value,
+)
+
+
+def _telefono_sucursal_tienda(bd: Session, sucursal_id: int | None) -> str:
+    """Devuelve el teléfono de una sucursal de tipo TIENDA (nunca Administración ni Depósito/Taller)."""
+    if sucursal_id is not None:
+        suc = bd.query(Sucursal).filter(Sucursal.id == sucursal_id).first()
+        if suc and (getattr(suc, "telefono", "") or "").strip():
+            if "dep" not in suc.nombre.lower() and "taller" not in suc.nombre.lower():
+                return suc.telefono.strip()
+    suc_tienda = (
+        bd.query(Sucursal)
+        .filter(Sucursal.tipo == "TIENDA")
+        .order_by(Sucursal.id.asc())
+        .first()
+    )
+    if suc_tienda and (getattr(suc_tienda, "telefono", "") or "").strip():
+        return suc_tienda.telefono.strip()
+    return "0412-5284961"
+
+
+def _listar_asesoras_contacto(bd: Session, sucursal_id: int | None = None) -> list[dict[str, Any]]:
+    q = (
+        bd.query(Usuario)
+        .options(joinedload(Usuario.sucursal))
+        .filter(
+            Usuario.activo.is_(True),
+            Usuario.rol.in_(ROLES_ASESORIA_LISTA),
+        )
+    )
+    if sucursal_id is not None:
+        q = q.filter(Usuario.sucursal_id == sucursal_id)
+    filas = q.order_by(Usuario.nombre.asc()).all()
+    salida: list[dict[str, Any]] = []
+    for u in filas:
+        tel = (getattr(u, "telefono", "") or "").strip()
+        if not tel and u.sucursal and (getattr(u.sucursal, "telefono", "") or "").strip():
+            if "dep" not in u.sucursal.nombre.lower() and "taller" not in u.sucursal.nombre.lower():
+                tel = u.sucursal.telefono.strip()
+        if not tel:
+            continue
+        salida.append(
+            {
+                "id": u.id,
+                "nombre": u.nombre,
+                "rol": u.rol,
+                "telefono": tel,
+                "sucursal_id": u.sucursal_id,
+                "sucursal": u.sucursal.nombre if u.sucursal else "Tekio",
+            }
+        )
+    return salida
+
+
+def _resolver_contacto_asesora(
+    bd: Session,
+    usuario_actual: Usuario,
+    sucursal_id: int | None = None,
+    asesora_id: int | None = None,
+) -> dict[str, Any]:
+    """Resuelve el contacto comercial de la asesora (nunca el de Administración ni Depósito/Taller)."""
+    if asesora_id is not None:
+        u_sel = (
+            bd.query(Usuario)
+            .options(joinedload(Usuario.sucursal))
+            .filter(Usuario.id == asesora_id, Usuario.activo.is_(True))
+            .first()
+        )
+        if u_sel is not None:
+            tel = (getattr(u_sel, "telefono", "") or "").strip() or _telefono_sucursal_tienda(
+                bd, u_sel.sucursal_id or sucursal_id
+            )
+            return {
+                "usuario_id": u_sel.id,
+                "nombre": u_sel.nombre,
+                "telefono": tel,
+                "etiqueta": f"Asesora: {u_sel.nombre} · Tel: {tel}",
+                "multiples": [
+                    {
+                        "nombre": u_sel.nombre,
+                        "telefono": tel,
+                        "sucursal": u_sel.sucursal.nombre if u_sel.sucursal else "Tekio",
+                    }
+                ],
+            }
+
+    if usuario_actual.rol in ROLES_ASESORIA_LISTA:
+        tel_propio = (getattr(usuario_actual, "telefono", "") or "").strip()
+        if not tel_propio:
+            tel_propio = _telefono_sucursal_tienda(bd, usuario_actual.sucursal_id or sucursal_id)
+        suc_nom = usuario_actual.sucursal.nombre if usuario_actual.sucursal else "Tekio"
+        return {
+            "usuario_id": usuario_actual.id,
+            "nombre": usuario_actual.nombre,
+            "telefono": tel_propio,
+            "etiqueta": f"Asesora: {usuario_actual.nombre} · Tel: {tel_propio}",
+            "multiples": [
+                {"nombre": usuario_actual.nombre, "telefono": tel_propio, "sucursal": suc_nom}
+            ],
+        }
+
+    asesoras = _listar_asesoras_contacto(bd, sucursal_id=sucursal_id)
+    if not asesoras and sucursal_id is not None:
+        asesoras = _listar_asesoras_contacto(bd, sucursal_id=None)
+
+    if len(asesoras) == 1:
+        a = asesoras[0]
+        return {
+            "usuario_id": a["id"],
+            "nombre": a["nombre"],
+            "telefono": a["telefono"],
+            "etiqueta": f"Asesora: {a['nombre']} · Tel: {a['telefono']}",
+            "multiples": [
+                {"nombre": a["nombre"], "telefono": a["telefono"], "sucursal": a["sucursal"]}
+            ],
+        }
+    if len(asesoras) > 1:
+        partes = [f"{a['nombre']} ({a['telefono']})" for a in asesoras[:3]]
+        return {
+            "usuario_id": None,
+            "nombre": "",
+            "telefono": asesoras[0]["telefono"],
+            "etiqueta": "Asesoras: " + " | ".join(partes),
+            "multiples": [
+                {"nombre": a["nombre"], "telefono": a["telefono"], "sucursal": a["sucursal"]}
+                for a in asesoras
+            ],
+        }
+
+    tel_sede = _telefono_sucursal_tienda(bd, sucursal_id)
+    return {
+        "usuario_id": None,
+        "nombre": "Ventas Tekio",
+        "telefono": tel_sede,
+        "etiqueta": f"Asesoría y Pedidos · Tel: {tel_sede}",
+        "multiples": [{"nombre": "Ventas Tekio", "telefono": tel_sede, "sucursal": "Tekio"}],
+    }
+
+
 @enrutador.get("/catalogo/lista-precios")
 def obtener_lista_precios(
     sucursal_id: int | None = Query(default=None),
     categoria: str | None = Query(default=None),
     tipo_precio: str = Query(default="PROMO"),
-    _usuario: Usuario = Depends(obtener_usuario_actual),
+    asesora_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
-    return _construir_lista_precios(
+    datos = _construir_lista_precios(
         bd,
         sucursal_id=sucursal_id,
         categoria=categoria,
         tipo_precio=tipo_precio,
     )
+    datos["contacto_asesora"] = _resolver_contacto_asesora(
+        bd,
+        usuario_actual,
+        sucursal_id=sucursal_id,
+        asesora_id=asesora_id,
+    )
+    datos["asesoras_disponibles"] = _listar_asesoras_contacto(bd, sucursal_id=None)
+    return datos
 
 
+@enrutador.get("/inventario/lista-precios/pdf")
 @enrutador.get("/catalogo/lista-precios-pdf")
 def descargar_lista_precios_pdf(
     sucursal_id: int | None = Query(default=None),
     categoria: str | None = Query(default=None),
     tipo_precio: str = Query(default="PROMO"),
-    _usuario: Usuario = Depends(obtener_usuario_actual),
+    asesora_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
     datos = _construir_lista_precios(
@@ -845,12 +1000,19 @@ def descargar_lista_precios_pdf(
         categoria=categoria,
         tipo_precio=tipo_precio,
     )
+    contacto = _resolver_contacto_asesora(
+        bd,
+        usuario_actual,
+        sucursal_id=sucursal_id,
+        asesora_id=asesora_id,
+    )
     pdf_bytes = generar_pdf_lista_precios(
         items=datos["items"],
         sucursal_nombre=datos["sucursal"],
         fecha_emision=date.fromisoformat(datos["fecha_emision"]),
         tasa_bcv=Decimal(str(datos.get("tasa_bcv", 0))),
         tipo_precio=datos["tipo_precio"],
+        contacto_asesora=contacto,
     )
     sufijo = datos["tipo_precio"].lower()
     return Response(
@@ -858,6 +1020,112 @@ def descargar_lista_precios_pdf(
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'inline; filename="lista-precios-tekio-{sufijo}-{datos["fecha_emision"]}.pdf"'
+        },
+    )
+
+
+@enrutador.get("/catalogo/lista-precios-excel")
+def descargar_lista_precios_excel(
+    sucursal_id: int | None = Query(default=None),
+    categoria: str | None = Query(default=None),
+    tipo_precio: str = Query(default="PROMO"),
+    asesora_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    datos = _construir_lista_precios(
+        bd,
+        sucursal_id=sucursal_id,
+        categoria=categoria,
+        tipo_precio=tipo_precio,
+    )
+    contacto = _resolver_contacto_asesora(
+        bd,
+        usuario_actual,
+        sucursal_id=sucursal_id,
+        asesora_id=asesora_id,
+    )
+    es_regular = datos["tipo_precio"] == "REGULAR"
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Lista_Precios_Tekio"
+    fill_brand = PatternFill(start_color="E85A28", end_color="E85A28", fill_type="solid")
+    fill_sub = PatternFill(start_color="FDF0EB", end_color="FDF0EB", fill_type="solid")
+    fill_hdr = PatternFill(start_color="F6F6F6", end_color="F6F6F6", fill_type="solid")
+    font_white = Font(bold=True, color="FFFFFF", size=11)
+    font_brand = Font(bold=True, color="C9461A", size=10)
+    font_hdr = Font(bold=True, color="191818", size=10)
+
+    cols = 5 if es_regular else 4
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=cols)
+    ws["A1"] = f"TEKIO ELECTRONICS · LISTA DE PRECIOS ({datos['sucursal']}) · {datos['fecha_emision']}"
+    ws["A1"].fill = fill_brand
+    ws["A1"].font = font_white
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 24
+
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=cols)
+    ws["A2"] = f"Contacto / Pedidos: {contacto['etiqueta']}"
+    ws["A2"].fill = fill_sub
+    ws["A2"].font = font_brand
+    ws.row_dimensions[2].height = 20
+
+    headers = (
+        ["Modelo", "Características", "Disponibles", "Precio Regular (USD)", "Precio Regular (Bs)"]
+        if es_regular
+        else ["Modelo", "Características", "Disponibles", "Precio Promo (USD)"]
+    )
+    ws.append(headers)
+    for c_idx in range(1, cols + 1):
+        cell = ws.cell(row=3, column=c_idx)
+        cell.fill = fill_hdr
+        cell.font = font_hdr
+
+    for item in datos["items"]:
+        if es_regular:
+            ws.append(
+                [
+                    item["modelo"],
+                    item.get("caracteristicas", ""),
+                    item["disponibles"],
+                    item["precio_usd"],
+                    item.get("precio_bs") or 0,
+                ]
+            )
+        else:
+            ws.append(
+                [
+                    item["modelo"],
+                    item.get("caracteristicas", ""),
+                    item["disponibles"],
+                    item["precio_usd"],
+                ]
+            )
+
+    ws.append([])
+    ws.append(["CONDICIONES DE NUESTROS EQUIPOS:"])
+    ws.append(["• Equipos Refurbished (usados certificados) en excelente estado."])
+    ws.append(["• 6 meses de garantía."])
+    ws.append(["• Batería con aval mínimo de duración de 2 horas."])
+    ws.append([f"• {contacto['etiqueta']}"])
+
+    for idx_col in range(1, cols + 1):
+        ws.column_dimensions[get_column_letter(idx_col)].width = 28 if idx_col <= 2 else 18
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    sufijo = datos["tipo_precio"].lower()
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="lista-precios-tekio-{sufijo}-{datos["fecha_emision"]}.xlsx"'
         },
     )
 
