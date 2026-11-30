@@ -136,16 +136,39 @@ def listar_vueltos_pago_movil(
         q = q.filter(VueltoPagoMovil.sucursal_id == sucursal_id)
 
     filas = q.order_by(VueltoPagoMovil.id.desc()).all()
+    hoy = obtener_fecha_hoy()
     pendientes = [f for f in filas if f.estado == "PENDIENTE"]
+    vencidos = [f for f in pendientes if f.fecha_limite_pago and f.fecha_limite_pago < hoy]
+    pagados_hoy = [
+        f
+        for f in filas
+        if f.estado == "PAGADO" and f.pagado_en is not None and f.pagado_en.date() == hoy
+    ]
+    cuentas_bs = (
+        bd.query(InstrumentoFinanciero)
+        .filter(
+            InstrumentoFinanciero.moneda == "BS",
+            InstrumentoFinanciero.activo.is_(True),
+        )
+        .order_by(InstrumentoFinanciero.nombre.asc())
+        .all()
+    )
     return {
         "total": len(filas),
         "pendientes": len(pendientes),
+        "vencidos": len(vencidos),
+        "pagados_hoy": len(pagados_hoy),
+        "pagado_hoy_bs": _r2(sum((Decimal(f.monto_bs or 0) for f in pagados_hoy), Decimal("0"))),
         "total_pendiente_usd": _r2(sum((Decimal(f.monto_usd or 0) for f in pendientes), Decimal("0"))),
         "total_pendiente_bs": _r2(sum((Decimal(f.monto_bs or 0) for f in pendientes), Decimal("0"))),
+        "cuentas_bs_disponibles": [
+            {"id": c.id, "nombre": c.nombre, "moneda": c.moneda} for c in cuentas_bs
+        ],
         "items": [_serializar_vuelto(f) for f in filas],
     }
 
 
+@enrutador.post("/api/administracion/vueltos/{vuelto_id}/pagar")
 @enrutador.patch("/api/administracion/vueltos/{vuelto_id}/pagar")
 def marcar_vuelto_pagado(
     vuelto_id: int,

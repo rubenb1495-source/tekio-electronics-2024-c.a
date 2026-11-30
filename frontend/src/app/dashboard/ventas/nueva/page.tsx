@@ -177,6 +177,13 @@ export default function PaginaNuevaVentaPOS() {
   const [casheaNumeroOrden, setCasheaNumeroOrden] = useState("");
   const [sinCargadorAutorizado, setSinCargadorAutorizado] = useState(false);
   const [motivoSinCargador, setMotivoSinCargador] = useState("");
+  // Vuelto en Bs por Pago Móvil (Tasa USDT)
+  const [vueltoPmActivo, setVueltoPmActivo] = useState(false);
+  const [vueltoPmMontoUsd, setVueltoPmMontoUsd] = useState("");
+  const [vueltoPmBanco, setVueltoPmBanco] = useState("");
+  const [vueltoPmTelefono, setVueltoPmTelefono] = useState("");
+  const [vueltoPmCedula, setVueltoPmCedula] = useState("");
+  const [vueltoPmTitular, setVueltoPmTitular] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [ventaCreada, setVentaCreada] = useState<VentaResumen | null>(null);
   const [copiado, setCopiado] = useState(false);
@@ -821,6 +828,16 @@ export default function PaginaNuevaVentaPOS() {
           sin_cargador: faltaCargador && sinCargadorAutorizado,
           motivo_sin_cargador:
             faltaCargador && sinCargadorAutorizado ? motivoSinCargador.trim() : "",
+          vuelto_pago_movil:
+            vueltoPmActivo && Number(vueltoPmMontoUsd) > 0
+              ? {
+                  monto_usd: Number(vueltoPmMontoUsd),
+                  banco_destino: vueltoPmBanco.trim(),
+                  telefono_destino: vueltoPmTelefono.trim(),
+                  cedula_destino: vueltoPmCedula.trim(),
+                  cliente_nombre: vueltoPmTitular.trim() || undefined,
+                }
+              : null,
           nota: nota.trim(),
           cotizacion_id: cotizacionOrigenId,
         }),
@@ -2256,6 +2273,97 @@ export default function PaginaNuevaVentaPOS() {
             />
             Permitir registrar como Cuenta por Cobrar (CON_SALDO)
           </label>
+
+          {/* Bloque opcional de Vuelto en Bs por Pago Móvil (Tasa USDT) */}
+          <div className="rounded-2xl border border-neutral-200 bg-[#F6F6F6]/70 p-4 space-y-3">
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <div>
+                <p className="text-xs font-black text-[#191818]">
+                  ¿El cliente requiere Vuelto en Bs por Pago Móvil? (Tasa USDT)
+                </p>
+                <p className="text-[11px] text-neutral-500">
+                  Se calcula automáticamente a tasa USDT y se envía a Administración (plazo siguiente día hábil).
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={vueltoPmActivo}
+                onChange={(e) => setVueltoPmActivo(e.target.checked)}
+                className="w-4 h-4 accent-[#E85A28]"
+              />
+            </label>
+            {vueltoPmActivo && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-neutral-200">
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Monto vuelto (USD) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={vueltoPmMontoUsd}
+                    onChange={(e) => setVueltoPmMontoUsd(e.target.value)}
+                    placeholder="Ej. 10.00"
+                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-mono tabular-nums"
+                  />
+                  {Number(vueltoPmMontoUsd) > 0 && tasaHoy?.tasa_usdt && (
+                    <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums">
+                      ≈ {formatearBs(Number(vueltoPmMontoUsd) * Number(tasaHoy.tasa_usdt))} (USDT Bs {Number(tasaHoy.tasa_usdt).toFixed(2)})
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Banco destino *
+                  </label>
+                  <input
+                    type="text"
+                    value={vueltoPmBanco}
+                    onChange={(e) => setVueltoPmBanco(e.target.value)}
+                    placeholder="Ej. Banesco / Mercantil / Pago Móvil"
+                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Teléfono Pago Móvil *
+                  </label>
+                  <input
+                    type="text"
+                    value={vueltoPmTelefono}
+                    onChange={(e) => setVueltoPmTelefono(e.target.value)}
+                    placeholder="0414-1234567"
+                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Cédula / RIF *
+                  </label>
+                  <input
+                    type="text"
+                    value={vueltoPmCedula}
+                    onChange={(e) => setVueltoPmCedula(e.target.value)}
+                    placeholder="V-12345678"
+                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Titular (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={vueltoPmTitular}
+                    onChange={(e) => setVueltoPmTitular(e.target.value)}
+                    placeholder="Nombre del titular del Pago Móvil"
+                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Alerta obligatoria de cargador al vender equipos */}
           {faltaCargador && (

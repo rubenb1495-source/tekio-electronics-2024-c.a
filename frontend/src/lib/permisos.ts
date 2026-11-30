@@ -44,9 +44,9 @@ export function obtenerPermisos(
     puedeVerCostos: esLogistica,
     puedeGestionarCatalogo: esLogistica,
     puedeGestionarCompras: esLogistica,
-    puedeRegistrarTraslados: esLogistica || esEncargado || r === "LIDER",
+    puedeRegistrarTraslados: esLogistica || esEncargado || r === "LIDER" || r === "LIDER_VENTAS",
     puedeLiquidar: esAdmin,
-    puedeVerComisiones: esAdmin || esEncargado,
+    puedeVerComisiones: esAdmin || esEncargado || r === "LIDER_VENTAS",
     puedeVerFinanzasGlobales: esAdmin,
     puedeGestionarUsuarios: esAdmin,
     puedeEditarTasasManual: esAdmin,
@@ -93,9 +93,14 @@ export function puedeAccederRuta(
     return p.puedeVerFinanzasGlobales;
   }
 
-  // Comisiones (Admin: total + liquidar; Encargado: lectura de su sucursal/propias)
+  // Comisiones (Admin: total + liquidar; Encargado/Líder Ventas: lectura de su sucursal/propias)
   if (ruta.startsWith("/dashboard/finanzas/comisiones")) {
     return p.puedeVerComisiones;
+  }
+
+  // Vueltos en Bs por Pago Móvil
+  if (ruta.startsWith("/dashboard/finanzas/vueltos")) {
+    return p.esAdmin || rol === "ENCARGADO" || rol === "LIDER" || rol === "LIDER_VENTAS";
   }
 
   // Compras, guías y recepción por serial (exclusivo logística/admin, bloqueado para ENCARGADO)

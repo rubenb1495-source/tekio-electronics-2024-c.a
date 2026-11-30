@@ -25,6 +25,7 @@ const ROLES_DISPONIBLES: RolUsuario[] = [
   "ASESORA",
   "ENCARGADO",
   "LIDER",
+  "LIDER_VENTAS",
   "TECNICO",
   "LOGISTICA",
   "ADMINISTRACION",

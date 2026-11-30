@@ -30,6 +30,7 @@ import {
   ShoppingCart,
   Truck,
   Users,
+  Wallet,
   Wrench,
   X,
 } from "lucide-react";
@@ -254,6 +255,12 @@ export default function DisenoDashboard({
           etiqueta: "Tesorería y Divisas",
           icono: <ArrowLeftRight className="w-4 h-4 shrink-0" />,
           visible: esAdmin,
+        },
+        {
+          href: "/dashboard/finanzas/vueltos",
+          etiqueta: "Vueltos Pago Móvil",
+          icono: <Wallet className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: esAdmin || ["ENCARGADO", "LIDER", "LIDER_VENTAS"].includes(usuario.rol),
         },
         {
           href: "/dashboard/finanzas/apertura",

@@ -4,11 +4,15 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Award,
   Download,
+  Maximize2,
+  Minimize2,
   RefreshCw,
+  Settings2,
   Target,
   TrendingUp,
   Tv,
   Users,
+  X,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, formatearUsd, obtenerToken, solicitarApi } from "@/servicios/api";
@@ -60,6 +64,10 @@ export default function PaginaVentasEnVivo() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [ultimaAct, setUltimaAct] = useState<string>("");
+  const [modoTv, setModoTv] = useState(false);
+  const [modalMetas, setModalMetas] = useState(false);
+  const [metasEdit, setMetasEdit] = useState<Array<{ id: number; nombre: string; meta_mensual_usd: string }>>([]);
+  const [guardandoMetas, setGuardandoMetas] = useState(false);
 
   const puedeExportar = Boolean(
     usuario &&
@@ -67,6 +75,47 @@ export default function PaginaVentasEnVivo() {
         usuario.rol
       )
   );
+  const puedeEditarMetas = Boolean(
+    usuario && ["DIRECCION", "ADMINISTRACION", "LIDER_VENTAS"].includes(usuario.rol)
+  );
+
+  const abrirModalMetas = () => {
+    if (!datos) return;
+    setMetasEdit(
+      datos.equipos.map((eq) => ({
+        id: eq.id,
+        nombre: eq.nombre,
+        meta_mensual_usd: String(eq.meta_mensual_usd),
+      }))
+    );
+    setModalMetas(true);
+  };
+
+  const guardarMetas = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGuardandoMetas(true);
+    setError(null);
+    try {
+      await solicitarApi("/api/ventas/equipos-metas", {
+        method: "PUT",
+        body: JSON.stringify({
+          equipos: metasEdit.map((m) => ({
+            id: m.id,
+            nombre: m.nombre.trim(),
+            meta_mensual_usd: Number(m.meta_mensual_usd) || 0,
+          })),
+        }),
+      });
+      setModalMetas(false);
+      await cargar();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi ? err.message : "No se pudieron actualizar las metas."
+      );
+    } finally {
+      setGuardandoMetas(false);
+    }
+  };
 
   const cargar = useCallback(async () => {
     setError(null);
@@ -108,7 +157,13 @@ export default function PaginaVentasEnVivo() {
   };
 
   return (
-    <div className="space-y-6">
+    <div
+      className={
+        modoTv
+          ? "fixed inset-0 z-50 overflow-y-auto bg-[#F6F6F6] p-6 space-y-6"
+          : "space-y-6"
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-4 bg-white rounded-2xl border border-neutral-200 p-5">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-xl bg-[#FDF0EB] border border-[#E85A28]/30 flex items-center justify-center text-[#E85A28]">
@@ -125,7 +180,25 @@ export default function PaginaVentasEnVivo() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModoTv((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E85A28]/40 bg-[#FDF0EB] hover:bg-[#FCE3D9] text-xs font-bold text-[#E85A28] cursor-pointer"
+          >
+            {modoTv ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {modoTv ? "Salir Modo TV" : "Modo TV"}
+          </button>
+          {puedeEditarMetas && datos && (
+            <button
+              type="button"
+              onClick={abrirModalMetas}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-bold text-[#191818] cursor-pointer"
+            >
+              <Settings2 className="w-3.5 h-3.5 text-[#E85A28]" />
+              Configurar Metas
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void cargar()}
@@ -308,6 +381,82 @@ export default function PaginaVentasEnVivo() {
           </div>
         </>
       ) : null}
+
+      {/* Modal Configurar Equipos y Metas */}
+      {modalMetas && (
+        <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-neutral-200 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-[#191818]">
+                Configurar Equipos y Metas Mensuales
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalMetas(false)}
+                className="p-1 rounded-lg text-neutral-500 hover:bg-neutral-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={guardarMetas} className="space-y-3">
+              {metasEdit.map((m, idx) => (
+                <div key={m.id} className="p-3 rounded-xl bg-[#F6F6F6] border border-neutral-200 space-y-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                      Nombre del Equipo #{idx + 1}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={m.nombre}
+                      onChange={(e) => {
+                        const copia = [...metasEdit];
+                        copia[idx] = { ...m, nombre: e.target.value };
+                        setMetasEdit(copia);
+                      }}
+                      className="w-full px-3 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                      Meta mensual (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={m.meta_mensual_usd}
+                      onChange={(e) => {
+                        const copia = [...metasEdit];
+                        copia[idx] = { ...m, meta_mensual_usd: e.target.value };
+                        setMetasEdit(copia);
+                      }}
+                      className="w-full px-3 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+              ))}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalMetas(false)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoMetas}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {guardandoMetas ? "Guardando..." : "Guardar Metas"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
