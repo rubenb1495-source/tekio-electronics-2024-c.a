@@ -497,21 +497,29 @@ def _calcular_preview_cierre_caja(
         for a in sorted(por_asesor.values(), key=lambda x: (-x["total_promo_usd"], x["asesor"]))
     ]
 
-    # Movimientos financieros operativos del día
-    # Excluye automáticamente egresos de tipo LIQUIDACION_COMISION para no distorsionar el cuadre diario
+    # Movimientos financieros operativos del día:
+    # - Excluye siempre saldos iniciales de apertura (APERTURA), liquidaciones de comisiones
+    #   y traslados internos hacia Administración (TRASLADO_CAJA_ADMIN).
+    # - En el cierre individual de una tienda (sucursal_id != None), solo incluye movimientos
+    #   de ventas/abonos/vueltos pertenecientes a esa tienda específica.
+    tipos_excluidos_cierre = (
+        TipoDocumentoPago.LIQUIDACION_COMISION.value,
+        "APERTURA",
+        "TRASLADO_CAJA_ADMIN",
+    )
     q_pagos = (
         bd.query(Pago)
         .options(joinedload(Pago.instrumento), joinedload(Pago.venta))
         .filter(
             Pago.fecha == fecha_op,
             Pago.anulado.is_(False),
-            Pago.tipo_documento != TipoDocumentoPago.LIQUIDACION_COMISION.value,
+            Pago.tipo_documento.notin_(tipos_excluidos_cierre),
         )
     )
     pagos_dia = q_pagos.all()
     if sucursal_id is not None:
         pagos_dia = [
-            p for p in pagos_dia if (p.venta is None or p.venta.sucursal_id == sucursal_id)
+            p for p in pagos_dia if p.venta is not None and p.venta.sucursal_id == sucursal_id
         ]
 
     total_ingresos_usd = Decimal("0")

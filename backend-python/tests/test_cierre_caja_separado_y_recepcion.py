@@ -71,6 +71,7 @@ def test_cierre_caja_aislamiento_por_tienda_y_recepcion_en_administracion(
             bd.add(caja_admin)
         bd.add_all([caja_t1, caja_t2])
         bd.commit()
+        caja_t1_id = caja_t1.id
     finally:
         try:
             next(gen_bd)
@@ -89,6 +90,26 @@ def test_cierre_caja_aislamiento_por_tienda_y_recepcion_en_administracion(
     assert "Efectivo divisas Tienda 1" in nombres_locales
     assert "Efectivo divisas Tienda 2" not in nombres_locales
     assert "Efectivo divisas Administración" not in nombres_locales
+
+    # 1b. Cargar saldo inicial de APERTURA ($160) en Caja Tienda 1 y verificar que NO contamina el cierre diario de tienda
+    r_ap = cliente.post(
+        "/api/finanzas/apertura/cargar-saldos-iniciales",
+        headers=cab_dir,
+        json={
+            "fecha_apertura": hoy_str,
+            "saldos": [{"instrumento_id": caja_t1_id, "saldo_inicial": 160.0}],
+        },
+    )
+    assert r_ap.status_code == 200, r_ap.text
+
+    r_prev_t1 = cliente.get(
+        f"/api/finanzas/cierre-caja/preview?fecha={hoy_str}&sucursal_id=1",
+        headers=cab_dir,
+    )
+    assert r_prev_t1.status_code == 200, r_prev_t1.text
+    prev_t1 = r_prev_t1.json()
+    assert prev_t1["total_ingresos_usd"] == 0.0
+    assert prev_t1["efectivo_esperado_usd"] == 0.0
 
     # 2. Dirección cierra Tienda 1 individualmente con $250 declarados
     r_cierre = cliente.post(
