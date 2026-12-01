@@ -571,6 +571,12 @@ export default function PaginaCierreCajaDiario() {
             <p className="text-xl font-black text-[#191818] mt-1 tabular-nums">
               {formatearUsd(preview.total_ventas_usd)}
             </p>
+            {(preview.total_ventas_regular_usd ?? 0) > 0 && (
+              <p className="text-[11px] font-bold text-[#E85A28] mt-0.5 tabular-nums">
+                Precio Regular ({preview.cantidad_ventas_regular ?? 0}):{" "}
+                {formatearUsd(preview.total_ventas_regular_usd ?? 0)}
+              </p>
+            )}
             <p className="text-[11px] text-neutral-400">
               Anulaciones / Dev.: {preview.cantidad_anulaciones}
             </p>

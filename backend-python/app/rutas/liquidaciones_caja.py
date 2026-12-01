@@ -455,7 +455,10 @@ def _calcular_preview_cierre_caja(
 
     q_ventas = (
         bd.query(Venta)
-        .options(joinedload(Venta.asesor))
+        .options(
+            joinedload(Venta.asesor),
+            joinedload(Venta.pagos).joinedload(Pago.instrumento),
+        )
         .filter(Venta.fecha == fecha_op)
     )
     if sucursal_id is not None:
@@ -469,6 +472,35 @@ def _calcular_preview_cierre_caja(
         v for v in ventas_dia if v.estado in (EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value)
     ]
     total_ventas_usd = sum((v.total_promo_usd for v in ventas_activas), Decimal("0"))
+
+    # Detectar ventas vendidas a Precio Regular (pagos en Bs, Cashea o instrumentos REGULAR)
+    total_ventas_regular_usd = Decimal("0")
+    cantidad_ventas_regular = 0
+    for v in ventas_activas:
+        pagos_ing = [
+            p
+            for p in (v.pagos or [])
+            if not p.anulado and p.tipo_movimiento == TipoMovimientoPago.INGRESO.value
+        ]
+        es_venta_regular = any(
+            (
+                p.instrumento is not None
+                and (
+                    (p.instrumento.tipo_precio or "").upper() == "REGULAR"
+                    or p.instrumento.moneda == MonedaInstrumento.BS.value
+                    or "cashea" in (p.instrumento.nombre or "").lower()
+                )
+            )
+            or (
+                p.cubre_promo_usd is not None
+                and p.cubre_promo_usd > Decimal("0")
+                and p.usd_nominal > p.cubre_promo_usd
+            )
+            for p in pagos_ing
+        )
+        if es_venta_regular:
+            cantidad_ventas_regular += 1
+            total_ventas_regular_usd += Decimal(str(v.total_regular_usd or 0))
 
     # Desglose de ventas activas por asesor
     por_asesor: dict[str, dict[str, Any]] = {}
@@ -708,6 +740,8 @@ def _calcular_preview_cierre_caja(
         "cantidad_ventas": len(ventas_activas),
         "cantidad_anulaciones": len(anulaciones),
         "total_ventas_usd": redondear_usd(total_ventas_usd),
+        "total_ventas_regular_usd": redondear_usd(total_ventas_regular_usd),
+        "cantidad_ventas_regular": cantidad_ventas_regular,
         "total_ingresos_usd": redondear_usd(total_ingresos_usd),
         "total_ingresos_bs": redondear_usd(total_ingresos_bs),
         "total_egresos_usd": redondear_usd(total_egresos_usd),
@@ -747,6 +781,8 @@ def _serializar_cierre_caja(cierre: CierreCaja) -> dict[str, Any]:
         "cantidad_ventas": cierre.cantidad_ventas,
         "cantidad_anulaciones": cierre.cantidad_anulaciones,
         "total_ventas_usd": redondear_usd(cierre.total_ventas_usd),
+        "total_ventas_regular_usd": float(resumen_op.get("total_ventas_regular_usd", 0.0) or 0.0),
+        "cantidad_ventas_regular": int(resumen_op.get("cantidad_ventas_regular", 0) or 0),
         "total_ingresos_usd": redondear_usd(cierre.total_ingresos_usd),
         "total_ingresos_bs": redondear_usd(cierre.total_ingresos_bs),
         "total_egresos_usd": redondear_usd(cierre.total_egresos_usd),
@@ -837,6 +873,8 @@ def guardar_cierre_caja(
                 "tasas_dia": preview.get("tasas_dia"),
                 "inventario": preview.get("inventario"),
                 "taller": preview.get("taller"),
+                "total_ventas_regular_usd": preview.get("total_ventas_regular_usd", 0.0),
+                "cantidad_ventas_regular": preview.get("cantidad_ventas_regular", 0),
             },
             ensure_ascii=False,
         ),

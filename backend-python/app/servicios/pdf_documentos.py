@@ -832,9 +832,18 @@ def generar_pdf_cierre_caja(cierre: CierreCaja) -> bytes:
         subtitulo_der=f"Sucursal: {suc_nom}",
     )
 
+    try:
+        _res_op_pre = json.loads(getattr(cierre, "resumen_operativo_json", "{}") or "{}")
+    except Exception:
+        _res_op_pre = {}
+    total_reg_cierre = Decimal(str(_res_op_pre.get("total_ventas_regular_usd") or 0))
+    cant_reg_cierre = int(_res_op_pre.get("cantidad_ventas_regular") or 0)
+    tiene_regular = total_reg_cierre > Decimal("0")
+
     # Resumen ejecutivo
+    alto_caja = 1.20 * inch if tiene_regular else 1.04 * inch
     pdf.setFillColorRGB(0.953, 0.957, 0.965)
-    pdf.roundRect(0.50 * inch, y - 0.98 * inch, ancho - 1.0 * inch, 1.04 * inch, 6, fill=1, stroke=0)
+    pdf.roundRect(0.50 * inch, y - (alto_caja - 0.06 * inch), ancho - 1.0 * inch, alto_caja, 6, fill=1, stroke=0)
     pdf.setFillColorRGB(0.098, 0.094, 0.094)
     pdf.setFont("Helvetica-Bold", 8.8)
     pdf.drawString(0.62 * inch, y - 0.15 * inch, f"Sucursal: {suc_nom} · Responsable: {usr_nom}")
@@ -844,14 +853,26 @@ def generar_pdf_cierre_caja(cierre: CierreCaja) -> bytes:
         y - 0.35 * inch,
         f"Ventas emitidas: {cierre.cantidad_ventas} · Anulaciones/Devoluciones: {cierre.cantidad_anulaciones} · Total Ventas Promo: ${Decimal(str(cierre.total_ventas_usd)):,.2f}",
     )
+    off_reg = 0.0
+    if tiene_regular:
+        pdf.setFont("Helvetica-Bold", 8.3)
+        pdf.setFillColorRGB(0.910, 0.353, 0.157)
+        pdf.drawString(
+            0.62 * inch,
+            y - 0.53 * inch,
+            f"Ventas a Precio Regular ({cant_reg_cierre} venta{'s' if cant_reg_cierre != 1 else ''}): ${total_reg_cierre:,.2f} USD (Precio Regular)",
+        )
+        pdf.setFillColorRGB(0.098, 0.094, 0.094)
+        pdf.setFont("Helvetica", 8.3)
+        off_reg = 0.18 * inch
     pdf.drawString(
         0.62 * inch,
-        y - 0.54 * inch,
+        y - 0.54 * inch - off_reg,
         f"Ingresos: ${Decimal(str(cierre.total_ingresos_usd)):,.2f} USD / Bs. {Decimal(str(cierre.total_ingresos_bs)):,.2f} · Cashea Financiado: ${Decimal(str(cierre.total_cashea_usd)):,.2f}",
     )
     pdf.drawString(
         0.62 * inch,
-        y - 0.73 * inch,
+        y - 0.73 * inch - off_reg,
         f"Egresos: ${Decimal(str(cierre.total_egresos_usd)):,.2f} USD / Bs. {Decimal(str(cierre.total_egresos_bs)):,.2f}",
     )
     pdf.setFont("Helvetica-Bold", 8.5)
@@ -859,10 +880,10 @@ def generar_pdf_cierre_caja(cierre: CierreCaja) -> bytes:
     etiqueta_dif = "CUADRADO" if dif == 0 else ("SOBRANTE" if dif > 0 else "FALTANTE")
     pdf.drawString(
         0.62 * inch,
-        y - 0.90 * inch,
+        y - 0.90 * inch - off_reg,
         f"Efectivo Esperado USD: ${Decimal(str(cierre.efectivo_esperado_usd)):,.2f} · Declarado: ${Decimal(str(cierre.efectivo_declarado_usd)):,.2f} · Diferencia: ${dif:+,.2f} ({etiqueta_dif})",
     )
-    y -= 1.24 * inch
+    y -= (1.24 * inch + off_reg)
 
     # Bloque operativo ampliado: Líder/Encargado, Tasas, Inventario y Taller
     try:
