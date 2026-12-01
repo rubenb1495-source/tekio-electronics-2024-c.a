@@ -387,6 +387,16 @@ export interface PreviewCierreCaja {
   tasas_dia?: TasasDiaCierre | null;
   inventario?: InventarioCierre | null;
   taller?: TallerCierre | null;
+  recepcion_administracion?: {
+    recibido: boolean;
+    recibido_por?: string;
+    recibido_en?: string;
+    monto_usd?: number;
+    origen?: string;
+    destino?: string;
+    referencia?: string;
+    observaciones?: string;
+  } | null;
   cantidad_ventas: number;
   cantidad_anulaciones: number;
   total_ventas_usd: number;
@@ -411,6 +421,16 @@ export interface CierreCajaResumen {
   tasas_dia?: TasasDiaCierre | null;
   inventario?: InventarioCierre | null;
   taller?: TallerCierre | null;
+  recepcion_administracion?: {
+    recibido: boolean;
+    recibido_por?: string;
+    recibido_en?: string;
+    monto_usd?: number;
+    origen?: string;
+    destino?: string;
+    referencia?: string;
+    observaciones?: string;
+  } | null;
   cantidad_ventas: number;
   cantidad_anulaciones: number;
   total_ventas_usd: number;
