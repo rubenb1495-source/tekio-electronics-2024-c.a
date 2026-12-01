@@ -57,9 +57,13 @@ interface RespuestaVueltos {
   pagado_hoy_bs: number;
   total_pendiente_usd: number;
   total_pendiente_bs: number;
+  tasa_bcv_hoy?: number;
+  tasa_usdt_hoy?: number;
   cuentas_bs_disponibles: CuentaBsItem[];
   items: VueltoItem[];
 }
+
+type TipoTasaVuelto = "ORIGINAL" | "USDT" | "BCV" | "BS_EXACTO";
 
 export default function PanelVueltosBs({ esAdmin }: { esAdmin: boolean }) {
   const [data, setData] = useState<RespuestaVueltos | null>(null);
@@ -69,6 +73,8 @@ export default function PanelVueltosBs({ esAdmin }: { esAdmin: boolean }) {
   const [exito, setExito] = useState<string | null>(null);
 
   const [vueltoSel, setVueltoSel] = useState<VueltoItem | null>(null);
+  const [tipoTasaPago, setTipoTasaPago] = useState<TipoTasaVuelto>("ORIGINAL");
+  const [montoBsManual, setMontoBsManual] = useState("");
   const [instrumentoId, setInstrumentoId] = useState("");
   const [referenciaPago, setReferenciaPago] = useState("");
   const [notaPago, setNotaPago] = useState("");
@@ -102,14 +108,15 @@ export default function PanelVueltosBs({ esAdmin }: { esAdmin: boolean }) {
     void cargar();
   }, [cargar]);
 
-  const copiarDatosPm = (v: VueltoItem) => {
+  const copiarDatosPm = (v: VueltoItem, montoBsPersonalizado?: number) => {
+    const montoFinal = montoBsPersonalizado ?? v.monto_bs;
     const texto = [
       `Nota: ${v.numero_venta || `#${v.venta_id}`}`,
       `Titular: ${v.cliente_nombre}`,
       `Banco: ${v.banco_destino}`,
       `Teléfono: ${v.telefono_destino}`,
       `Cédula/RIF: ${v.cedula_destino}`,
-      `Monto Bs: ${v.monto_bs.toFixed(2)}`,
+      `Monto Bs: ${montoFinal.toFixed(2)}`,
     ].join("\n");
     void navigator.clipboard.writeText(texto);
     setCopiadoId(v.id);
@@ -118,12 +125,39 @@ export default function PanelVueltosBs({ esAdmin }: { esAdmin: boolean }) {
 
   const abrirPago = (v: VueltoItem) => {
     setVueltoSel(v);
+    setTipoTasaPago("ORIGINAL");
+    setMontoBsManual(v.monto_bs.toFixed(2));
     setReferenciaPago("");
     setNotaPago("");
     setError(null);
     if (data && data.cuentas_bs_disponibles.length > 0 && !instrumentoId) {
       setInstrumentoId(String(data.cuentas_bs_disponibles[0].id));
     }
+  };
+
+  const calcularMontoBsModal = (v: VueltoItem): { montoBs: number; tasaUsada: number } => {
+    const tasaUsdtHoy = data?.tasa_usdt_hoy || v.tasa_usdt_aplicada;
+    const tasaBcvHoy = data?.tasa_bcv_hoy || v.tasa_usdt_aplicada;
+    if (tipoTasaPago === "USDT") {
+      return {
+        montoBs: Math.round(v.monto_usd * tasaUsdtHoy * 100) / 100,
+        tasaUsada: tasaUsdtHoy,
+      };
+    }
+    if (tipoTasaPago === "BCV") {
+      return {
+        montoBs: Math.round(v.monto_usd * tasaBcvHoy * 100) / 100,
+        tasaUsada: tasaBcvHoy,
+      };
+    }
+    if (tipoTasaPago === "BS_EXACTO") {
+      const m = Math.max(0, Number(montoBsManual) || 0);
+      return {
+        montoBs: Math.round(m * 100) / 100,
+        tasaUsada: v.monto_usd > 0 ? m / v.monto_usd : 0,
+      };
+    }
+    return { montoBs: v.monto_bs, tasaUsada: v.tasa_usdt_aplicada };
   };
 
   const confirmarPago = async (e: React.FormEvent) => {
@@ -137,20 +171,30 @@ export default function PanelVueltosBs({ esAdmin }: { esAdmin: boolean }) {
       setError("Ingresa el número de referencia del Pago Móvil.");
       return;
     }
+    const { montoBs: montoBsFinal } = calcularMontoBsModal(vueltoSel);
+    if (tipoTasaPago === "BS_EXACTO" && montoBsFinal <= 0) {
+      setError("Indica un monto exacto en Bs mayor a 0.");
+      return;
+    }
     setPagando(true);
     setError(null);
     setExito(null);
     try {
+      const payload: Record<string, unknown> = {
+        instrumento_pago_id: Number(instrumentoId),
+        referencia_pago: referenciaPago.trim(),
+        nota: notaPago.trim(),
+        tipo_tasa: tipoTasaPago,
+      };
+      if (tipoTasaPago === "BS_EXACTO") {
+        payload.monto_bs_override = montoBsFinal;
+      }
       await solicitarApi(`/api/administracion/vueltos/${vueltoSel.id}/pagar`, {
         method: "PATCH",
-        body: JSON.stringify({
-          instrumento_pago_id: Number(instrumentoId),
-          referencia_pago: referenciaPago.trim(),
-          nota: notaPago.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       setExito(
-        `Vuelto ${vueltoSel.numero_venta || `#${vueltoSel.venta_id}`} marcado como PAGADO (${formatearBs(vueltoSel.monto_bs)}) con impacto en tesorería y contabilidad.`
+        `Vuelto ${vueltoSel.numero_venta || `#${vueltoSel.venta_id}`} marcado como PAGADO (${formatearBs(montoBsFinal)}) con impacto en tesorería y contabilidad.`
       );
       setVueltoSel(null);
       await cargar();
@@ -377,101 +421,206 @@ export default function PanelVueltosBs({ esAdmin }: { esAdmin: boolean }) {
       </div>
 
       {/* Modal confirmar pago */}
-      {vueltoSel && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-neutral-200 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Smartphone className="w-5 h-5 text-[#E85A28]" />
-                <h3 className="text-base font-black text-[#191818]">
-                  Confirmar Pago Móvil de Vuelto
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setVueltoSel(null)}
-                className="p-1 rounded-lg text-neutral-500 hover:bg-neutral-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {vueltoSel && (() => {
+        const { montoBs: montoBsFinal, tasaUsada } = calcularMontoBsModal(vueltoSel);
+        const tasaUsdtHoy = data?.tasa_usdt_hoy || vueltoSel.tasa_usdt_aplicada;
+        const tasaBcvHoy = data?.tasa_bcv_hoy || 0;
 
-            <div className="p-3 rounded-xl bg-[#FDF0EB] border border-[#E85A28]/30 text-xs space-y-1">
-              <p className="font-bold text-[#191818]">
-                {vueltoSel.cliente_nombre} · {vueltoSel.numero_venta}
-              </p>
-              <p className="font-mono text-neutral-700">
-                {vueltoSel.banco_destino} · {vueltoSel.telefono_destino} · {vueltoSel.cedula_destino}
-              </p>
-              <p className="text-base font-black text-[#E85A28] tabular-nums">
-                {formatearBs(vueltoSel.monto_bs)} ({formatearUsd(vueltoSel.monto_usd)})
-              </p>
-            </div>
-
-            <form onSubmit={confirmarPago} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-[#191818] mb-1">
-                  Banco en Bs de salida *
-                </label>
-                <select
-                  required
-                  value={instrumentoId}
-                  onChange={(e) => setInstrumentoId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs"
-                >
-                  {(data?.cuentas_bs_disponibles || []).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[#191818] mb-1">
-                  N° de Referencia Pago Móvil *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={referenciaPago}
-                  onChange={(e) => setReferenciaPago(e.target.value)}
-                  placeholder="Ej. 00459182"
-                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[#191818] mb-1">
-                  Nota (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={notaPago}
-                  onChange={(e) => setNotaPago(e.target.value)}
-                  placeholder="Observación de tesorería..."
-                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
+        return (
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-neutral-200 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Smartphone className="w-5 h-5 text-[#E85A28]" />
+                  <h3 className="text-base font-black text-[#191818]">
+                    Confirmar Pago Móvil de Vuelto
+                  </h3>
+                </div>
                 <button
                   type="button"
                   onClick={() => setVueltoSel(null)}
-                  className="px-4 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 cursor-pointer"
+                  className="p-1 rounded-lg text-neutral-500 hover:bg-neutral-100 cursor-pointer"
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={pagando}
-                  className="px-4 py-2 rounded-xl bg-[#E85A28] text-white text-xs font-bold hover:bg-[#C9461A] disabled:opacity-50 cursor-pointer"
-                >
-                  {pagando ? "Registrando..." : "Confirmar Pago"}
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </form>
+
+              <div className="p-3 rounded-xl bg-[#FDF0EB] border border-[#E85A28]/30 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold text-[#191818]">
+                    {vueltoSel.cliente_nombre} · {vueltoSel.numero_venta}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => copiarDatosPm(vueltoSel, montoBsFinal)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#E85A28]/40 bg-white text-[11px] font-bold text-[#E85A28] hover:bg-[#FDF0EB] cursor-pointer"
+                  >
+                    {copiadoId === vueltoSel.id ? (
+                      <Check className="w-3 h-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    {copiadoId === vueltoSel.id ? "Copiado" : "Copiar PM"}
+                  </button>
+                </div>
+                <p className="font-mono text-neutral-700">
+                  {vueltoSel.banco_destino} · {vueltoSel.telefono_destino} · {vueltoSel.cedula_destino}
+                </p>
+                <p className="text-base font-black text-[#E85A28] tabular-nums">
+                  {formatearBs(montoBsFinal)}{" "}
+                  <span className="text-xs font-semibold text-neutral-600">
+                    ({formatearUsd(vueltoSel.monto_usd)} · Tasa {tasaUsada.toFixed(2)})
+                  </span>
+                </p>
+              </div>
+
+              {/* Selector rápido de tasa / monto exacto en Bs */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-bold uppercase text-neutral-500">
+                  Tasa de devolución
+                </p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTipoTasaPago("ORIGINAL")}
+                    className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition ${
+                      tipoTasaPago === "ORIGINAL"
+                        ? "bg-[#E85A28] border-[#E85A28] text-white"
+                        : "bg-white border-neutral-200 text-[#191818] hover:border-[#E85A28]/60"
+                    }`}
+                  >
+                    Original
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTipoTasaPago("USDT")}
+                    className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition ${
+                      tipoTasaPago === "USDT"
+                        ? "bg-[#E85A28] border-[#E85A28] text-white"
+                        : "bg-white border-neutral-200 text-[#191818] hover:border-[#E85A28]/60"
+                    }`}
+                  >
+                    USDT
+                    {tasaUsdtHoy > 0 && (
+                      <span className="block text-[9px] font-normal opacity-80 tabular-nums">
+                        {tasaUsdtHoy.toFixed(2)}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={tasaBcvHoy <= 0}
+                    onClick={() => setTipoTasaPago("BCV")}
+                    className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition disabled:opacity-40 ${
+                      tipoTasaPago === "BCV"
+                        ? "bg-[#E85A28] border-[#E85A28] text-white"
+                        : "bg-white border-neutral-200 text-[#191818] hover:border-[#E85A28]/60"
+                    }`}
+                  >
+                    BCV
+                    {tasaBcvHoy > 0 && (
+                      <span className="block text-[9px] font-normal opacity-80 tabular-nums">
+                        {tasaBcvHoy.toFixed(2)}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTipoTasaPago("BS_EXACTO")}
+                    className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition ${
+                      tipoTasaPago === "BS_EXACTO"
+                        ? "bg-[#E85A28] border-[#E85A28] text-white"
+                        : "bg-white border-neutral-200 text-[#191818] hover:border-[#E85A28]/60"
+                    }`}
+                  >
+                    Bs exacto
+                  </button>
+                </div>
+
+                {tipoTasaPago === "BS_EXACTO" && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#191818] mb-1">
+                      Monto exacto en Bs a devolver *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={montoBsManual}
+                      onChange={(e) => setMontoBsManual(e.target.value)}
+                      placeholder="Ej. 450.00"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E85A28]/50 bg-white text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <form onSubmit={confirmarPago} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#191818] mb-1">
+                    Banco en Bs de salida *
+                  </label>
+                  <select
+                    required
+                    value={instrumentoId}
+                    onChange={(e) => setInstrumentoId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs"
+                  >
+                    {(data?.cuentas_bs_disponibles || []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#191818] mb-1">
+                    N° de Referencia Pago Móvil *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={referenciaPago}
+                    onChange={(e) => setReferenciaPago(e.target.value)}
+                    placeholder="Ej. 00459182"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#191818] mb-1">
+                    Nota (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={notaPago}
+                    onChange={(e) => setNotaPago(e.target.value)}
+                    placeholder="Observación de tesorería..."
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVueltoSel(null)}
+                    className="px-4 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={pagando}
+                    className="px-4 py-2 rounded-xl bg-[#E85A28] text-white text-xs font-bold hover:bg-[#C9461A] disabled:opacity-50 cursor-pointer"
+                  >
+                    {pagando ? "Registrando..." : "Confirmar Pago"}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

@@ -177,9 +177,11 @@ export default function PaginaNuevaVentaPOS() {
   const [casheaNumeroOrden, setCasheaNumeroOrden] = useState("");
   const [sinCargadorAutorizado, setSinCargadorAutorizado] = useState(false);
   const [motivoSinCargador, setMotivoSinCargador] = useState("");
-  // Vuelto en Bs por Pago Móvil (Tasa USDT)
+  // Vuelto en Bs por Pago Móvil (USDT / BCV / Bs exacto)
   const [vueltoPmActivo, setVueltoPmActivo] = useState(false);
+  const [vueltoPmTipoTasa, setVueltoPmTipoTasa] = useState<"USDT" | "BCV" | "BS_EXACTO">("USDT");
   const [vueltoPmMontoUsd, setVueltoPmMontoUsd] = useState("");
+  const [vueltoPmMontoBs, setVueltoPmMontoBs] = useState("");
   const [vueltoPmBanco, setVueltoPmBanco] = useState("");
   const [vueltoPmTelefono, setVueltoPmTelefono] = useState("");
   const [vueltoPmCedula, setVueltoPmCedula] = useState("");
@@ -829,9 +831,21 @@ export default function PaginaNuevaVentaPOS() {
           motivo_sin_cargador:
             faltaCargador && sinCargadorAutorizado ? motivoSinCargador.trim() : "",
           vuelto_pago_movil:
-            vueltoPmActivo && Number(vueltoPmMontoUsd) > 0
+            vueltoPmActivo &&
+            ((vueltoPmTipoTasa === "BS_EXACTO" && Number(vueltoPmMontoBs) > 0) ||
+              (vueltoPmTipoTasa !== "BS_EXACTO" && Number(vueltoPmMontoUsd) > 0))
               ? {
-                  monto_usd: Number(vueltoPmMontoUsd),
+                  tipo_tasa: vueltoPmTipoTasa,
+                  monto_usd:
+                    vueltoPmTipoTasa === "BS_EXACTO"
+                      ? Number(vueltoPmMontoUsd) > 0
+                        ? Number(vueltoPmMontoUsd)
+                        : undefined
+                      : Number(vueltoPmMontoUsd),
+                  monto_bs:
+                    vueltoPmTipoTasa === "BS_EXACTO"
+                      ? Number(vueltoPmMontoBs)
+                      : undefined,
                   banco_destino: vueltoPmBanco.trim(),
                   telefono_destino: vueltoPmTelefono.trim(),
                   cedula_destino: vueltoPmCedula.trim(),
@@ -2274,15 +2288,15 @@ export default function PaginaNuevaVentaPOS() {
             Permitir registrar como Cuenta por Cobrar (CON_SALDO)
           </label>
 
-          {/* Bloque opcional de Vuelto en Bs por Pago Móvil (Tasa USDT) */}
+          {/* Bloque opcional de Vuelto en Bs por Pago Móvil (USDT / BCV / Bs exacto) */}
           <div className="rounded-2xl border border-neutral-200 bg-[#F6F6F6]/70 p-4 space-y-3">
             <label className="flex items-center justify-between gap-2 cursor-pointer">
               <div>
                 <p className="text-xs font-black text-[#191818]">
-                  ¿El cliente requiere Vuelto en Bs por Pago Móvil? (Tasa USDT)
+                  ¿El cliente requiere Vuelto en Bs por Pago Móvil?
                 </p>
                 <p className="text-[11px] text-neutral-500">
-                  Se calcula automáticamente a tasa USDT y se envía a Administración (plazo siguiente día hábil).
+                  Por defecto a tasa USDT (puedes elegir BCV o monto exacto en Bs si el cliente pasó de más).
                 </p>
               </div>
               <input
@@ -2293,26 +2307,88 @@ export default function PaginaNuevaVentaPOS() {
               />
             </label>
             {vueltoPmActivo && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-neutral-200">
-                <div>
-                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                    Monto vuelto (USD) *
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={vueltoPmMontoUsd}
-                    onChange={(e) => setVueltoPmMontoUsd(e.target.value)}
-                    placeholder="Ej. 10.00"
-                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-mono tabular-nums"
-                  />
-                  {Number(vueltoPmMontoUsd) > 0 && tasaHoy?.tasa_usdt && (
-                    <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums">
-                      ≈ {formatearBs(Number(vueltoPmMontoUsd) * Number(tasaHoy.tasa_usdt))} (USDT Bs {Number(tasaHoy.tasa_usdt).toFixed(2)})
-                    </p>
-                  )}
+              <div className="space-y-3 pt-2 border-t border-neutral-200">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-neutral-600 mr-1">
+                    Tasa:
+                  </span>
+                  {(
+                    [
+                      {
+                        id: "USDT" as const,
+                        label: `USDT${tasaHoy?.tasa_usdt ? ` (${Number(tasaHoy.tasa_usdt).toFixed(2)})` : ""}`,
+                      },
+                      {
+                        id: "BCV" as const,
+                        label: `BCV${tasaHoy?.tasa_bcv ? ` (${Number(tasaHoy.tasa_bcv).toFixed(2)})` : ""}`,
+                      },
+                      { id: "BS_EXACTO" as const, label: "Bs exacto" },
+                    ]
+                  ).map((op) => (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={() => setVueltoPmTipoTasa(op.id)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition ${
+                        vueltoPmTipoTasa === op.id
+                          ? "bg-[#E85A28] border-[#E85A28] text-white"
+                          : "bg-white border-neutral-300 text-[#191818] hover:border-[#E85A28]/60"
+                      }`}
+                    >
+                      {op.label}
+                    </button>
+                  ))}
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {vueltoPmTipoTasa === "BS_EXACTO" ? (
+                    <div>
+                      <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                        Monto exacto a devolver (Bs) *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={vueltoPmMontoBs}
+                        onChange={(e) => setVueltoPmMontoBs(e.target.value)}
+                        placeholder="Ej. 450.00"
+                        className="w-full px-3 py-1.5 rounded-xl border border-[#E85A28]/50 bg-white text-xs font-mono tabular-nums"
+                      />
+                      {Number(vueltoPmMontoBs) > 0 && tasaHoy?.tasa_usdt && Number(tasaHoy.tasa_usdt) > 0 && (
+                        <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums">
+                          ≈ {formatearUsd(Number(vueltoPmMontoBs) / Number(tasaHoy.tasa_usdt))} (Bs exacto)
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                        Monto vuelto (USD) *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={vueltoPmMontoUsd}
+                        onChange={(e) => setVueltoPmMontoUsd(e.target.value)}
+                        placeholder="Ej. 10.00"
+                        className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-mono tabular-nums"
+                      />
+                      {Number(vueltoPmMontoUsd) > 0 && (() => {
+                        const tasaSel =
+                          vueltoPmTipoTasa === "BCV"
+                            ? Number(tasaHoy?.tasa_bcv || 0)
+                            : Number(tasaHoy?.tasa_usdt || 0);
+                        if (tasaSel <= 0) return null;
+                        return (
+                          <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums">
+                            ≈ {formatearBs(Number(vueltoPmMontoUsd) * tasaSel)} ({vueltoPmTipoTasa} Bs {tasaSel.toFixed(2)})
+                          </p>
+                        );
+                      })()}
+                    </div>
+                  )}
                 <div>
                   <label className="block text-[11px] font-bold text-neutral-600 mb-1">
                     Banco destino *
@@ -2360,6 +2436,7 @@ export default function PaginaNuevaVentaPOS() {
                     placeholder="Nombre del titular del Pago Móvil"
                     className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs"
                   />
+                </div>
                 </div>
               </div>
             )}

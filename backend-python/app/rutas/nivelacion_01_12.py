@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -81,6 +81,8 @@ class PagarVueltoEntrada(BaseModel):
     instrumento_pago_id: int
     referencia_pago: str = Field(min_length=2, max_length=120)
     nota: str = Field(default="", max_length=500)
+    tipo_tasa: Literal["ORIGINAL", "USDT", "BCV", "BS_EXACTO"] = "ORIGINAL"
+    monto_bs_override: Decimal | None = Field(default=None, gt=0)
 
 
 def _serializar_vuelto(v: VueltoPagoMovil) -> dict[str, Any]:
@@ -153,6 +155,12 @@ def listar_vueltos_pago_movil(
         .order_by(InstrumentoFinanciero.nombre.asc())
         .all()
     )
+    tasa_vigente = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= hoy)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
     return {
         "total": len(filas),
         "pendientes": len(pendientes),
@@ -161,6 +169,8 @@ def listar_vueltos_pago_movil(
         "pagado_hoy_bs": _r2(sum((Decimal(f.monto_bs or 0) for f in pagados_hoy), Decimal("0"))),
         "total_pendiente_usd": _r2(sum((Decimal(f.monto_usd or 0) for f in pendientes), Decimal("0"))),
         "total_pendiente_bs": _r2(sum((Decimal(f.monto_bs or 0) for f in pendientes), Decimal("0"))),
+        "tasa_bcv_hoy": float(tasa_vigente.tasa_bcv) if tasa_vigente and tasa_vigente.tasa_bcv else 0.0,
+        "tasa_usdt_hoy": float(tasa_vigente.tasa_usdt) if tasa_vigente and tasa_vigente.tasa_usdt else 0.0,
         "cuentas_bs_disponibles": [
             {"id": c.id, "nombre": c.nombre, "moneda": c.moneda} for c in cuentas_bs
         ],
@@ -196,9 +206,61 @@ def marcar_vuelto_pagado(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento bancario no encontrado.")
 
     hoy = obtener_fecha_hoy()
-    tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == hoy).first()
-    tasa_bcv = tasa.tasa_bcv if tasa else vuelto.tasa_usdt_aplicada
-    tasa_usdt = tasa.tasa_usdt if tasa else vuelto.tasa_usdt_aplicada
+    tasa = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= hoy)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
+    tasa_bcv = tasa.tasa_bcv if tasa and tasa.tasa_bcv else vuelto.tasa_usdt_aplicada
+    tasa_usdt = tasa.tasa_usdt if tasa and tasa.tasa_usdt else vuelto.tasa_usdt_aplicada
+
+    etiqueta_pago = ""
+    if datos.tipo_tasa == "USDT":
+        if tasa_usdt <= Decimal("0"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No existe tasa USDT vigente para recalcular el vuelto.",
+            )
+        vuelto.tasa_usdt_aplicada = tasa_usdt
+        vuelto.monto_bs = (Decimal(str(vuelto.monto_usd)) * tasa_usdt).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        etiqueta_pago = "[Pagado a USDT]"
+    elif datos.tipo_tasa == "BCV":
+        if tasa_bcv <= Decimal("0"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No existe tasa BCV vigente para recalcular el vuelto.",
+            )
+        vuelto.tasa_usdt_aplicada = tasa_bcv
+        vuelto.monto_bs = (Decimal(str(vuelto.monto_usd)) * tasa_bcv).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        etiqueta_pago = "[Pagado a BCV]"
+    elif datos.tipo_tasa == "BS_EXACTO":
+        if datos.monto_bs_override is None or datos.monto_bs_override <= Decimal("0"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Indica el monto exacto en Bs transferido al cliente.",
+            )
+        monto_bs_exacto = datos.monto_bs_override.quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        vuelto.monto_bs = monto_bs_exacto
+        if Decimal(str(vuelto.monto_usd)) > Decimal("0"):
+            vuelto.tasa_usdt_aplicada = (
+                monto_bs_exacto / Decimal(str(vuelto.monto_usd))
+            ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        etiqueta_pago = "[Pagado Bs exacto]"
+
+    usd_real_egreso = (
+        (Decimal(str(vuelto.monto_bs)) / tasa_usdt).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if inst.moneda == MonedaInstrumento.BS.value and tasa_usdt > Decimal("0")
+        else vuelto.monto_usd
+    )
 
     # Registrar egreso de tesorería en Pago
     bd.add(
@@ -213,7 +275,7 @@ def marcar_vuelto_pagado(
             tasa_bcv_dia=tasa_bcv,
             tasa_usdt_dia=tasa_usdt,
             usd_nominal=vuelto.monto_usd,
-            usd_real=vuelto.monto_usd,
+            usd_real=usd_real_egreso,
             cubre_promo_usd=Decimal("0.00"),
             referencia=datos.referencia_pago.strip(),
             estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
@@ -229,7 +291,7 @@ def marcar_vuelto_pagado(
         referencia=datos.referencia_pago.strip(),
         modulo_origen="VUELTOS_PM",
         entidad_id=vuelto.id,
-        descripcion=f"Pago vuelto Pago Móvil #{vuelto.id} ({vuelto.cliente_nombre or 'Cliente'})",
+        descripcion=f"Pago vuelto Pago Móvil #{vuelto.id} ({vuelto.cliente_nombre or 'Cliente'}) {etiqueta_pago}".strip(),
         lineas=[
             {"codigo_cuenta": "2.1.01", "debe_usd": vuelto.monto_usd, "descripcion": f"Liquidación vuelto PM #{vuelto.id}"},
             {"codigo_cuenta": "1.1.01", "haber_usd": vuelto.monto_usd, "descripcion": f"Egreso {inst.nombre} Bs {vuelto.monto_bs}"},
@@ -242,8 +304,9 @@ def marcar_vuelto_pagado(
     vuelto.referencia_pago = datos.referencia_pago.strip()
     vuelto.pagado_por_id = usuario_actual.id
     vuelto.pagado_en = datetime.now(timezone.utc)
-    if datos.nota.strip():
-        vuelto.nota = datos.nota.strip()
+    nota_extra = " ".join(p for p in (etiqueta_pago, datos.nota.strip()) if p).strip()
+    if nota_extra:
+        vuelto.nota = f"{vuelto.nota} · {nota_extra}".strip(" ·")
 
     bd.commit()
     bd.refresh(vuelto)

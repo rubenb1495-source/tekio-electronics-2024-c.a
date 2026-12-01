@@ -970,19 +970,70 @@ def crear_venta(
     bd.add(venta)
     bd.flush()
 
-    if datos.vuelto_pago_movil is not None and datos.vuelto_pago_movil.monto_usd > Decimal("0"):
+    if datos.vuelto_pago_movil is not None and (
+        (datos.vuelto_pago_movil.monto_usd or Decimal("0")) > Decimal("0")
+        or (datos.vuelto_pago_movil.monto_bs or Decimal("0")) > Decimal("0")
+    ):
         from datetime import timedelta as _td
         from app.modelos_finanzas import VueltoPagoMovil
         from app.servicios.tasas_service import obtener_fecha_valor_bcv_esperada
 
         vpm = datos.vuelto_pago_movil
-        tasa_usdt_v = calc["tasa_usdt"] if calc["tasa_usdt"] > 0 else calc["tasa_bcv"]
-        if tasa_usdt_v <= 0:
+        tasa_usdt_ref = calc["tasa_usdt"] if calc["tasa_usdt"] > 0 else calc["tasa_bcv"]
+        tasa_bcv_ref = calc["tasa_bcv"] if calc["tasa_bcv"] > 0 else tasa_usdt_ref
+        if tasa_usdt_ref <= 0 and tasa_bcv_ref <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No existe tasa USDT vigente para calcular el vuelto por Pago Móvil.",
+                detail="No existe tasa vigente para calcular el vuelto por Pago Móvil.",
             )
-        monto_bs_v = (vpm.monto_usd * tasa_usdt_v).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        nota_vpm = vpm.nota.strip()
+        if vpm.tipo_tasa == "BS_EXACTO":
+            if vpm.monto_bs is None or vpm.monto_bs <= Decimal("0"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Indica el monto exacto en Bs a devolver.",
+                )
+            monto_bs_v = vpm.monto_bs.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if vpm.monto_usd is not None and vpm.monto_usd > Decimal("0"):
+                monto_usd_v = vpm.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                tasa_aplicada_v = (monto_bs_v / monto_usd_v).quantize(
+                    Decimal("0.0001"), rounding=ROUND_HALF_UP
+                )
+            else:
+                tasa_aplicada_v = tasa_usdt_ref
+                monto_usd_v = (monto_bs_v / tasa_usdt_ref).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            etiqueta_tasa = "[Bs exacto]"
+        elif vpm.tipo_tasa == "BCV":
+            if vpm.monto_usd is None or vpm.monto_usd <= Decimal("0"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Indica el monto del vuelto en USD.",
+                )
+            monto_usd_v = vpm.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            tasa_aplicada_v = tasa_bcv_ref
+            monto_bs_v = (monto_usd_v * tasa_bcv_ref).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            etiqueta_tasa = "[Tasa BCV]"
+        else:
+            if vpm.monto_usd is None or vpm.monto_usd <= Decimal("0"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Indica el monto del vuelto en USD.",
+                )
+            monto_usd_v = vpm.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            tasa_aplicada_v = tasa_usdt_ref
+            monto_bs_v = (monto_usd_v * tasa_usdt_ref).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            etiqueta_tasa = ""
+
+        if etiqueta_tasa and etiqueta_tasa not in nota_vpm:
+            nota_vpm = f"{etiqueta_tasa} {nota_vpm}".strip()
+
         fecha_limite_v = obtener_fecha_valor_bcv_esperada(fecha_op + _td(days=1))
         cliente_nom = vpm.cliente_nombre.strip()
         if not cliente_nom and venta.cliente_id:
@@ -997,13 +1048,13 @@ def crear_venta(
                 banco_destino=vpm.banco_destino.strip(),
                 telefono_destino=vpm.telefono_destino.strip(),
                 cedula_destino=vpm.cedula_destino.strip(),
-                monto_usd=vpm.monto_usd,
-                tasa_usdt_aplicada=tasa_usdt_v,
+                monto_usd=monto_usd_v,
+                tasa_usdt_aplicada=tasa_aplicada_v,
                 monto_bs=monto_bs_v,
                 fecha_creacion=fecha_op,
                 fecha_limite_pago=fecha_limite_v,
                 estado="PENDIENTE",
-                nota=vpm.nota.strip(),
+                nota=nota_vpm,
             )
         )
 
