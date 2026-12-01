@@ -272,6 +272,42 @@ def test_matematica_cashea_trackings_recepcion_pdf_nomina_y_utilidades(
     assert r_pdf.status_code == 200
     assert r_pdf.content.startswith(b"%PDF")
 
+    # 3b. ASESORA con acceso al sistema puede listar, registrar GT/ST y descargar comprobante PDF
+    cab_as = ctx["headers_as"]
+    r_as_list = cliente.get("/api/taller/recepciones", headers=cab_as)
+    assert r_as_list.status_code == 200, r_as_list.text
+
+    r_as_gar = cliente.post(
+        "/api/taller/recepciones",
+        headers=cab_as,
+        json={
+            "tipo": "GARANTIA",
+            "sucursal_id": 1,
+            "numero_nota_entrega": num_nota,
+            "descripcion_equipo": "MacBook Air M2",
+            "serial_o_codigo": "CASHEA-EQ-500",
+            "falla_reportada": "Pantalla parpadea (registrado por asesora)",
+        },
+    )
+    assert r_as_gar.status_code == 201, r_as_gar.text
+
+    r_as_st = cliente.post(
+        "/api/taller/recepciones",
+        headers=cab_as,
+        json={
+            "tipo": "SERVICIO_TECNICO",
+            "sucursal_id": 1,
+            "cliente_nombre": "María Cliente ST",
+            "cliente_telefono": "04241112233",
+            "descripcion_equipo": "Laptop HP 15",
+            "falla_reportada": "Mantenimiento preventivo y cambio de pasta térmica",
+        },
+    )
+    assert r_as_st.status_code == 201, r_as_st.text
+    r_as_pdf = cliente.get(f"/api/taller/recepciones/{r_as_st.json()['id']}/pdf", headers=cab_as)
+    assert r_as_pdf.status_code == 200
+    assert r_as_pdf.content.startswith(b"%PDF")
+
     # 4. Catálogo detallado de gastos, nómina segmentada y reparto de utilidades
     r_cats = cliente.get("/api/finanzas/gastos/categorias", headers=cab_dir)
     assert r_cats.status_code == 200

@@ -1232,7 +1232,9 @@ ROLES_RECEPCION_TALLER: tuple[str, ...] = (
     RolUsuario.DIRECCION.value,
     RolUsuario.ADMINISTRACION.value,
     RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
     RolUsuario.ENCARGADO.value,
+    RolUsuario.ASESORA.value,
     RolUsuario.LOGISTICA.value,
     RolUsuario.TECNICO.value,
 )
