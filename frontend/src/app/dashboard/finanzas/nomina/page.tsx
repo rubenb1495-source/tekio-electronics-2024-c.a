@@ -35,6 +35,14 @@ interface EmpleadoNomina {
   salario_base_usd: number;
   bono_cestaticket_usd: number;
   datos_bancarios: string;
+  saldo_prestamos_adelantos_usd?: number;
+  deudas_pendientes?: {
+    cxc_id: number;
+    monto_original_usd: number;
+    saldo_pendiente_usd: number;
+    fecha: string | null;
+    observaciones: string;
+  }[];
 }
 
 interface ReciboNomina {
@@ -91,11 +99,12 @@ export default function PaginaNominaLaboral() {
   const [instPagoId, setInstPagoId] = useState("");
   const [refPago, setRefPago] = useState("");
 
-  // Pago rápido de Quincena / Adelanto de Sueldo
-  const [modoRapido, setModoRapido] = useState<"QUINCENA" | "ADELANTO">("QUINCENA");
+  // Pago rápido de Quincena / Adelanto de Sueldo / Préstamo al Personal
+  const [modoRapido, setModoRapido] = useState<"QUINCENA" | "ADELANTO" | "PRESTAMO">("QUINCENA");
   const [busquedaEmp, setBusquedaEmp] = useState("");
   const [empRapidoSel, setEmpRapidoSel] = useState<EmpleadoNomina | null>(null);
   const [montoRapido, setMontoRapido] = useState("");
+  const [descuentoDeuda, setDescuentoDeuda] = useState("0");
   const [instRapidoId, setInstRapidoId] = useState("");
   const [refRapida, setRefRapida] = useState("");
   const [notaRapida, setNotaRapida] = useState("");
@@ -181,9 +190,10 @@ export default function PaginaNominaLaboral() {
 
   const seleccionarEmpleadoRapido = (
     emp: EmpleadoNomina,
-    modo: "QUINCENA" | "ADELANTO" = modoRapido
+    modo: "QUINCENA" | "ADELANTO" | "PRESTAMO" = modoRapido
   ) => {
     setEmpRapidoSel(emp);
+    setDescuentoDeuda("0");
     if (modo === "QUINCENA") {
       setMontoRapido(calcularQuincenaEmpleado(emp).toFixed(2));
     } else {
@@ -192,8 +202,9 @@ export default function PaginaNominaLaboral() {
     setError(null);
   };
 
-  const cambiarModoRapido = (nuevoModo: "QUINCENA" | "ADELANTO") => {
+  const cambiarModoRapido = (nuevoModo: "QUINCENA" | "ADELANTO" | "PRESTAMO") => {
     setModoRapido(nuevoModo);
+    setDescuentoDeuda("0");
     if (empRapidoSel) {
       if (nuevoModo === "QUINCENA") {
         setMontoRapido(calcularQuincenaEmpleado(empRapidoSel).toFixed(2));
@@ -218,6 +229,17 @@ export default function PaginaNominaLaboral() {
       setError("Indica un monto válido mayor a $0.00.");
       return;
     }
+    const descNum = modoRapido === "QUINCENA" ? Math.max(0, Number(descuentoDeuda) || 0) : 0;
+    const deudaDisp = empRapidoSel.saldo_prestamos_adelantos_usd ?? 0;
+    if (descNum > montoNum + 0.001) {
+      setError("El descuento no puede superar el monto de la quincena.");
+      return;
+    }
+    if (descNum > deudaDisp + 0.001) {
+      setError(`El descuento excede la deuda pendiente del colaborador (${formatearUsd(deudaDisp)}).`);
+      return;
+    }
+
     setEnviandoRapido(true);
     setError(null);
     setExito(null);
@@ -227,31 +249,42 @@ export default function PaginaNominaLaboral() {
         mensaje: string;
         recibo_id: number | null;
         cxc_id: number | null;
+        descuento_deuda_usd?: number;
+        nuevo_saldo_deuda_usd?: number | null;
       }>("/api/finanzas/nomina/pago-rapido", {
         method: "POST",
         body: JSON.stringify({
           empleado_id: empRapidoSel.id,
           tipo_pago: modoRapido,
           monto_usd: montoNum,
+          descuento_deuda_usd: descNum,
           instrumento_id: Number(instRapidoId),
           referencia_pago: refRapida.trim(),
           fecha_pago: hoy,
           notas: notaRapida.trim(),
         }),
       });
+      const extraDesc =
+        res.descuento_deuda_usd && res.descuento_deuda_usd > 0
+          ? ` Descontado: ${formatearUsd(res.descuento_deuda_usd)} (Deuda restante: ${formatearUsd(
+              res.nuevo_saldo_deuda_usd ?? 0
+            )}).`
+          : "";
       setExito(
         res.cxc_id
           ? `${res.mensaje} Registrado en CxC Empleados y contabilizado.`
-          : `${res.mensaje} Descontado del banco/caja y contabilizado.`
+          : `${res.mensaje}${extraDesc} Descontado del banco/caja y contabilizado.`
       );
       if (res.recibo_id) {
         setUltimoReciboPdfId(res.recibo_id);
       }
       setRefRapida("");
       setNotaRapida("");
-      if (modoRapido === "ADELANTO") {
+      setDescuentoDeuda("0");
+      if (modoRapido !== "QUINCENA") {
         setMontoRapido("");
       }
+      setEmpRapidoSel(null);
       await cargar();
     } catch (err) {
       setError(
@@ -349,13 +382,13 @@ export default function PaginaNominaLaboral() {
           <div>
             <h3 className="text-sm font-black text-[#191818] flex items-center gap-1.5">
               <Zap className="w-4 h-4 text-[#E85A28]" />
-              Pago Rápido de Quincena y Adelanto de Sueldo
+              Pago Rápido: Quincena, Adelanto y Préstamo al Personal
             </h3>
             <p className="text-[11px] text-neutral-500">
-              Busca al empleado por nombre o cédula (alimentado de su ficha), elige banco/caja, confirma el monto y coloca la referencia.
+              Busca por nombre o cédula, otorga préstamos/adelantos y descuéntalos total o parcialmente al pagar la quincena.
             </p>
           </div>
-          <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-1 gap-1">
+          <div className="inline-flex flex-wrap rounded-xl border border-neutral-200 bg-[#F6F6F6] p-1 gap-1">
             <button
               type="button"
               onClick={() => cambiarModoRapido("QUINCENA")}
@@ -365,7 +398,7 @@ export default function PaginaNominaLaboral() {
                   : "text-[#191818] hover:bg-white"
               }`}
             >
-              Pago Quincenal (Automático)
+              Pago Quincenal
             </button>
             <button
               type="button"
@@ -377,6 +410,17 @@ export default function PaginaNominaLaboral() {
               }`}
             >
               Adelanto de Sueldo
+            </button>
+            <button
+              type="button"
+              onClick={() => cambiarModoRapido("PRESTAMO")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                modoRapido === "PRESTAMO"
+                  ? "bg-[#E85A28] text-white"
+                  : "text-[#191818] hover:bg-white"
+              }`}
+            >
+              Préstamo al Personal
             </button>
           </div>
         </div>
@@ -420,8 +464,13 @@ export default function PaginaNominaLaboral() {
                     <p className="text-[10px] text-neutral-500 font-mono">
                       {emp.cedula || "Sin cédula"} · {emp.cargo || emp.usuario_rol}
                     </p>
-                    <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums">
-                      Quincena: {formatearUsd(qnc)}
+                    <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums flex items-center justify-between gap-1">
+                      <span>Quincena: {formatearUsd(qnc)}</span>
+                      {(emp.saldo_prestamos_adelantos_usd ?? 0) > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px]">
+                          Debe {formatearUsd(emp.saldo_prestamos_adelantos_usd ?? 0)}
+                        </span>
+                      )}
                     </p>
                   </button>
                 );
@@ -452,9 +501,74 @@ export default function PaginaNominaLaboral() {
               <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-white border border-[#E85A28]/40 text-[#E85A28]">
                 {modoRapido === "QUINCENA"
                   ? "Gasto Nómina (6.2.02)"
+                  : modoRapido === "PRESTAMO"
+                  ? "CxC Préstamo Personal (1.1.02)"
                   : "CxC Adelanto Empleado (1.1.02)"}
               </span>
             </div>
+
+            {/* Bloque de descuento de préstamo/adelanto al pagar quincena */}
+            {modoRapido === "QUINCENA" && (empRapidoSel.saldo_prestamos_adelantos_usd ?? 0) > 0 && (() => {
+              const deudaActual = empRapidoSel.saldo_prestamos_adelantos_usd ?? 0;
+              const brutoNum = Math.max(0, Number(montoRapido) || 0);
+              const descNum = Math.max(0, Number(descuentoDeuda) || 0);
+              const maxDesc = Math.min(deudaActual, brutoNum);
+              const netoCalc = Math.max(0, Math.round((brutoNum - descNum) * 100) / 100);
+              const deudaRest = Math.max(0, Math.round((deudaActual - descNum) * 100) / 100);
+              return (
+                <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-300 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-black text-amber-900 tabular-nums">
+                      Deuda pendiente (Préstamos / Adelantos): {formatearUsd(deudaActual)}
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDescuentoDeuda(maxDesc.toFixed(2))}
+                        className="px-2 py-0.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[10px] font-bold cursor-pointer tabular-nums"
+                      >
+                        Descontar todo ({formatearUsd(maxDesc)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDescuentoDeuda("0")}
+                        className="px-2 py-0.5 rounded-lg border border-amber-400 bg-white text-amber-900 text-[10px] font-bold cursor-pointer"
+                      >
+                        Sin descuento ($0)
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="w-44">
+                      <label className="block text-[10px] font-bold text-amber-900 mb-0.5">
+                        Descontar en esta quincena (USD)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={maxDesc}
+                        value={descuentoDeuda}
+                        onChange={(e) => setDescuentoDeuda(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-amber-400 bg-white text-xs font-mono font-bold tabular-nums"
+                      />
+                    </div>
+                    <div className="text-[11px] text-amber-950 tabular-nums space-y-0.5">
+                      <p>
+                        Neto a transferir:{" "}
+                        <strong className="text-[#E85A28] text-xs">
+                          {formatearUsd(netoCalc)}
+                        </strong>
+                      </p>
+                      <p>
+                        Deuda restante tras quincena:{" "}
+                        <strong>{formatearUsd(deudaRest)}</strong>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
               <div>
@@ -533,6 +647,8 @@ export default function PaginaNominaLaboral() {
                     ? "Registrando..."
                     : modoRapido === "QUINCENA"
                     ? "Pagar Quincena"
+                    : modoRapido === "PRESTAMO"
+                    ? "Otorgar Préstamo"
                     : "Registrar Adelanto"}
                 </button>
               </div>

@@ -87,3 +87,76 @@ def test_nomina_pago_rapido_quincena_y_adelanto(cliente: TestClient) -> None:
     assert adl["monto_usd"] == 50.0
     assert adl["cxc_id"] is not None
     _verificar_balance_cuadrado(cliente, cab_dir)
+
+    # 4. Préstamo al personal ($100) -> deuda acumulada = $150 ($50 adelanto + $100 préstamo)
+    r_pre = cliente.post(
+        "/api/finanzas/nomina/pago-rapido",
+        headers=cab_dir,
+        json={
+            "empleado_id": emp_id,
+            "tipo_pago": "PRESTAMO",
+            "monto_usd": 100.0,
+            "instrumento_id": inst_usd["id"],
+            "referencia_pago": "PRE-001",
+            "notas": "Préstamo médico",
+        },
+    )
+    assert r_pre.status_code == 201, r_pre.text
+    assert r_pre.json()["cxc_id"] is not None
+    _verificar_balance_cuadrado(cliente, cab_dir)
+
+    r_emps = cliente.get("/api/finanzas/nomina/empleados", headers=cab_dir)
+    emp_data = next(e for e in r_emps.json() if e["id"] == emp_id)
+    assert emp_data["saldo_prestamos_adelantos_usd"] == 150.0
+
+    # 5. Quincena con descuento PARCIAL ($60 de $150 -> neto $110, queda $90)
+    r_q_parc = cliente.post(
+        "/api/finanzas/nomina/pago-rapido",
+        headers=cab_dir,
+        json={
+            "empleado_id": emp_id,
+            "tipo_pago": "QUINCENA",
+            "descuento_deuda_usd": 60.0,
+            "instrumento_id": inst_usd["id"],
+            "referencia_pago": "QNC-PARC-02",
+        },
+    )
+    assert r_q_parc.status_code == 201, r_q_parc.text
+    qp = r_q_parc.json()
+    assert qp["monto_bruto_usd"] == 170.0
+    assert qp["descuento_deuda_usd"] == 60.0
+    assert qp["monto_usd"] == 110.0
+    assert qp["nuevo_saldo_deuda_usd"] == 90.0
+    _verificar_balance_cuadrado(cliente, cab_dir)
+
+    # 6. Quincena con descuento TOTAL ($90 restantes -> neto $80, deuda $0)
+    r_q_tot = cliente.post(
+        "/api/finanzas/nomina/pago-rapido",
+        headers=cab_dir,
+        json={
+            "empleado_id": emp_id,
+            "tipo_pago": "QUINCENA",
+            "descuento_deuda_usd": 90.0,
+            "instrumento_id": inst_usd["id"],
+            "referencia_pago": "QNC-TOT-03",
+        },
+    )
+    assert r_q_tot.status_code == 201, r_q_tot.text
+    qt = r_q_tot.json()
+    assert qt["monto_usd"] == 80.0
+    assert qt["nuevo_saldo_deuda_usd"] == 0.0
+    _verificar_balance_cuadrado(cliente, cab_dir)
+
+    # 7. Rechazar descuento cuando deuda ya es $0 (400 Bad Request)
+    r_err = cliente.post(
+        "/api/finanzas/nomina/pago-rapido",
+        headers=cab_dir,
+        json={
+            "empleado_id": emp_id,
+            "tipo_pago": "QUINCENA",
+            "descuento_deuda_usd": 10.0,
+            "instrumento_id": inst_usd["id"],
+            "referencia_pago": "QNC-ERR-04",
+        },
+    )
+    assert r_err.status_code == 400
