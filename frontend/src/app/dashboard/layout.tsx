@@ -137,7 +137,7 @@ export default function DisenoDashboard({
           href: "/dashboard/ventas-en-vivo",
           etiqueta: "Ventas en Vivo",
           icono: <BarChart3 className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: esAdmin || usuario.rol === "LIDER_VENTAS",
         },
         {
           href: "/dashboard/cotizaciones",

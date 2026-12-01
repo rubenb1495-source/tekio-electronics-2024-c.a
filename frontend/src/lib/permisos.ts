@@ -76,6 +76,11 @@ export function puedeAccederRuta(
     return p.esAdmin;
   }
 
+  // Ventas en Vivo (exclusivo Dirección, Administración y Líder de Ventas)
+  if (ruta.startsWith("/dashboard/ventas-en-vivo")) {
+    return p.esAdmin || rol === "LIDER_VENTAS";
+  }
+
   // Finanzas globales (bancos, pagos, CxC, Cashea, conciliación, tesorería, contabilidad, fiscal, nómina, auditoría)
   if (
     ruta.startsWith("/dashboard/finanzas/pagos") ||

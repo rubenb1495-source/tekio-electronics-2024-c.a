@@ -71,9 +71,7 @@ export default function PaginaVentasEnVivo() {
 
   const puedeExportar = Boolean(
     usuario &&
-      ["DIRECCION", "ADMINISTRACION", "LIDER_VENTAS", "LIDER", "ENCARGADO"].includes(
-        usuario.rol
-      )
+      ["DIRECCION", "ADMINISTRACION", "LIDER_VENTAS"].includes(usuario.rol)
   );
   const puedeEditarMetas = Boolean(
     usuario && ["DIRECCION", "ADMINISTRACION", "LIDER_VENTAS"].includes(usuario.rol)

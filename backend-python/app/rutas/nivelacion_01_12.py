@@ -517,7 +517,9 @@ def _calcular_resumen_equipos_y_ventas(bd: Session, anio: int, mes: int) -> dict
 def obtener_equipos_metas(
     anio: int | None = Query(default=None),
     mes: int | None = Query(default=None),
-    _usuario: Usuario = Depends(obtener_usuario_actual),
+    _usuario: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION, RolUsuario.LIDER_VENTAS)
+    ),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     hoy = obtener_fecha_hoy()
@@ -564,7 +566,9 @@ def actualizar_meta_equipo(
 def dashboard_ventas_en_vivo(
     anio: int | None = Query(default=None),
     mes: int | None = Query(default=None),
-    _usuario: Usuario = Depends(obtener_usuario_actual),
+    _usuario: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION, RolUsuario.LIDER_VENTAS)
+    ),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     hoy = obtener_fecha_hoy()
@@ -580,8 +584,6 @@ def exportar_reporte_ventas_excel(
             RolUsuario.DIRECCION,
             RolUsuario.ADMINISTRACION,
             RolUsuario.LIDER_VENTAS,
-            RolUsuario.LIDER,
-            RolUsuario.ENCARGADO,
         )
     ),
     bd: Session = Depends(obtener_bd),
