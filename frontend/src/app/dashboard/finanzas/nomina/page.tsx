@@ -8,7 +8,9 @@ import {
   ExternalLink,
   FileDown,
   Plus,
+  Search,
   Users,
+  Zap,
 } from "lucide-react";
 import PanelImportacionAdmin from "@/components/PanelImportacionAdmin";
 import { construirUrlWhatsApp } from "@/lib/whatsapp";
@@ -89,6 +91,17 @@ export default function PaginaNominaLaboral() {
   const [instPagoId, setInstPagoId] = useState("");
   const [refPago, setRefPago] = useState("");
 
+  // Pago rápido de Quincena / Adelanto de Sueldo
+  const [modoRapido, setModoRapido] = useState<"QUINCENA" | "ADELANTO">("QUINCENA");
+  const [busquedaEmp, setBusquedaEmp] = useState("");
+  const [empRapidoSel, setEmpRapidoSel] = useState<EmpleadoNomina | null>(null);
+  const [montoRapido, setMontoRapido] = useState("");
+  const [instRapidoId, setInstRapidoId] = useState("");
+  const [refRapida, setRefRapida] = useState("");
+  const [notaRapida, setNotaRapida] = useState("");
+  const [enviandoRapido, setEnviandoRapido] = useState(false);
+  const [ultimoReciboPdfId, setUltimoReciboPdfId] = useState<number | null>(null);
+
   const cargar = useCallback(async () => {
     setError(null);
     try {
@@ -102,10 +115,13 @@ export default function PaginaNominaLaboral() {
       setPeriodos(pers);
       setUsuarios(ops);
       setInstrumentos(insts);
+      if (insts.length > 0 && !instRapidoId) {
+        setInstRapidoId(String(insts[0].id));
+      }
     } catch (err) {
       setError(err instanceof ErrorApi ? err.message : "Error cargando nómina.");
     }
-  }, []);
+  }, [instRapidoId]);
 
   useEffect(() => {
     void cargar();
@@ -160,6 +176,104 @@ export default function PaginaNominaLaboral() {
     }
   };
 
+  const calcularQuincenaEmpleado = (emp: EmpleadoNomina): number =>
+    Math.round(((emp.salario_base_usd + emp.bono_cestaticket_usd) / 2) * 100) / 100;
+
+  const seleccionarEmpleadoRapido = (
+    emp: EmpleadoNomina,
+    modo: "QUINCENA" | "ADELANTO" = modoRapido
+  ) => {
+    setEmpRapidoSel(emp);
+    if (modo === "QUINCENA") {
+      setMontoRapido(calcularQuincenaEmpleado(emp).toFixed(2));
+    } else {
+      setMontoRapido("");
+    }
+    setError(null);
+  };
+
+  const cambiarModoRapido = (nuevoModo: "QUINCENA" | "ADELANTO") => {
+    setModoRapido(nuevoModo);
+    if (empRapidoSel) {
+      if (nuevoModo === "QUINCENA") {
+        setMontoRapido(calcularQuincenaEmpleado(empRapidoSel).toFixed(2));
+      } else {
+        setMontoRapido("");
+      }
+    }
+  };
+
+  const registrarPagoRapido = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!empRapidoSel) {
+      setError("Busca y selecciona un empleado de la ficha laboral.");
+      return;
+    }
+    if (!instRapidoId) {
+      setError("Selecciona el banco o caja de salida.");
+      return;
+    }
+    const montoNum = Number(montoRapido);
+    if (!Number.isFinite(montoNum) || montoNum <= 0) {
+      setError("Indica un monto válido mayor a $0.00.");
+      return;
+    }
+    setEnviandoRapido(true);
+    setError(null);
+    setExito(null);
+    setUltimoReciboPdfId(null);
+    try {
+      const res = await solicitarApi<{
+        mensaje: string;
+        recibo_id: number | null;
+        cxc_id: number | null;
+      }>("/api/finanzas/nomina/pago-rapido", {
+        method: "POST",
+        body: JSON.stringify({
+          empleado_id: empRapidoSel.id,
+          tipo_pago: modoRapido,
+          monto_usd: montoNum,
+          instrumento_id: Number(instRapidoId),
+          referencia_pago: refRapida.trim(),
+          fecha_pago: hoy,
+          notas: notaRapida.trim(),
+        }),
+      });
+      setExito(
+        res.cxc_id
+          ? `${res.mensaje} Registrado en CxC Empleados y contabilizado.`
+          : `${res.mensaje} Descontado del banco/caja y contabilizado.`
+      );
+      if (res.recibo_id) {
+        setUltimoReciboPdfId(res.recibo_id);
+      }
+      setRefRapida("");
+      setNotaRapida("");
+      if (modoRapido === "ADELANTO") {
+        setMontoRapido("");
+      }
+      await cargar();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo registrar el pago rápido."
+      );
+    } finally {
+      setEnviandoRapido(false);
+    }
+  };
+
+  const empleadosFiltradosRapido = empleados.filter((emp) => {
+    const q = busquedaEmp.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      emp.usuario_nombre.toLowerCase().includes(q) ||
+      (emp.cedula || "").toLowerCase().includes(q) ||
+      (emp.cargo || "").toLowerCase().includes(q)
+    );
+  });
+
   const pagarPeriodo = async (periodoId: number) => {
     if (!instPagoId) {
       setError("Selecciona primero la cuenta/banco de pago en la barra de nómina.");
@@ -204,10 +318,228 @@ export default function PaginaNominaLaboral() {
         </div>
       )}
       {exito && (
-        <div className="flex items-center gap-2 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold">
-          <CheckCircle2 className="w-4 h-4 shrink-0" /> <span>{exito}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" /> <span>{exito}</span>
+          </div>
+          {ultimoReciboPdfId && (
+            <button
+              type="button"
+              onClick={() =>
+                void descargarPdfApi(
+                  `/api/finanzas/nomina/recibos/${ultimoReciboPdfId}/pdf`,
+                  `Recibo_Quincena_${ultimoReciboPdfId}.pdf`
+                )
+              }
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              Descargar Recibo PDF
+            </button>
+          )}
         </div>
       )}
+
+      {/* Pago Rápido Automático: Quincena y Adelanto de Sueldo */}
+      <form
+        onSubmit={registrarPagoRapido}
+        className="bg-white/90 backdrop-blur-md border border-[#E85A28]/35 rounded-2xl p-5 shadow-xs space-y-4 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-black text-[#191818] flex items-center gap-1.5">
+              <Zap className="w-4 h-4 text-[#E85A28]" />
+              Pago Rápido de Quincena y Adelanto de Sueldo
+            </h3>
+            <p className="text-[11px] text-neutral-500">
+              Busca al empleado por nombre o cédula (alimentado de su ficha), elige banco/caja, confirma el monto y coloca la referencia.
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => cambiarModoRapido("QUINCENA")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                modoRapido === "QUINCENA"
+                  ? "bg-[#E85A28] text-white"
+                  : "text-[#191818] hover:bg-white"
+              }`}
+            >
+              Pago Quincenal (Automático)
+            </button>
+            <button
+              type="button"
+              onClick={() => cambiarModoRapido("ADELANTO")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                modoRapido === "ADELANTO"
+                  ? "bg-[#E85A28] text-white"
+                  : "text-[#191818] hover:bg-white"
+              }`}
+            >
+              Adelanto de Sueldo
+            </button>
+          </div>
+        </div>
+
+        {/* Buscador por nombre o cédula */}
+        <div className="space-y-2">
+          <div className="relative">
+            <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={busquedaEmp}
+              onChange={(e) => setBusquedaEmp(e.target.value)}
+              placeholder="Buscar empleado por nombre, cédula o cargo..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs text-[#191818]"
+            />
+          </div>
+
+          {empleados.length === 0 ? (
+            <p className="text-[11px] text-neutral-500">
+              Aún no hay fichas laborales cargadas. Registra un empleado abajo primero.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
+              {empleadosFiltradosRapido.map((emp) => {
+                const seleccionado = empRapidoSel?.id === emp.id;
+                const qnc = calcularQuincenaEmpleado(emp);
+                return (
+                  <button
+                    key={emp.id}
+                    type="button"
+                    onClick={() => seleccionarEmpleadoRapido(emp)}
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      seleccionado
+                        ? "bg-[#FDF0EB] border-[#E85A28] ring-1 ring-[#E85A28]"
+                        : "bg-white border-neutral-200 hover:border-[#E85A28]/60"
+                    }`}
+                  >
+                    <p className="font-black text-[#191818] truncate">
+                      {emp.usuario_nombre}
+                    </p>
+                    <p className="text-[10px] text-neutral-500 font-mono">
+                      {emp.cedula || "Sin cédula"} · {emp.cargo || emp.usuario_rol}
+                    </p>
+                    <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums">
+                      Quincena: {formatearUsd(qnc)}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Datos del pago del empleado seleccionado */}
+        {empRapidoSel && (
+          <div className="p-3.5 rounded-xl bg-[#FDF0EB]/70 border border-[#E85A28]/30 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-black text-[#191818]">
+                  {empRapidoSel.usuario_nombre}{" "}
+                  <span className="font-mono font-semibold text-neutral-600">
+                    ({empRapidoSel.cedula || "Sin cédula"})
+                  </span>
+                </p>
+                <p className="text-[11px] text-neutral-600 tabular-nums">
+                  Sueldo mensual: {formatearUsd(empRapidoSel.salario_base_usd)} + Bono:{" "}
+                  {formatearUsd(empRapidoSel.bono_cestaticket_usd)}
+                  {empRapidoSel.datos_bancarios
+                    ? ` · Cuenta: ${empRapidoSel.datos_bancarios}`
+                    : ""}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-white border border-[#E85A28]/40 text-[#E85A28]">
+                {modoRapido === "QUINCENA"
+                  ? "Gasto Nómina (6.2.02)"
+                  : "CxC Adelanto Empleado (1.1.02)"}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Banco / Caja de salida *
+                </label>
+                <select
+                  required
+                  value={instRapidoId}
+                  onChange={(e) => setInstRapidoId(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-semibold"
+                >
+                  <option value="">Seleccionar...</option>
+                  {instrumentos.map((i) => (
+                    <option key={i.id} value={String(i.id)}>
+                      {i.nombre} ({i.moneda})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Monto a pagar (USD) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={montoRapido}
+                  onChange={(e) => setMontoRapido(e.target.value)}
+                  placeholder={
+                    modoRapido === "QUINCENA"
+                      ? calcularQuincenaEmpleado(empRapidoSel).toFixed(2)
+                      : "Ej. 50.00"
+                  }
+                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-mono font-bold tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Referencia / Comprobante
+                </label>
+                <input
+                  type="text"
+                  value={refRapida}
+                  onChange={(e) => setRefRapida(e.target.value)}
+                  placeholder="Ej. 00459182 / Efectivo"
+                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Observación (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={notaRapida}
+                  onChange={(e) => setNotaRapida(e.target.value)}
+                  placeholder="Ej. 1ra quincena dic..."
+                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs"
+                />
+              </div>
+
+              <div className="flex items-end">
+                <button
+                  type="submit"
+                  disabled={enviandoRapido}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-black cursor-pointer"
+                >
+                  <Banknote className="w-4 h-4" />
+                  {enviandoRapido
+                    ? "Registrando..."
+                    : modoRapido === "QUINCENA"
+                    ? "Pagar Quincena"
+                    : "Registrar Adelanto"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </form>
 
       {/* Ficha Laboral */}
       <form onSubmit={guardarFicha} className="bg-white/80 backdrop-blur-md border border-white/70 rounded-2xl p-5 shadow-xs space-y-3 text-xs">

@@ -4,7 +4,7 @@ import calendar
 import json
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -1215,6 +1215,297 @@ def aprobar_y_pagar_nomina(
         "estado": periodo.estado,
         "total_neto_usd": redondear_usd(periodo.total_neto_usd),
         "pago_egreso_id": pago.id,
+    }
+
+
+class NominaPagoRapidoEntrada(BaseModel):
+    empleado_id: int
+    tipo_pago: Literal["QUINCENA", "ADELANTO"] = "QUINCENA"
+    monto_usd: Decimal | None = Field(default=None, gt=0)
+    instrumento_id: int
+    referencia_pago: str = Field(default="", max_length=120)
+    fecha_pago: date | None = None
+    notas: str = Field(default="", max_length=500)
+
+
+@enrutador.post("/nomina/pago-rapido", status_code=status.HTTP_201_CREATED)
+def registrar_pago_rapido_nomina(
+    datos: NominaPagoRapidoEntrada,
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Pago rápido de Nómina Quincenal o Adelanto de Sueldo alimentado desde la ficha
+    del empleado (`NominaEmpleado`):
+    - QUINCENA: registra Pago(EGRESO/NOMINA), período+recibo pagado con PDF y asiento 6.2.02 / 1.1.01.
+    - ADELANTO: registra Pago(EGRESO/NOMINA), CxC [ADELANTO SUELDO] al empleado y asiento 1.1.02 / 1.1.01.
+    """
+    from sqlalchemy import func as _func
+    from app.modelos_finanzas import (
+        CuentaPorCobrar,
+        EstadoCuentaPorCobrar,
+        TipoCuentaPorCobrar,
+    )
+    from app.modelos_logistica import Tercero, TipoTercero
+    from app.servicios.contabilidad_service import asegurar_plan_cuentas, registrar_asiento
+
+    asegurar_plan_cuentas(bd)
+    emp = (
+        bd.query(NominaEmpleado)
+        .options(joinedload(NominaEmpleado.usuario), joinedload(NominaEmpleado.sucursal))
+        .filter(NominaEmpleado.id == datos.empleado_id, NominaEmpleado.activo.is_(True))
+        .first()
+    )
+    if emp is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ficha de empleado no encontrada o inactiva.",
+        )
+
+    inst = (
+        bd.query(InstrumentoFinanciero)
+        .filter(InstrumentoFinanciero.id == datos.instrumento_id)
+        .first()
+    )
+    if inst is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Instrumento/banco no encontrado.",
+        )
+
+    if datos.monto_usd is not None:
+        monto_usd = datos.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    elif datos.tipo_pago == "QUINCENA":
+        quincena_calc = (
+            (Decimal(str(emp.salario_base_usd or 0)) + Decimal(str(emp.bono_cestaticket_usd or 0)))
+            / Decimal("2")
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if quincena_calc <= Decimal("0"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El empleado tiene sueldo/bono en $0.00; indica el monto a pagar.",
+            )
+        monto_usd = quincena_calc
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Indica el monto en USD del adelanto de sueldo.",
+        )
+
+    fecha_op = datos.fecha_pago or obtener_fecha_hoy()
+    tasa_bcv, tasa_usdt = _tasa_bcv_usdt(bd, fecha_op)
+    if inst.moneda == MonedaInstrumento.BS.value:
+        monto_orig = (
+            (monto_usd * tasa_bcv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if tasa_bcv > 0
+            else monto_usd
+        )
+        usd_real = (
+            (monto_orig / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if tasa_usdt > 0
+            else monto_usd
+        )
+    else:
+        monto_orig = monto_usd
+        usd_real = monto_usd
+
+    emp_nombre = emp.usuario.nombre if emp.usuario else f"Empleado #{emp.id}"
+    etiqueta = "Adelanto de sueldo" if datos.tipo_pago == "ADELANTO" else "Pago quincenal"
+    seq = bd.query(NominaPeriodo).count() + 1
+    codigo_auto = f"{'ADL' if datos.tipo_pago == 'ADELANTO' else 'QNC'}-{fecha_op.strftime('%Y%m%d')}-{seq:03d}"
+    ref = datos.referencia_pago.strip() or codigo_auto
+
+    pago = Pago(
+        venta_id=None,
+        instrumento_id=inst.id,
+        fecha=fecha_op,
+        tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+        tipo_documento=TipoDocumentoPago.NOMINA.value,
+        monto_moneda_origen=monto_orig,
+        moneda=inst.moneda,
+        tasa_bcv_dia=tasa_bcv,
+        tasa_usdt_dia=tasa_usdt,
+        usd_nominal=monto_usd,
+        usd_real=usd_real,
+        referencia=ref,
+        estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+        verificado_por_id=usuario_actual.id,
+        nota=f"{etiqueta} · {emp_nombre} ({emp.cedula or 'S/C'}) · {datos.notas.strip()}".strip(" ·"),
+    )
+    bd.add(pago)
+    bd.flush()
+
+    recibo_id: int | None = None
+    cxc_id: int | None = None
+
+    if datos.tipo_pago == "QUINCENA":
+        # Calcular rango quincenal automático según la fecha
+        if fecha_op.day <= 15:
+            f_ini = fecha_op.replace(day=1)
+            f_fin = fecha_op.replace(day=15)
+        else:
+            ultimo_dia = calendar.monthrange(fecha_op.year, fecha_op.month)[1]
+            f_ini = fecha_op.replace(day=16)
+            f_fin = fecha_op.replace(day=ultimo_dia)
+
+        periodo = NominaPeriodo(
+            codigo=codigo_auto,
+            tipo_periodo="QUINCENAL",
+            fecha_inicio=f_ini,
+            fecha_fin=f_fin,
+            estado="PAGADA",
+            total_neto_usd=monto_usd,
+            instrumento_id=inst.id,
+            pago_egreso_id=pago.id,
+            referencia_pago=ref,
+            aprobado_por_id=usuario_actual.id,
+            fecha_pago=fecha_op,
+        )
+        bd.add(periodo)
+        bd.flush()
+
+        sal_q = (Decimal(str(emp.salario_base_usd or 0)) / Decimal("2")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        bono_q = (Decimal(str(emp.bono_cestaticket_usd or 0)) / Decimal("2")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        recibo = NominaRecibo(
+            periodo_id=periodo.id,
+            empleado_id=emp.id,
+            usuario_id=emp.usuario_id,
+            salario_base_usd=sal_q if (sal_q + bono_q) == monto_usd else monto_usd,
+            bonos_usd=bono_q if (sal_q + bono_q) == monto_usd else Decimal("0.00"),
+            otros_ingresos_usd=Decimal("0.00"),
+            adelantos_usd=Decimal("0.00"),
+            deduccion_ivss_usd=Decimal("0.00"),
+            deduccion_faov_usd=Decimal("0.00"),
+            deduccion_rpe_usd=Decimal("0.00"),
+            otras_deducciones_usd=Decimal("0.00"),
+            neto_pagar_usd=monto_usd,
+            comisiones_informativas_usd=Decimal("0.00"),
+            notas=datos.notas.strip() or f"Pago quincenal rápido ({ref})",
+        )
+        bd.add(recibo)
+        bd.flush()
+        recibo_id = recibo.id
+
+        registrar_asiento(
+            bd,
+            fecha=fecha_op,
+            referencia=ref,
+            modulo_origen="NOMINA",
+            entidad_id=periodo.id,
+            descripcion=f"Pago quincenal {emp_nombre} ({codigo_auto})",
+            lineas=[
+                {
+                    "codigo_cuenta": "6.2.02",
+                    "debe_usd": monto_usd,
+                    "descripcion": f"Pago quincenal · {emp_nombre}",
+                },
+                {
+                    "codigo_cuenta": "1.1.01",
+                    "haber_usd": monto_usd,
+                    "descripcion": f"Desembolso {inst.nombre} ({ref})",
+                },
+            ],
+            creado_por_id=usuario_actual.id,
+        )
+    else:
+        # ADELANTO: crear CxC [ADELANTO SUELDO] + asiento 1.1.02 / 1.1.01 (Balance General cuadrado)
+        tercero = (
+            bd.query(Tercero)
+            .filter(_func.lower(Tercero.nombre) == emp_nombre.lower())
+            .first()
+        )
+        if tercero is None:
+            tercero = Tercero(
+                nombre=emp_nombre,
+                tipo=TipoTercero.CLIENTE.value,
+                rif_cedula=emp.cedula or "",
+                activo=True,
+            )
+            bd.add(tercero)
+            bd.flush()
+
+        suc_id_emp = emp.sucursal_id or (emp.usuario.sucursal_id if emp.usuario else None)
+        if suc_id_emp is None:
+            suc_prim = bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
+            suc_id_emp = suc_prim.id if suc_prim else 1
+
+        cxc = CuentaPorCobrar(
+            venta_id=None,
+            sucursal_id=suc_id_emp,
+            tipo=TipoCuentaPorCobrar.CLIENTE.value,
+            cliente_id=tercero.id,
+            nro_nota_anterior=ref,
+            cashea_numero_orden="",
+            fecha_venta_original=fecha_op,
+            fecha_vencimiento=None,
+            monto_original_usd=monto_usd,
+            neto_esperado_usd=monto_usd,
+            saldo_pendiente_usd=monto_usd,
+            observaciones=f"[ADELANTO SUELDO] {emp_nombre} ({emp.cedula or 'S/C'}) · {datos.notas.strip()}".strip(" ·"),
+            estado=EstadoCuentaPorCobrar.PENDIENTE.value,
+        )
+        bd.add(cxc)
+        bd.flush()
+        cxc_id = cxc.id
+
+        registrar_asiento(
+            bd,
+            fecha=fecha_op,
+            referencia=ref,
+            modulo_origen="NOMINA_ADELANTO",
+            entidad_id=cxc.id,
+            descripcion=f"Adelanto de sueldo · {emp_nombre} ({ref})",
+            lineas=[
+                {
+                    "codigo_cuenta": "1.1.02",
+                    "debe_usd": monto_usd,
+                    "descripcion": f"Adelanto de sueldo a descontar · {emp_nombre}",
+                },
+                {
+                    "codigo_cuenta": "1.1.01",
+                    "haber_usd": monto_usd,
+                    "descripcion": f"Desembolso {inst.nombre} ({ref})",
+                },
+            ],
+            creado_por_id=usuario_actual.id,
+        )
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "NOMINA",
+        f"PAGO_RAPIDO_{datos.tipo_pago}",
+        ref,
+        {},
+        {
+            "empleado": emp_nombre,
+            "cedula": emp.cedula,
+            "tipo_pago": datos.tipo_pago,
+            "monto_usd": float(monto_usd),
+            "instrumento": inst.nombre,
+            "pago_egreso_id": pago.id,
+            "recibo_id": recibo_id,
+            "cxc_id": cxc_id,
+        },
+    )
+    bd.commit()
+    return {
+        "mensaje": f"{etiqueta} registrado para {emp_nombre} (${float(monto_usd):.2f}).",
+        "tipo_pago": datos.tipo_pago,
+        "empleado_nombre": emp_nombre,
+        "cedula": emp.cedula,
+        "monto_usd": redondear_usd(monto_usd),
+        "monto_origen": redondear_usd(monto_orig),
+        "moneda": inst.moneda,
+        "instrumento": inst.nombre,
+        "referencia_pago": ref,
+        "pago_egreso_id": pago.id,
+        "recibo_id": recibo_id,
+        "cxc_id": cxc_id,
     }
 
 
