@@ -34,6 +34,7 @@ interface PrestamoResumen {
   id: number;
   acreedor: string;
   monto_principal_usd: number;
+  tasa_interes_mensual_pct?: number;
   tasa_interes_anual_pct: number;
   plazo_meses: number;
   fecha_inicio: string;
@@ -65,7 +66,7 @@ export default function PaginaPrestamos() {
   // Formulario nuevo préstamo
   const [acreedor, setAcreedor] = useState("");
   const [montoPrincipal, setMontoPrincipal] = useState("");
-  const [tasaAnual, setTasaAnual] = useState("12");
+  const [tasaMensual, setTasaMensual] = useState("5");
   const [plazoMeses, setPlazoMeses] = useState("6");
   const [fechaInicio, setFechaInicio] = useState(fechaHoyCaracas());
   const [instrumentoDesembolsoId, setInstrumentoDesembolsoId] = useState("");
@@ -117,7 +118,7 @@ export default function PaginaPrestamos() {
         body: JSON.stringify({
           acreedor: acreedor.trim(),
           monto_principal_usd: Number(montoPrincipal),
-          tasa_interes_anual_pct: Number(tasaAnual || 0),
+          tasa_interes_mensual_pct: Number(tasaMensual || 0),
           plazo_meses: Number(plazoMeses),
           fecha_inicio: fechaInicio,
           instrumento_desembolso_id: instrumentoDesembolsoId
@@ -274,15 +275,16 @@ export default function PaginaPrestamos() {
           </div>
           <div>
             <label className="block text-xs font-bold text-neutral-700 mb-1">
-              Tasa Interés Anual (%)
+              Tasa Interés Mensual (%)
             </label>
             <input
               type="number"
               step="0.01"
               min="0"
-              max="200"
-              value={tasaAnual}
-              onChange={(e) => setTasaAnual(e.target.value)}
+              max="100"
+              value={tasaMensual}
+              onChange={(e) => setTasaMensual(e.target.value)}
+              placeholder="Ej: 5"
               className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm tabular-nums"
             />
           </div>
@@ -442,8 +444,12 @@ export default function PaginaPrestamos() {
                     </span>
                   </div>
                   <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
-                    Inicio: {p.fecha_inicio} · Plazo: {p.plazo_meses} meses · Tasa anual:{" "}
-                    {p.tasa_interes_anual_pct}% · Cuotas: {p.cuotas_pagadas}/{p.cuotas_totales}
+                    Inicio: {p.fecha_inicio} · Plazo: {p.plazo_meses} meses · Tasa mensual:{" "}
+                    {Number(
+                      p.tasa_interes_mensual_pct ??
+                        Math.round((p.tasa_interes_anual_pct / 12) * 100) / 100
+                    )}
+                    % · Cuotas: {p.cuotas_pagadas}/{p.cuotas_totales}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-6 text-right tabular-nums">

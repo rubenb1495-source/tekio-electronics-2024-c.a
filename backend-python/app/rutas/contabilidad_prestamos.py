@@ -64,7 +64,8 @@ enrutador = APIRouter(prefix="/api/finanzas", tags=["Motor Contable, Préstamos 
 class PrestamoCrearEntrada(BaseModel):
     acreedor: str = Field(min_length=2, max_length=160)
     monto_principal_usd: Decimal = Field(gt=0)
-    tasa_interes_anual_pct: Decimal = Field(default=Decimal("0"), ge=0, le=200)
+    tasa_interes_mensual_pct: Decimal | None = Field(default=None, ge=0, le=100)
+    tasa_interes_anual_pct: Decimal = Field(default=Decimal("0"), ge=0, le=1200)
     plazo_meses: int = Field(ge=1, le=120)
     fecha_inicio: date | None = None
     instrumento_desembolso_id: int | None = None
@@ -255,6 +256,7 @@ def _serializar_prestamo(p: Prestamo) -> dict[str, Any]:
         "id": p.id,
         "acreedor": p.acreedor,
         "monto_principal_usd": redondear_usd(p.monto_principal_usd),
+        "tasa_interes_mensual_pct": round(float(p.tasa_interes_anual_pct) / 12.0, 4),
         "tasa_interes_anual_pct": float(p.tasa_interes_anual_pct),
         "plazo_meses": p.plazo_meses,
         "fecha_inicio": p.fecha_inicio.isoformat(),
@@ -332,10 +334,18 @@ def crear_prestamo(
                 detail="Instrumento de desembolso no encontrado.",
             )
 
+    tasa_anual_efectiva = (
+        (datos.tasa_interes_mensual_pct * Decimal("12")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if datos.tasa_interes_mensual_pct is not None
+        else datos.tasa_interes_anual_pct
+    )
+
     prestamo = Prestamo(
         acreedor=datos.acreedor.strip(),
         monto_principal_usd=datos.monto_principal_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-        tasa_interes_anual_pct=datos.tasa_interes_anual_pct,
+        tasa_interes_anual_pct=tasa_anual_efectiva,
         plazo_meses=datos.plazo_meses,
         fecha_inicio=fecha_ini,
         estado="ACTIVO",
