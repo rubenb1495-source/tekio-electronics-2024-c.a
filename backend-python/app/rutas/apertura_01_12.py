@@ -25,7 +25,7 @@ from app.modelos import (
     Usuario,
 )
 from app.modelos_admin_finanzas import NominaEmpleado
-from app.modelos_contabilidad import AsientoContable, Prestamo, PrestamoCuota, Socio
+from app.modelos_contabilidad import AsientoContable, AsientoLinea, Prestamo, PrestamoCuota, Socio
 from app.modelos_finanzas import (
     CuentaPorCobrar,
     EstadoCuentaPorCobrar,
@@ -60,7 +60,7 @@ from app.servicios.apertura_plantillas import (
     generar_zip_plantillas_apertura,
 )
 from app.servicios.auditoria_service import registrar_auditoria
-from app.servicios.contabilidad_service import registrar_asiento
+from app.servicios.contabilidad_service import asegurar_plan_cuentas, registrar_asiento
 from app.servicios.reset_apertura_service import (
     FRASE_CONFIRMACION_RESET,
     ejecutar_reset_apertura,
@@ -301,10 +301,47 @@ def obtener_estado_apertura(
         },
     ]
 
+    tasa_bcv_ref = Decimal(str(tasa.tasa_bcv)) if tasa and tasa.tasa_bcv else Decimal("0")
+    insts_activos = (
+        bd.query(InstrumentoFinanciero)
+        .filter(InstrumentoFinanciero.activo.is_(True))
+        .order_by(InstrumentoFinanciero.id.asc())
+        .all()
+    )
+    instrumentos_cajas_bancos: list[dict[str, Any]] = []
+    total_saldos_iniciales_usd = Decimal("0.00")
+    for inst in insts_activos:
+        tipo_i = (inst.tipo_instrumento or "").strip().lower()
+        nom_l = (inst.nombre or "").strip().lower()
+        if tipo_i in ("financiadora", "transitoria") or any(
+            k in nom_l for k in ("cashea · financiado", "parte de pago", "cuenta por cobrar")
+        ):
+            continue
+        s_orig = _q2(inst.saldo_inicial or Decimal("0"))
+        s_usd = (
+            _q2(s_orig / tasa_bcv_ref)
+            if inst.moneda == MonedaInstrumento.BS.value and tasa_bcv_ref > 0
+            else s_orig
+        )
+        total_saldos_iniciales_usd += s_usd
+        instrumentos_cajas_bancos.append(
+            {
+                "id": inst.id,
+                "nombre": inst.nombre,
+                "moneda": inst.moneda,
+                "tipo_instrumento": inst.tipo_instrumento or "",
+                "cuenta_contable": inst.cuenta_contable or "",
+                "saldo_inicial": float(s_orig),
+                "saldo_inicial_usd": float(s_usd),
+            }
+        )
+
     return {
         "fecha_apertura": FECHA_CORTE_APERTURA.isoformat(),
         "tasa_bcv_apertura": float(tasa.tasa_bcv) if tasa else None,
         "tasa_usdt_apertura": float(tasa.tasa_usdt) if tasa else None,
+        "instrumentos": instrumentos_cajas_bancos,
+        "total_saldos_iniciales_usd": float(_q2(total_saldos_iniciales_usd)),
         "pasos": pasos,
         "cuadre": {
             "cajas_bancos_usd": balance["activos"]["cajas_bancos_usd"],
@@ -1249,4 +1286,161 @@ async def confirmar_importar_apertura(
         "filas_importadas": len(filas_validas),
         "monto_asiento_usd": float(_q2(total_asiento)),
         "fecha_contable": FECHA_CORTE_APERTURA.isoformat(),
+    }
+
+
+# =============================================================================
+# 6. CARGA DIRECTA DE SALDOS INICIALES DE CAJAS Y BANCOS (ESTILO ALFA)
+# =============================================================================
+
+
+class SaldoInicialDirectoItem(BaseModel):
+    instrumento_id: int
+    saldo_inicial: Decimal = Field(ge=Decimal("0"))
+
+
+class CargaSaldosInicialesDirectosEntrada(BaseModel):
+    fecha_apertura: date | None = None
+    saldos: list[SaldoInicialDirectoItem] = Field(min_length=1)
+
+
+@enrutador.post("/api/finanzas/apertura/cargar-saldos-iniciales")
+def cargar_saldos_iniciales_directos(
+    datos: CargaSaldosInicialesDirectosEntrada,
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Actualiza directamente los saldos iniciales de cajas y bancos (estilo Alfa),
+    sincroniza sus registros de apertura en Tesorería (`Pago`) y genera un único
+    asiento contable cuadrado (Debe 1.1.01 vs Haber 3.1.01) sin duplicados.
+    """
+    asegurar_plan_cuentas(bd)
+    fecha_op = datos.fecha_apertura or FECHA_CORTE_APERTURA
+    tasa = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= fecha_op)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
+    if tasa is None:
+        tasa = bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
+    tasa_bcv = Decimal(str(tasa.tasa_bcv)) if tasa and tasa.tasa_bcv else Decimal("1")
+    tasa_usdt = Decimal(str(tasa.tasa_usdt)) if tasa and tasa.tasa_usdt else tasa_bcv
+
+    actualizados = 0
+    total_usd_enviado = Decimal("0.00")
+
+    for item in datos.saldos:
+        inst = (
+            bd.query(InstrumentoFinanciero)
+            .filter(InstrumentoFinanciero.id == item.instrumento_id)
+            .first()
+        )
+        if inst is None:
+            continue
+
+        nuevo_saldo = _q2(item.saldo_inicial)
+        inst.saldo_inicial = nuevo_saldo
+        actualizados += 1
+
+        # Reemplazar el registro Pago(APERTURA) previo de este instrumento para evitar duplicados
+        bd.query(Pago).filter(
+            Pago.instrumento_id == inst.id,
+            Pago.tipo_documento == "APERTURA",
+        ).delete(synchronize_session=False)
+
+        s_usd = (
+            _q2(nuevo_saldo / tasa_bcv)
+            if inst.moneda == MonedaInstrumento.BS.value and tasa_bcv > 0
+            else nuevo_saldo
+        )
+        if nuevo_saldo > Decimal("0"):
+            bd.add(
+                Pago(
+                    venta_id=None,
+                    instrumento_id=inst.id,
+                    fecha=fecha_op,
+                    tipo_movimiento=TipoMovimientoPago.INGRESO.value,
+                    tipo_documento="APERTURA",
+                    monto_moneda_origen=nuevo_saldo,
+                    moneda=inst.moneda,
+                    tasa_bcv_dia=tasa_bcv,
+                    tasa_usdt_dia=tasa_usdt,
+                    usd_nominal=s_usd,
+                    usd_real=s_usd,
+                    cubre_promo_usd=s_usd,
+                    referencia=f"APERTURA-SALDOS-{fecha_op.isoformat()}",
+                    estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+                    verificado_por_id=usuario_actual.id,
+                    nota=f"Saldo inicial directo · {inst.nombre}",
+                )
+            )
+            total_usd_enviado += s_usd
+
+    bd.flush()
+
+    # Reemplazar asiento previo de APERTURA_SALDOS / APERTURA_CAJAS_BANCOS por el total consolidado actual
+    asientos_previos = (
+        bd.query(AsientoContable)
+        .filter(AsientoContable.modulo_origen.in_(["APERTURA_SALDOS", "APERTURA_CAJAS_BANCOS"]))
+        .all()
+    )
+    for ap in asientos_previos:
+        bd.query(AsientoLinea).filter(AsientoLinea.asiento_id == ap.id).delete(
+            synchronize_session=False
+        )
+        bd.delete(ap)
+    bd.flush()
+
+    pagos_apertura = (
+        bd.query(Pago)
+        .filter(Pago.tipo_documento == "APERTURA")
+        .all()
+    )
+    total_consolidado_usd = _q2(
+        sum((Decimal(str(p.usd_nominal or 0)) for p in pagos_apertura), Decimal("0"))
+    )
+
+    asiento_id = None
+    if total_consolidado_usd > Decimal("0"):
+        asiento = registrar_asiento(
+            bd,
+            fecha=fecha_op,
+            referencia=f"APERTURA-SALDOS-{fecha_op.isoformat()}",
+            modulo_origen="APERTURA_SALDOS",
+            entidad_id=fecha_op.isoformat(),
+            descripcion=f"Saldos iniciales de Cajas y Bancos ({actualizados} cuentas)",
+            lineas=[
+                {
+                    "codigo_cuenta": "1.1.01",
+                    "debe_usd": total_consolidado_usd,
+                    "haber_usd": Decimal("0"),
+                    "descripcion": "Disponibilidad inicial en cajas y bancos",
+                },
+                {
+                    "codigo_cuenta": "3.1.01",
+                    "debe_usd": Decimal("0"),
+                    "haber_usd": total_consolidado_usd,
+                    "descripcion": "Capital inicial de apertura",
+                },
+            ],
+            creado_por_id=usuario_actual.id,
+        )
+        asiento_id = asiento.id
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "APERTURA",
+        "CARGAR_SALDOS_DIRECTOS",
+        fecha_op.isoformat(),
+        f"Saldos iniciales guardados para {actualizados} cuentas (Total USD {float(total_consolidado_usd):.2f})",
+    )
+    bd.commit()
+    return {
+        "mensaje": f"Saldos iniciales guardados para {actualizados} cuentas.",
+        "cuentas_actualizadas": actualizados,
+        "total_usd": float(total_consolidado_usd),
+        "asiento_id": asiento_id,
     }

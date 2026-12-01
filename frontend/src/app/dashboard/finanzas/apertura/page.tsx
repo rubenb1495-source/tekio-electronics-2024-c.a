@@ -9,8 +9,10 @@ import {
   FileSpreadsheet,
   Lock,
   RefreshCw,
+  Save,
   ShieldAlert,
   Upload,
+  Wallet,
 } from "lucide-react";
 import { usePermisos } from "@/lib/permisos";
 import {
@@ -46,10 +48,22 @@ interface CuadreApertura {
   pl_diciembre_ingresos_usd: number;
 }
 
+interface InstrumentoAperturaItem {
+  id: number;
+  nombre: string;
+  moneda: string;
+  tipo_instrumento?: string;
+  cuenta_contable?: string;
+  saldo_inicial: number;
+  saldo_inicial_usd: number;
+}
+
 interface EstadoAperturaResp {
   fecha_apertura: string;
   tasa_bcv_apertura: number | null;
   tasa_usdt_apertura: number | null;
+  instrumentos?: InstrumentoAperturaItem[];
+  total_saldos_iniciales_usd?: number;
   pasos: PasoApertura[];
   cuadre: CuadreApertura;
 }
@@ -84,6 +98,11 @@ export default function PaginaApertura0112() {
   const [tasaBcvInput, setTasaBcvInput] = useState("");
   const [guardandoTasa, setGuardandoTasa] = useState(false);
 
+  // Carga directa de saldos iniciales de cajas y bancos (estilo Alfa)
+  const [fechaSaldos, setFechaSaldos] = useState("2026-12-01");
+  const [saldosForm, setSaldosForm] = useState<Record<number, string>>({});
+  const [guardandoSaldos, setGuardandoSaldos] = useState(false);
+
   // Estado por tarjeta (archivo + preview)
   const [archivosPorPaso, setArchivosPorPaso] = useState<Record<string, File | null>>({});
   const [previewsPorPaso, setPreviewsPorPaso] = useState<Record<string, PreviewAperturaResp | null>>({});
@@ -103,6 +122,16 @@ export default function PaginaApertura0112() {
       setEstado(resp);
       if (resp.tasa_bcv_apertura) {
         setTasaBcvInput(String(resp.tasa_bcv_apertura));
+      }
+      if (resp.fecha_apertura) {
+        setFechaSaldos(resp.fecha_apertura);
+      }
+      if (resp.instrumentos) {
+        const mapa: Record<number, string> = {};
+        for (const inst of resp.instrumentos) {
+          mapa[inst.id] = String(inst.saldo_inicial ?? 0);
+        }
+        setSaldosForm(mapa);
       }
     } catch (err) {
       setError(
@@ -133,6 +162,43 @@ export default function PaginaApertura0112() {
       </div>
     );
   }
+
+  const guardarSaldosDirectos = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!estado?.instrumentos?.length) return;
+    setGuardandoSaldos(true);
+    setError(null);
+    setExito(null);
+    try {
+      const payload = {
+        fecha_apertura: fechaSaldos || estado.fecha_apertura,
+        saldos: estado.instrumentos.map((inst) => ({
+          instrumento_id: inst.id,
+          saldo_inicial: Math.max(0, Number(saldosForm[inst.id] ?? 0) || 0),
+        })),
+      };
+      const resp = await solicitarApi<{
+        mensaje: string;
+        cuentas_actualizadas: number;
+        total_usd: number;
+      }>("/api/finanzas/apertura/cargar-saldos-iniciales", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setExito(
+        `${resp.mensaje} Total en Cajas y Bancos: ${formatearUsd(resp.total_usd)} (asiento contable cuadrado).`
+      );
+      await cargarEstado();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudieron guardar los saldos iniciales."
+      );
+    } finally {
+      setGuardandoSaldos(false);
+    }
+  };
 
   const guardarTasaApertura = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -401,6 +467,109 @@ export default function PaginaApertura0112() {
           </div>
         </div>
       )}
+
+      {/* Carga Manual Rápida de Saldos Iniciales de Cajas y Bancos (estilo Alfa) */}
+      {!cargando && estado?.instrumentos && estado.instrumentos.length > 0 && (() => {
+        const tasaBcvCalc = Number(tasaBcvInput) || estado.tasa_bcv_apertura || 0;
+        const totalPreviewUsd = estado.instrumentos.reduce((acc, inst) => {
+          const val = Math.max(0, Number(saldosForm[inst.id] ?? 0) || 0);
+          if (inst.moneda === "BS") {
+            return acc + (tasaBcvCalc > 0 ? val / tasaBcvCalc : 0);
+          }
+          return acc + val;
+        }, 0);
+
+        return (
+          <form
+            onSubmit={guardarSaldosDirectos}
+            className="bg-white/90 backdrop-blur-md border border-neutral-200/80 rounded-2xl p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-black text-[#191818] flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-[#E85A28]" />
+                  Carga Directa de Saldos Iniciales de Cajas y Bancos
+                </h2>
+                <p className="text-xs text-neutral-500 tabular-nums">
+                  Escribe los saldos reales directamente sin subir Excel · Total equivalente:{" "}
+                  <strong className="text-[#E85A28]">{formatearUsd(totalPreviewUsd)}</strong>
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-bold text-neutral-600">
+                  Fecha de apertura:
+                </label>
+                <input
+                  type="date"
+                  value={fechaSaldos}
+                  onChange={(e) => setFechaSaldos(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {estado.instrumentos.map((inst) => {
+                const valNum = Math.max(0, Number(saldosForm[inst.id] ?? 0) || 0);
+                const equivBsUsd =
+                  inst.moneda === "BS" && tasaBcvCalc > 0 ? valNum / tasaBcvCalc : null;
+                return (
+                  <div
+                    key={inst.id}
+                    className="p-3 rounded-xl border border-neutral-200 bg-[#F6F6F6]/70 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-[#191818] truncate" title={inst.nombre}>
+                        {inst.nombre}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                          inst.moneda === "BS"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-[#FDF0EB] text-[#E85A28]"
+                        }`}
+                      >
+                        {inst.moneda}
+                      </span>
+                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={saldosForm[inst.id] ?? "0"}
+                      onChange={(e) =>
+                        setSaldosForm((prev) => ({
+                          ...prev,
+                          [inst.id]: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-1.5 rounded-lg border border-neutral-300 bg-white text-sm font-bold text-[#191818] tabular-nums"
+                    />
+                    {equivBsUsd !== null && valNum > 0 && (
+                      <p className="text-[10px] text-neutral-500 tabular-nums">
+                        ≈ {formatearUsd(equivBsUsd)} (BCV {tasaBcvCalc.toFixed(2)})
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={guardandoSaldos}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-60 text-white text-xs font-bold shadow-sm cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                {guardandoSaldos
+                  ? "Guardando y contabilizando..."
+                  : "Guardar Saldos Iniciales y Generar Asiento"}
+              </button>
+            </div>
+          </form>
+        );
+      })()}
 
       {/* Tarjetas secuenciales Paso 1 al Paso 6 */}
       {cargando ? (
