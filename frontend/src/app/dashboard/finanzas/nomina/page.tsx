@@ -6,12 +6,18 @@ import {
   Banknote,
   CheckCircle2,
   ExternalLink,
+  Eye,
   FileDown,
   Plus,
   Search,
+  UserPlus,
   Users,
   Zap,
 } from "lucide-react";
+import ModalFichaEmpleado from "@/components/ModalFichaEmpleado";
+import ModalNuevoIngresoPersonal, {
+  type DatosInicialesIngreso,
+} from "@/components/ModalNuevoIngresoPersonal";
 import PanelImportacionAdmin from "@/components/PanelImportacionAdmin";
 import { construirUrlWhatsApp } from "@/lib/whatsapp";
 import {
@@ -181,6 +187,9 @@ export default function PaginaNominaLaboral() {
   const [notaRapida, setNotaRapida] = useState("");
   const [enviandoRapido, setEnviandoRapido] = useState(false);
   const [ultimoComprobantePdfId, setUltimoComprobantePdfId] = useState<number | null>(null);
+  const [fichaUsuarioId, setFichaUsuarioId] = useState<number | null>(null);
+  const [modalIngresoAbierto, setModalIngresoAbierto] = useState(false);
+  const [datosEdicionIngreso, setDatosEdicionIngreso] = useState<DatosInicialesIngreso | null>(null);
 
   const cargar = useCallback(async () => {
     setError(null);
@@ -450,25 +459,38 @@ export default function PaginaNominaLaboral() {
             Control por quincena con cálculo de faltante, relación de deudas/adelantos y comprobantes imprimibles con firma.
           </p>
         </div>
-        <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-1 gap-1">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setTabActiva("NOMINA")}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
-              tabActiva === "NOMINA" ? "bg-[#E85A28] text-white" : "text-[#191818] hover:bg-white"
-            }`}
+            onClick={() => {
+              setDatosEdicionIngreso(null);
+              setModalIngresoAbierto(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-xs font-black cursor-pointer shadow-xs"
           >
-            Nómina y Pagos
+            <UserPlus className="w-4 h-4" />
+            Nuevo Ingreso (Ficha Completa)
           </button>
-          <button
-            type="button"
-            onClick={() => setTabActiva("DEUDAS")}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
-              tabActiva === "DEUDAS" ? "bg-[#E85A28] text-white" : "text-[#191818] hover:bg-white"
-            }`}
-          >
-            Deudas y Adelantos ({deudasEmpleados.filter((d) => d.saldo_pendiente_usd > 0).length})
-          </button>
+          <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setTabActiva("NOMINA")}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+                tabActiva === "NOMINA" ? "bg-[#E85A28] text-white" : "text-[#191818] hover:bg-white"
+              }`}
+            >
+              Nómina y Pagos
+            </button>
+            <button
+              type="button"
+              onClick={() => setTabActiva("DEUDAS")}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+                tabActiva === "DEUDAS" ? "bg-[#E85A28] text-white" : "text-[#191818] hover:bg-white"
+              }`}
+            >
+              Deudas y Adelantos ({deudasEmpleados.filter((d) => d.saldo_pendiente_usd > 0).length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -745,13 +767,23 @@ export default function PaginaNominaLaboral() {
                     : ""}
                 </p>
               </div>
-              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-white border border-[#E85A28]/40 text-[#E85A28]">
-                {modoRapido === "QUINCENA"
-                  ? "Gasto Nómina (6.2.02)"
-                  : modoRapido === "PRESTAMO"
-                  ? "CxC Préstamo Personal (1.1.02)"
-                  : "CxC Adelanto Empleado (1.1.02)"}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFichaUsuarioId(empRapidoSel.usuario_id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#E85A28]/40 text-[#E85A28] hover:bg-[#E85A28] hover:text-white text-[11px] font-black cursor-pointer transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  Ver Ficha Completa
+                </button>
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-white border border-[#E85A28]/40 text-[#E85A28]">
+                  {modoRapido === "QUINCENA"
+                    ? "Gasto Nómina (6.2.02)"
+                    : modoRapido === "PRESTAMO"
+                    ? "CxC Préstamo Personal (1.1.02)"
+                    : "CxC Adelanto Empleado (1.1.02)"}
+                </span>
+              </div>
             </div>
 
             {/* Selector de Quincena + Estado Automático de Faltante / Bloqueo */}
@@ -1100,6 +1132,32 @@ export default function PaginaNominaLaboral() {
       </div>
         </>
       )}
+
+      {/* Modal Ficha Integral del Empleado */}
+      <ModalFichaEmpleado
+        usuarioId={fichaUsuarioId}
+        alCerrar={() => setFichaUsuarioId(null)}
+        alEditar={(datos) => {
+          setFichaUsuarioId(null);
+          setDatosEdicionIngreso(datos);
+          setModalIngresoAbierto(true);
+        }}
+      />
+
+      {/* Modal Unificado de Nuevo Ingreso / Edición Completa */}
+      <ModalNuevoIngresoPersonal
+        abierto={modalIngresoAbierto}
+        inicial={datosEdicionIngreso}
+        alCerrar={() => {
+          setModalIngresoAbierto(false);
+          setDatosEdicionIngreso(null);
+        }}
+        alGuardar={(uid) => {
+          setExito("Ficha integral de personal guardada correctamente.");
+          void cargar();
+          setFichaUsuarioId(uid);
+        }}
+      />
     </div>
   );
 }

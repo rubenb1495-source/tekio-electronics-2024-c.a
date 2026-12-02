@@ -105,7 +105,10 @@ class NominaEmpleado(Base):
     fecha_ingreso: Mapped[date | None] = mapped_column(Date, nullable=True)
     salario_base_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
     bono_cestaticket_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
+    esquema_comision: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    porcentaje_comision: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), nullable=False)
     datos_bancarios: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    notas_laborales: Mapped[str] = mapped_column(Text, default="", nullable=False)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

@@ -4,18 +4,24 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  Eye,
   KeyRound,
   Pencil,
   Plus,
   Share2,
   ShieldAlert,
   UserCheck,
+  UserPlus,
   UserX,
   Users,
   X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import ModalCompartirAcceso from "@/components/ModalCompartirAcceso";
+import ModalFichaEmpleado from "@/components/ModalFichaEmpleado";
+import ModalNuevoIngresoPersonal, {
+  type DatosInicialesIngreso,
+} from "@/components/ModalNuevoIngresoPersonal";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, esRolAdministrativo, solicitarApi } from "@/servicios/api";
@@ -70,6 +76,11 @@ export default function PaginaPersonalYUsuarios() {
   // Modal compartir acceso (WhatsApp / copiar credenciales)
   const [usuarioCompartir, setUsuarioCompartir] = useState<Usuario | null>(null);
   const [accesoCompartir, setAccesoCompartir] = useState<AccesoTemporalUsuario | null>(null);
+
+  // Ficha Integral + Nuevo Ingreso Unificado
+  const [fichaUsuarioId, setFichaUsuarioId] = useState<number | null>(null);
+  const [modalIngresoAbierto, setModalIngresoAbierto] = useState(false);
+  const [datosEdicionIngreso, setDatosEdicionIngreso] = useState<DatosInicialesIngreso | null>(null);
 
   const permitido = usuario ? esRolAdministrativo(usuario.rol) : false;
 
@@ -299,14 +310,27 @@ export default function PaginaPersonalYUsuarios() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={abrirModalCrear}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-sm font-bold cursor-pointer transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Nuevo colaborador
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setDatosEdicionIngreso(null);
+              setModalIngresoAbierto(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-sm font-black cursor-pointer transition-colors shadow-xs"
+          >
+            <UserPlus className="w-4 h-4" />
+            Nuevo Ingreso (Ficha Completa)
+          </button>
+          <button
+            type="button"
+            onClick={abrirModalCrear}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-[#191818] text-xs font-bold cursor-pointer transition-colors"
+          >
+            <Plus className="w-4 h-4 text-[#E85A28]" />
+            Alta Rápida
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -483,6 +507,15 @@ export default function PaginaPersonalYUsuarios() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setFichaUsuarioId(u.id)}
+                          title="Ver Ficha Integral (sueldo, bonos, comisiones, deudas y pagos)"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E85A28]/40 bg-[#FDF0EB] hover:bg-[#E85A28] hover:text-white text-xs font-black text-[#E85A28] cursor-pointer transition-colors"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Ver Ficha
+                        </button>
                         {conAcceso && (
                           <button
                             type="button"
@@ -818,6 +851,32 @@ export default function PaginaPersonalYUsuarios() {
           setAccesoCompartir(null);
         }}
         alRegenerar={() => void cargarDatos()}
+      />
+
+      {/* Modal Ficha Integral del Empleado */}
+      <ModalFichaEmpleado
+        usuarioId={fichaUsuarioId}
+        alCerrar={() => setFichaUsuarioId(null)}
+        alEditar={(datos) => {
+          setFichaUsuarioId(null);
+          setDatosEdicionIngreso(datos);
+          setModalIngresoAbierto(true);
+        }}
+      />
+
+      {/* Modal Unificado de Nuevo Ingreso / Edición Completa */}
+      <ModalNuevoIngresoPersonal
+        abierto={modalIngresoAbierto}
+        inicial={datosEdicionIngreso}
+        alCerrar={() => {
+          setModalIngresoAbierto(false);
+          setDatosEdicionIngreso(null);
+        }}
+        alGuardar={(uid) => {
+          setExito("Ficha integral de personal guardada correctamente.");
+          void cargarDatos();
+          setFichaUsuarioId(uid);
+        }}
       />
     </div>
   );

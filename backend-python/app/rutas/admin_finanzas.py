@@ -148,7 +148,36 @@ class NominaEmpleadoEntrada(BaseModel):
     fecha_ingreso: date | None = None
     salario_base_usd: Decimal = Field(ge=0)
     bono_cestaticket_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    esquema_comision: str = Field(default="", max_length=120)
+    porcentaje_comision: Decimal = Field(default=Decimal("0"), ge=0, le=100)
     datos_bancarios: str = Field(default="", max_length=255)
+    notas_laborales: str = Field(default="", max_length=1000)
+
+
+class NuevoIngresoPersonalEntrada(BaseModel):
+    usuario_id: int | None = None
+    nombre: str = Field(min_length=2, max_length=150)
+    cedula: str = Field(default="", max_length=40)
+    telefono: str = Field(default="", max_length=40)
+    rol: str = Field(default="ASESORA", max_length=30)
+    modalidad: str = Field(default="PRESENCIAL", pattern="^(PRESENCIAL|ONLINE)$")
+    sucursal_id: int | None = None
+    tiene_acceso: bool = False
+    username: str = Field(default="", max_length=80)
+    correo: str = Field(default="", max_length=180)
+    clave: str = Field(default="", max_length=128)
+    cargo: str = Field(default="", max_length=100)
+    categoria_laboral: str = Field(
+        default="ASESOR",
+        pattern="^(ASESOR|LIDER_ENCARGADO|ADMINISTRADORA|ACCIONISTA|CHOFER_MENSAJERO)$",
+    )
+    fecha_ingreso: date | None = None
+    salario_base_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    bono_cestaticket_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    esquema_comision: str = Field(default="", max_length=120)
+    porcentaje_comision: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    datos_bancarios: str = Field(default="", max_length=255)
+    notas_laborales: str = Field(default="", max_length=1000)
 
 
 class NominaReciboAjusteEntrada(BaseModel):
@@ -1012,7 +1041,10 @@ def guardar_ficha_laboral(
     emp.fecha_ingreso = datos.fecha_ingreso
     emp.salario_base_usd = datos.salario_base_usd
     emp.bono_cestaticket_usd = datos.bono_cestaticket_usd
+    emp.esquema_comision = datos.esquema_comision.strip()
+    emp.porcentaje_comision = datos.porcentaje_comision
     emp.datos_bancarios = datos.datos_bancarios.strip()
+    emp.notas_laborales = datos.notas_laborales.strip()
     emp.activo = True
     bd.commit()
     return {
@@ -1020,7 +1052,311 @@ def guardar_ficha_laboral(
         "usuario_id": emp.usuario_id,
         "categoria_laboral": emp.categoria_laboral,
         "salario_base_usd": redondear_usd(emp.salario_base_usd),
+        "esquema_comision": emp.esquema_comision,
+        "porcentaje_comision": float(emp.porcentaje_comision or 0),
     }
+
+
+def _esquema_comision_por_defecto(rol: str) -> tuple[str, Decimal]:
+    r = (rol or "").upper()
+    if r == "ASESORA":
+        return ("Comisión Asesora por Ventas (2% sobre ventas)", Decimal("2.00"))
+    if r == "TECNICO":
+        return ("Comisión Servicio Técnico (50% mano de obra)", Decimal("50.00"))
+    if r in ("ENCARGADO", "LIDER", "LIDER_VENTAS"):
+        return ("Comisión Supervisión / Tienda (1%)", Decimal("1.00"))
+    return ("Sin esquema de comisiones (Sueldo fijo)", Decimal("0.00"))
+
+
+@enrutador.post("/nomina/nuevo-ingreso", status_code=status.HTTP_201_CREATED)
+def registrar_nuevo_ingreso_unificado(
+    datos: NuevoIngresoPersonalEntrada,
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Registro unificado de Nuevo Ingreso de Personal:
+    Crea o actualiza el Usuario (datos personales + rol + sucursal + acceso al sistema)
+    y su Ficha Laboral completa (sueldo, bonos, esquema de comisiones, cuenta bancaria)
+    en una sola operación atómica.
+    """
+    from sqlalchemy import func as _func
+    from app.rutas.usuarios import generar_username_unico
+    from app.seguridad import generar_hash_clave
+
+    roles_validos = {r.value for r in RolUsuario}
+    rol_norm = datos.rol.strip().upper()
+    if rol_norm not in roles_validos:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Rol inválido '{rol_norm}'.",
+        )
+
+    correo_limpio = datos.correo.strip().lower() or None
+    if datos.usuario_id is not None:
+        usr = bd.query(Usuario).filter(Usuario.id == datos.usuario_id).first()
+        if usr is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado.")
+        usr.nombre = datos.nombre.strip()
+        usr.rol = rol_norm
+        usr.modalidad = datos.modalidad
+        usr.telefono = datos.telefono.strip()
+        usr.cedula = datos.cedula.strip()
+        usr.sucursal_id = datos.sucursal_id
+        usr.tiene_acceso = bool(datos.tiene_acceso)
+        if correo_limpio:
+            dup = (
+                bd.query(Usuario.id)
+                .filter(_func.lower(Usuario.correo) == correo_limpio, Usuario.id != usr.id)
+                .first()
+            )
+            if dup:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya existe otro usuario con ese correo.")
+            usr.correo = correo_limpio
+        if datos.tiene_acceso:
+            if not usr.username:
+                usr.username = generar_username_unico(
+                    bd, deseado=datos.username or None, correo=usr.correo, nombre=usr.nombre, excluir_id=usr.id
+                )
+            if datos.clave.strip():
+                if len(datos.clave.strip()) < 6:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La contraseña debe tener al menos 6 caracteres.")
+                usr.clave_hash = generar_hash_clave(datos.clave.strip())
+    else:
+        if correo_limpio:
+            dup = bd.query(Usuario.id).filter(_func.lower(Usuario.correo) == correo_limpio).first()
+            if dup:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya existe un usuario registrado con ese correo.")
+        if datos.tiene_acceso and len(datos.clave.strip()) < 6:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Si habilitas acceso al sistema, debes indicar una contraseña de al menos 6 caracteres.",
+            )
+        username_final = (
+            generar_username_unico(bd, deseado=datos.username or None, correo=correo_limpio, nombre=datos.nombre.strip())
+            if datos.tiene_acceso
+            else None
+        )
+        usr = Usuario(
+            nombre=datos.nombre.strip(),
+            username=username_final,
+            correo=correo_limpio,
+            clave_hash=generar_hash_clave(datos.clave.strip()) if datos.tiene_acceso else None,
+            rol=rol_norm,
+            modalidad=datos.modalidad,
+            telefono=datos.telefono.strip(),
+            cedula=datos.cedula.strip(),
+            tiene_acceso=bool(datos.tiene_acceso),
+            sucursal_id=datos.sucursal_id,
+            activo=True,
+        )
+        bd.add(usr)
+        bd.flush()
+
+    emp = bd.query(NominaEmpleado).filter(NominaEmpleado.usuario_id == usr.id).first()
+    if emp is None:
+        emp = NominaEmpleado(usuario_id=usr.id)
+        bd.add(emp)
+
+    esq_def, pct_def = _esquema_comision_por_defecto(rol_norm)
+    emp.cedula = datos.cedula.strip()
+    emp.cargo = datos.cargo.strip() or rol_norm
+    emp.categoria_laboral = datos.categoria_laboral.strip().upper()
+    emp.sucursal_id = datos.sucursal_id
+    emp.fecha_ingreso = datos.fecha_ingreso or obtener_fecha_hoy()
+    emp.salario_base_usd = datos.salario_base_usd
+    emp.bono_cestaticket_usd = datos.bono_cestaticket_usd
+    emp.esquema_comision = datos.esquema_comision.strip() or esq_def
+    emp.porcentaje_comision = datos.porcentaje_comision if datos.esquema_comision.strip() else pct_def
+    emp.datos_bancarios = datos.datos_bancarios.strip()
+    emp.notas_laborales = datos.notas_laborales.strip()
+    emp.activo = True
+    bd.flush()
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "PERSONAL_NOMINA",
+        "NUEVO_INGRESO_UNIFICADO",
+        f"EMP-{emp.id}",
+        {},
+        {
+            "usuario_id": usr.id,
+            "empleado_id": emp.id,
+            "nombre": usr.nombre,
+            "rol": usr.rol,
+            "salario_base_usd": float(emp.salario_base_usd),
+            "bono_cestaticket_usd": float(emp.bono_cestaticket_usd),
+            "esquema_comision": emp.esquema_comision,
+        },
+    )
+    bd.commit()
+    return _construir_expediente_empleado(bd, usr, emp)
+
+
+def _construir_expediente_empleado(
+    bd: Session,
+    usr: Usuario,
+    emp: NominaEmpleado | None,
+) -> dict[str, Any]:
+    suc_nom = "General"
+    if emp and emp.sucursal:
+        suc_nom = emp.sucursal.nombre
+    elif usr.sucursal:
+        suc_nom = usr.sucursal.nombre
+    elif usr.sucursal_id:
+        s_obj = bd.query(Sucursal).filter(Sucursal.id == usr.sucursal_id).first()
+        if s_obj:
+            suc_nom = s_obj.nombre
+
+    sal_m = Decimal(str(emp.salario_base_usd if emp else 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    bono_m = Decimal(str(emp.bono_cestaticket_usd if emp else 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    sal_q = (sal_m / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    bono_q = (bono_m / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    tot_m = (sal_m + bono_m).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    tot_q = (sal_q + bono_q).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    esq_def, pct_def = _esquema_comision_por_defecto(usr.rol)
+    esquema_com = (emp.esquema_comision if emp and getattr(emp, "esquema_comision", "") else "") or esq_def
+    pct_com = float(emp.porcentaje_comision) if (emp and getattr(emp, "esquema_comision", "")) else float(pct_def)
+
+    estado_quincena = (
+        _calcular_estado_quincena_empleado(bd, emp)
+        if emp is not None
+        else None
+    )
+
+    # Deudas y adelantos del colaborador
+    deudas_todas = listar_deudas_y_adelantos_empleados(usr, bd) if emp is not None else []
+    deuda_emp = next((d for d in deudas_todas if emp is not None and d["empleado_id"] == emp.id), None)
+
+    # Últimas comisiones liquidadas del colaborador
+    liqs = (
+        bd.query(LiquidacionComision)
+        .filter(LiquidacionComision.usuario_id == usr.id, LiquidacionComision.estado != "ANULADA")
+        .order_by(LiquidacionComision.id.desc())
+        .limit(10)
+        .all()
+    )
+    total_comisiones_liquidadas = sum((Decimal(str(l.monto_total_usd or 0)) for l in liqs), Decimal("0.00"))
+
+    # Últimos recibos de nómina
+    recibos_hist: list[dict[str, Any]] = []
+    if emp is not None:
+        recs = (
+            bd.query(NominaRecibo)
+            .options(joinedload(NominaRecibo.periodo))
+            .filter(NominaRecibo.empleado_id == emp.id)
+            .order_by(NominaRecibo.id.desc())
+            .limit(12)
+            .all()
+        )
+        for r in recs:
+            p = r.periodo
+            recibos_hist.append(
+                {
+                    "recibo_id": r.id,
+                    "codigo": p.codigo if p else f"NOM-{r.id:04d}",
+                    "fecha_pago": p.fecha_pago.isoformat() if p and p.fecha_pago else None,
+                    "periodo": f"{p.fecha_inicio.isoformat()} al {p.fecha_fin.isoformat()}" if p else "",
+                    "bruto_usd": redondear_usd(Decimal(str(r.salario_base_usd or 0)) + Decimal(str(r.bonos_usd or 0))),
+                    "descuento_usd": redondear_usd(r.adelantos_usd),
+                    "neto_usd": redondear_usd(r.neto_pagar_usd),
+                    "referencia": p.referencia_pago if p else "",
+                }
+            )
+
+    return {
+        "usuario_id": usr.id,
+        "empleado_id": emp.id if emp else None,
+        "tiene_ficha_laboral": emp is not None,
+        "datos_personales": {
+            "nombre": usr.nombre,
+            "username": usr.username or "",
+            "correo": usr.correo or "",
+            "telefono": usr.telefono or "",
+            "cedula": (emp.cedula if emp and emp.cedula else usr.cedula) or "",
+            "rol": usr.rol,
+            "modalidad": usr.modalidad,
+            "sucursal_id": emp.sucursal_id if emp and emp.sucursal_id is not None else usr.sucursal_id,
+            "sucursal": suc_nom,
+            "tiene_acceso": bool(usr.tiene_acceso),
+            "activo": bool(usr.activo),
+            "fecha_ingreso": emp.fecha_ingreso.isoformat() if emp and emp.fecha_ingreso else None,
+            "ultimo_acceso_en": usr.ultimo_acceso_en.isoformat() if usr.ultimo_acceso_en else None,
+        },
+        "compensacion": {
+            "cargo": (emp.cargo if emp else usr.rol) or usr.rol,
+            "categoria_laboral": (emp.categoria_laboral if emp else "ASESOR"),
+            "salario_base_mensual_usd": redondear_usd(sal_m),
+            "salario_quincenal_usd": redondear_usd(sal_q),
+            "bono_mensual_usd": redondear_usd(bono_m),
+            "bono_quincenal_usd": redondear_usd(bono_q),
+            "total_mensual_usd": redondear_usd(tot_m),
+            "total_quincenal_usd": redondear_usd(tot_q),
+            "esquema_comision": esquema_com,
+            "porcentaje_comision": pct_com,
+            "datos_bancarios": emp.datos_bancarios if emp else "",
+            "notas_laborales": emp.notas_laborales if emp else "",
+        },
+        "estado_quincena_actual": estado_quincena,
+        "deudas_y_adelantos": {
+            "total_otorgado_usd": deuda_emp["total_adelantos_otorgados_usd"] if deuda_emp else 0.0,
+            "total_descontado_usd": deuda_emp["total_descontado_usd"] if deuda_emp else 0.0,
+            "saldo_pendiente_usd": deuda_emp["saldo_pendiente_usd"] if deuda_emp else 0.0,
+            "historial": deuda_emp["historial"] if deuda_emp else [],
+        },
+        "comisiones": {
+            "total_liquidadas_recientes_usd": redondear_usd(total_comisiones_liquidadas),
+            "liquidaciones": [
+                {
+                    "id": l.id,
+                    "codigo": l.codigo,
+                    "fecha_pago": l.fecha_pago.isoformat() if l.fecha_pago else None,
+                    "rango": f"{l.fecha_inicio.isoformat()} al {l.fecha_fin.isoformat()}",
+                    "monto_usd": redondear_usd(l.monto_total_usd),
+                    "referencia": l.referencia or "",
+                }
+                for l in liqs
+            ],
+        },
+        "ultimos_pagos_nomina": recibos_hist,
+    }
+
+
+@enrutador.get("/nomina/ficha-empleado/{usuario_id}")
+def obtener_expediente_por_usuario(
+    usuario_id: int,
+    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    usr = bd.query(Usuario).options(joinedload(Usuario.sucursal)).filter(Usuario.id == usuario_id).first()
+    if usr is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Colaborador no encontrado.")
+    emp = (
+        bd.query(NominaEmpleado)
+        .options(joinedload(NominaEmpleado.usuario), joinedload(NominaEmpleado.sucursal))
+        .filter(NominaEmpleado.usuario_id == usr.id)
+        .first()
+    )
+    return _construir_expediente_empleado(bd, usr, emp)
+
+
+@enrutador.get("/nomina/empleados/{empleado_id}/ficha")
+def obtener_expediente_por_empleado(
+    empleado_id: int,
+    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    emp = (
+        bd.query(NominaEmpleado)
+        .options(joinedload(NominaEmpleado.usuario).joinedload(Usuario.sucursal), joinedload(NominaEmpleado.sucursal))
+        .filter(NominaEmpleado.id == empleado_id)
+        .first()
+    )
+    if emp is None or emp.usuario is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ficha de empleado no encontrada.")
+    return _construir_expediente_empleado(bd, emp.usuario, emp)
 
 
 @enrutador.get("/nomina/resumen-categorias")

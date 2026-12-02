@@ -300,11 +300,17 @@ def asegurar_columnas_compatibles() -> None:
                     )
     if inspector.has_table("nomina_empleados"):
         columnas_ne = {col["name"] for col in inspector.get_columns("nomina_empleados")}
-        if "categoria_laboral" not in columnas_ne:
-            with motor.begin() as conexion:
-                conexion.execute(
-                    text("ALTER TABLE nomina_empleados ADD COLUMN categoria_laboral VARCHAR(40) NOT NULL DEFAULT 'ASESOR'")
-                )
+        for nombre_col, ddl_col in (
+            ("categoria_laboral", "VARCHAR(40) NOT NULL DEFAULT 'ASESOR'"),
+            ("esquema_comision", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("porcentaje_comision", "NUMERIC(6, 2) NOT NULL DEFAULT 0"),
+            ("notas_laborales", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if nombre_col not in columnas_ne:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE nomina_empleados ADD COLUMN {nombre_col} {ddl_col}")
+                    )
     if inspector.has_table("gastos_operativos"):
         columnas_go = {col["name"] for col in inspector.get_columns("gastos_operativos")}
         for nombre_col, ddl_col in (

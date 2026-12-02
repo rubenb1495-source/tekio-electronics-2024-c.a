@@ -228,3 +228,52 @@ def test_nomina_faltante_bloqueo_quincena_adelantos_pdf_y_perfil_caira(cliente: 
     assert r_pdf2.status_code == 200
     assert r_pdf2.headers.get("content-type") == "application/pdf"
     assert r_pdf2.content.startswith(b"%PDF")
+
+
+def test_nuevo_ingreso_unificado_y_ficha_integral_empleado(cliente: TestClient) -> None:
+    """Valida el registro unificado de nuevo ingreso (usuario + ficha laboral) y consulta del expediente."""
+    ctx = _preparar_escenario_base(cliente)
+    cab = ctx["headers_dir"]
+    sucursal_id = cliente.get("/api/sucursales", headers=cab).json()[0]["id"]
+
+    r_ing = cliente.post(
+        "/api/finanzas/nomina/nuevo-ingreso",
+        headers=cab,
+        json={
+            "nombre": "Andrea Nuevo Ingreso",
+            "cedula": "V-27888999",
+            "telefono": "0412-5556677",
+            "rol": "ASESORA",
+            "modalidad": "PRESENCIAL",
+            "sucursal_id": sucursal_id,
+            "tiene_acceso": True,
+            "correo": "andrea.ingreso@tekio.com",
+            "clave": "ClaveIngreso123!",
+            "cargo": "Asesora de Ventas",
+            "categoria_laboral": "ASESOR",
+            "fecha_ingreso": "2026-12-01",
+            "salario_base_usd": 240.0,
+            "bono_cestaticket_usd": 40.0,
+            "esquema_comision": "Comisión Asesora 2% ventas",
+            "porcentaje_comision": 2.0,
+            "datos_bancarios": "Banesco PM 0412-5556677",
+            "notas_laborales": "Turno mañana",
+        },
+    )
+    assert r_ing.status_code == 201, r_ing.text
+    exp = r_ing.json()
+    uid = exp["usuario_id"]
+    assert exp["tiene_ficha_laboral"] is True
+    assert exp["compensacion"]["salario_base_mensual_usd"] == 240.00
+    assert exp["compensacion"]["salario_quincenal_usd"] == 120.00
+    assert exp["compensacion"]["total_quincenal_usd"] == 140.00
+    assert exp["compensacion"]["porcentaje_comision"] == 2.0
+
+    # Consultar expediente en cualquier momento por usuario_id
+    r_ficha = cliente.get(f"/api/finanzas/nomina/ficha-empleado/{uid}", headers=cab)
+    assert r_ficha.status_code == 200, r_ficha.text
+    ficha = r_ficha.json()
+    assert ficha["datos_personales"]["nombre"] == "Andrea Nuevo Ingreso"
+    assert ficha["datos_personales"]["tiene_acceso"] is True
+    assert ficha["compensacion"]["esquema_comision"] == "Comisión Asesora 2% ventas"
+    assert ficha["estado_quincena_actual"]["sueldo_quincenal_asignado"] == 140.00
