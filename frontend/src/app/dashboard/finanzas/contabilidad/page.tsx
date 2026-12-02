@@ -28,9 +28,11 @@ interface GastoItem {
   codigo: string;
   fecha: string;
   categoria: string;
+  subcategoria_servicio?: string;
   sucursal: string;
   proveedor: string;
   factura_comprobante: string;
+  referencia_pago?: string;
   descripcion: string;
   moneda: string;
   monto_origen: number;
@@ -38,6 +40,17 @@ interface GastoItem {
   instrumento: string;
   usuario: string;
 }
+
+const SUBCATEGORIAS_SERVICIOS = [
+  "Internet / Fibra",
+  "Electricidad (Corpoelec)",
+  "Agua",
+  "Telefonía / Líneas WhatsApp",
+  "Condominio / Aseo Urbano",
+  "Alquiler / Local",
+  "Software / Hosting / Dominios",
+  "Mantenimiento / Otros Servicios",
+];
 
 interface EstadoResultados {
   fecha_inicio: string;
@@ -90,13 +103,17 @@ export default function PaginaContabilidadPyL() {
   // Formulario gasto
   const [fechaGasto, setFechaGasto] = useState(hoy);
   const [categoria, setCategoria] = useState("ALQUILER_TIENDA");
+  const [subcategoriaServicio, setSubcategoriaServicio] = useState("Internet / Fibra");
+  const [otroServicioDetalle, setOtroServicioDetalle] = useState("");
   const [sucursalGasto, setSucursalGasto] = useState("");
   const [instrumentoId, setInstrumentoId] = useState("");
   const [moneda, setMoneda] = useState<"USD" | "USDT" | "BS">("USD");
   const [montoOrigen, setMontoOrigen] = useState("");
   const [proveedor, setProveedor] = useState("");
   const [factura, setFactura] = useState("");
+  const [referenciaPago, setReferenciaPago] = useState("");
   const [descripcion, setDescripcion] = useState("");
+  const [filtroSubServicio, setFiltroSubServicio] = useState("");
 
   useEffect(() => {
     Promise.all([
@@ -137,14 +154,22 @@ export default function PaginaContabilidadPyL() {
     setError(null);
     setExito(null);
     try {
+      const subcatFinal =
+        categoria === "SERVICIOS"
+          ? subcategoriaServicio === "Mantenimiento / Otros Servicios" && otroServicioDetalle.trim()
+            ? `Mantenimiento / Otros: ${otroServicioDetalle.trim()}`
+            : subcategoriaServicio
+          : null;
       const res = await solicitarApi<{ codigo: string }>("/api/finanzas/gastos", {
         method: "POST",
         body: JSON.stringify({
           fecha: fechaGasto,
           categoria,
+          subcategoria_servicio: subcatFinal,
           sucursal_id: sucursalGasto ? Number(sucursalGasto) : null,
           proveedor: proveedor.trim(),
           factura_comprobante: factura.trim(),
+          referencia_pago: referenciaPago.trim() || null,
           descripcion: descripcion.trim(),
           moneda,
           monto_origen: Number(montoOrigen),
@@ -155,6 +180,8 @@ export default function PaginaContabilidadPyL() {
       setMontoOrigen("");
       setProveedor("");
       setFactura("");
+      setReferenciaPago("");
+      setOtroServicioDetalle("");
       setDescripcion("");
       await cargar();
     } catch (err) {
@@ -166,14 +193,26 @@ export default function PaginaContabilidadPyL() {
 
   const gastosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
-    if (!q) return gastos;
-    return gastos.filter((g) =>
-      [g.codigo, g.categoria, g.proveedor, g.factura_comprobante, g.descripcion, g.sucursal]
+    return gastos.filter((g) => {
+      if (filtroSubServicio && !(g.subcategoria_servicio || "").toLowerCase().includes(filtroSubServicio.toLowerCase())) {
+        return false;
+      }
+      if (!q) return true;
+      return [
+        g.codigo,
+        g.categoria,
+        g.subcategoria_servicio || "",
+        g.proveedor,
+        g.factura_comprobante,
+        g.referencia_pago || "",
+        g.descripcion,
+        g.sucursal,
+      ]
         .join(" ")
         .toLowerCase()
-        .includes(q)
-    );
-  }, [gastos, busqueda]);
+        .includes(q);
+    });
+  }, [gastos, busqueda, filtroSubServicio]);
 
   const qsExport = `fecha_inicio=${fechaInicio}&fecha_fin=${fechaFin}${sucursalFiltro ? `&sucursal_id=${sucursalFiltro}` : ""}`;
 
@@ -312,9 +351,36 @@ export default function PaginaContabilidadPyL() {
           <input type="number" step="0.01" min="0.01" required value={montoOrigen} onChange={(e) => setMontoOrigen(e.target.value)} placeholder={`Monto (${moneda})`} className="px-3 py-2 rounded-xl border border-neutral-200 bg-white tabular-nums" />
           <input type="text" value={proveedor} onChange={(e) => setProveedor(e.target.value)} placeholder="Proveedor / Beneficiario" className="px-3 py-2 rounded-xl border border-neutral-200 bg-white" />
           <input type="text" value={factura} onChange={(e) => setFactura(e.target.value)} placeholder="Nro. Factura / Comprobante" className="px-3 py-2 rounded-xl border border-neutral-200 bg-white" />
-          <div className="flex gap-2">
+          <input type="text" value={referenciaPago} onChange={(e) => setReferenciaPago(e.target.value)} placeholder="Ref. Salida (Transf. / PM / Zelle / Caja)" className="px-3 py-2 rounded-xl border border-[#E85A28]/40 bg-white font-semibold" />
+
+          {categoria === "SERVICIOS" && (
+            <>
+              <select
+                value={subcategoriaServicio}
+                onChange={(e) => setSubcategoriaServicio(e.target.value)}
+                className="px-3 py-2 rounded-xl border-2 border-[#E85A28]/50 bg-[#FDF0EB]/40 font-bold text-[#191818]"
+              >
+                {SUBCATEGORIAS_SERVICIOS.map((sub) => (
+                  <option key={sub} value={sub}>
+                    Servicio: {sub}
+                  </option>
+                ))}
+              </select>
+              {subcategoriaServicio === "Mantenimiento / Otros Servicios" && (
+                <input
+                  type="text"
+                  value={otroServicioDetalle}
+                  onChange={(e) => setOtroServicioDetalle(e.target.value)}
+                  placeholder="Especifica el servicio..."
+                  className="px-3 py-2 rounded-xl border border-[#E85A28]/50 bg-white"
+                />
+              )}
+            </>
+          )}
+
+          <div className="flex gap-2 md:col-span-2">
             <input type="text" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} placeholder="Descripción..." className="flex-1 px-3 py-2 rounded-xl border border-neutral-200 bg-white" />
-            <button type="submit" disabled={guardando} className="px-4 py-2 rounded-xl bg-[#E85A28] text-white font-bold cursor-pointer disabled:opacity-50">
+            <button type="submit" disabled={guardando} className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white font-bold cursor-pointer disabled:opacity-50">
               {guardando ? "..." : "Guardar"}
             </button>
           </div>
@@ -361,8 +427,20 @@ export default function PaginaContabilidadPyL() {
       <div className="bg-white/80 backdrop-blur-md border border-white/70 rounded-2xl p-5 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-black text-[#191818]">Gastos Registrados ({gastosFiltrados.length})</h3>
-          <div className="w-full sm:w-80">
-            <BuscadorTabla valor={busqueda} alCambiar={setBusqueda} placeholder="Buscar gasto por categoría, proveedor..." />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <select
+              value={filtroSubServicio}
+              onChange={(e) => setFiltroSubServicio(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs text-[#191818]"
+            >
+              <option value="">Todos los sub-servicios</option>
+              {SUBCATEGORIAS_SERVICIOS.map((sub) => (
+                <option key={sub} value={sub}>{sub}</option>
+              ))}
+            </select>
+            <div className="w-full sm:w-72">
+              <BuscadorTabla valor={busqueda} alCambiar={setBusqueda} placeholder="Buscar categoría, servicio, referencia..." />
+            </div>
           </div>
         </div>
         {cargando ? (
@@ -388,6 +466,11 @@ export default function PaginaContabilidadPyL() {
                     </td>
                     <td className="px-3 py-2">
                       <span className="px-2 py-0.5 rounded-full bg-[#FDF0EB] text-[#E85A28] font-bold text-[10px]">{g.categoria}</span>
+                      {g.subcategoria_servicio && (
+                        <span className="ml-1 px-2 py-0.5 rounded-full bg-neutral-100 text-[#191818] font-semibold text-[10px]">
+                          {g.subcategoria_servicio}
+                        </span>
+                      )}
                       <p className="text-[11px] text-neutral-500 mt-0.5">{g.sucursal}</p>
                     </td>
                     <td className="px-3 py-2">
@@ -398,6 +481,7 @@ export default function PaginaContabilidadPyL() {
                       <p className="font-semibold">{g.instrumento}</p>
                       <p className="text-[11px] text-neutral-500">
                         {g.moneda === "BS" ? formatearBs(g.monto_origen) : formatearUsd(g.monto_origen)}
+                        {g.referencia_pago ? ` · Ref: ${g.referencia_pago}` : ""}
                       </p>
                     </td>
                     <td className="px-3 py-2 text-right font-black text-red-700">

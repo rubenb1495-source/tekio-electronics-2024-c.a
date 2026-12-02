@@ -239,14 +239,141 @@ def generar_pdf_recibo_nomina(recibo: NominaRecibo, periodo: NominaPeriodo, empl
             f"Nota informativa (no duplica pago): Comisiones liquidadas por separado en el período: ${recibo.comisiones_informativas_usd:,.2f} USD.",
         )
 
-    y_firma = max(1.2 * inch, y - 1.0 * inch)
-    pdf.setStrokeColorRGB(0.5, 0.5, 0.5)
-    pdf.line(0.85 * inch, y_firma, 3.35 * inch, y_firma)
-    pdf.line(ancho - 3.35 * inch, y_firma, ancho - 0.85 * inch, y_firma)
-    pdf.setFont("Helvetica-Bold", 8.2)
+    y_firma = max(1.35 * inch, y - 0.95 * inch)
+    pdf.setStrokeColorRGB(0.45, 0.45, 0.45)
+    pdf.line(0.85 * inch, y_firma, 3.45 * inch, y_firma)
+    pdf.line(ancho - 3.45 * inch, y_firma, ancho - 0.85 * inch, y_firma)
+    pdf.setFont("Helvetica-Bold", 8.4)
     pdf.setFillColorRGB(0.098, 0.094, 0.094)
-    pdf.drawCentredString(2.10 * inch, y_firma - 0.16 * inch, "Recibí Conforme (Trabajador)")
-    pdf.drawCentredString(ancho - 2.10 * inch, y_firma - 0.16 * inch, "Administración / Dirección")
+    pdf.drawCentredString(2.15 * inch, y_firma - 0.16 * inch, "Recibido Conforme (Empleado)")
+    pdf.drawCentredString(ancho - 2.15 * inch, y_firma - 0.16 * inch, "Entregado por (Administración / Dirección)")
+    pdf.setFont("Helvetica", 8.0)
+    pdf.drawCentredString(2.15 * inch, y_firma - 0.32 * inch, nombre_usr)
+    pdf.drawCentredString(2.15 * inch, y_firma - 0.48 * inch, f"C.I.: {empleado.cedula or '____________________'}")
+    pdf.drawCentredString(ancho - 2.15 * inch, y_firma - 0.32 * inch, "TEKIO ELECTRONICS 2024, C.A.")
+
+    pdf.save()
+    return buf.getvalue()
+
+
+def generar_pdf_comprobante_nomina(
+    *,
+    correlativo: str,
+    tipo_comprobante: str,
+    quincena_etiqueta: str,
+    fecha_hora_caracas: str,
+    empleado_nombre: str,
+    empleado_cedula: str,
+    empleado_cargo: str,
+    empleado_rol: str,
+    sucursal_nombre: str,
+    sueldo_quincenal_asignado: Decimal,
+    pagos_previos_quincena: Decimal,
+    monto_bruto_operacion: Decimal,
+    descuento_adelanto_aplicado: Decimal,
+    monto_neto_pagado: Decimal,
+    faltante_sueldo_restante: Decimal,
+    deuda_pendiente_actual: Decimal,
+    instrumento_nombre: str,
+    referencia_pago: str,
+    notas: str = "",
+) -> bytes:
+    """Comprobante imprimible Tekio de Pago de Nómina o Adelanto de Sueldo con bloque de firmas."""
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=letter)
+    ancho, alto = letter
+    y = _cabecera_pdf_admin(
+        pdf,
+        ancho,
+        alto,
+        f"{tipo_comprobante} · {correlativo}",
+        f"{quincena_etiqueta} · Emitido: {fecha_hora_caracas} (America/Caracas)",
+    )
+
+    # Tarjeta datos del empleado (#F6F6F6)
+    pdf.setFillColorRGB(0.965, 0.965, 0.965)
+    pdf.roundRect(0.50 * inch, y - 0.92 * inch, ancho - 1.0 * inch, 0.98 * inch, 6, fill=1, stroke=0)
+    pdf.setFillColorRGB(0.098, 0.094, 0.094)
+    pdf.setFont("Helvetica-Bold", 9.2)
+    pdf.drawString(0.62 * inch, y - 0.14 * inch, f"Empleado: {empleado_nombre}")
+    pdf.drawRightString(ancho - 0.62 * inch, y - 0.14 * inch, f"C.I.: {empleado_cedula or 'N/D'}")
+    pdf.setFont("Helvetica", 8.4)
+    pdf.drawString(
+        0.62 * inch,
+        y - 0.36 * inch,
+        f"Cargo / Rol: {empleado_cargo or 'Personal'} ({empleado_rol or 'N/D'})  ·  Sucursal: {sucursal_nombre or 'General'}",
+    )
+    pdf.drawString(
+        0.62 * inch,
+        y - 0.56 * inch,
+        f"Instrumento de salida: {instrumento_nombre or 'Caja / Banco'}  ·  Referencia de pago: {referencia_pago or '—'}",
+    )
+    pdf.drawString(
+        0.62 * inch,
+        y - 0.76 * inch,
+        f"Tipo de operación: {tipo_comprobante}  ·  Quincena: {quincena_etiqueta}",
+    )
+    y -= 1.22 * inch
+
+    # Desglose financiero
+    pdf.setFont("Helvetica-Bold", 9.2)
+    pdf.setFillColorRGB(0.910, 0.353, 0.157)  # #E85A28
+    pdf.drawString(0.50 * inch, y, "DESGLOSE DEL PAGO (USD)")
+    y -= 0.24 * inch
+
+    filas = [
+        ("Sueldo quincenal asignado", sueldo_quincenal_asignado),
+        ("Pagos previos registrados en esta quincena", pagos_previos_quincena),
+        ("Monto bruto de esta operación", monto_bruto_operacion),
+        ("(-) Adelantos / descuentos aplicados", -descuento_adelanto_aplicado),
+    ]
+    pdf.setFillColorRGB(0.098, 0.094, 0.094)
+    pdf.setFont("Helvetica", 9.0)
+    for etiqueta, valor in filas:
+        pdf.drawString(0.62 * inch, y, etiqueta)
+        pdf.drawRightString(ancho - 0.62 * inch, y, f"${valor:,.2f}")
+        y -= 0.24 * inch
+
+    y -= 0.08 * inch
+    pdf.setFillColorRGB(0.992, 0.941, 0.922)
+    pdf.roundRect(0.50 * inch, y - 0.10 * inch, ancho - 1.0 * inch, 0.34 * inch, 5, fill=1, stroke=0)
+    pdf.setFillColorRGB(0.098, 0.094, 0.094)
+    pdf.setFont("Helvetica-Bold", 10.5)
+    pdf.drawString(0.62 * inch, y + 0.01 * inch, "MONTO NETO PAGADO (USD)")
+    pdf.setFillColorRGB(0.910, 0.353, 0.157)
+    pdf.drawRightString(ancho - 0.62 * inch, y + 0.01 * inch, f"${monto_neto_pagado:,.2f}")
+    y -= 0.42 * inch
+
+    # Estado de saldo / deuda
+    pdf.setFillColorRGB(0.098, 0.094, 0.094)
+    pdf.setFont("Helvetica-Bold", 8.5)
+    pdf.drawString(0.62 * inch, y, f"Saldo faltante de sueldo en esta quincena: ${faltante_sueldo_restante:,.2f} USD")
+    y -= 0.20 * inch
+    pdf.drawString(0.62 * inch, y, f"Deuda / adelantos pendientes del empleado: ${deuda_pendiente_actual:,.2f} USD")
+    y -= 0.24 * inch
+
+    if notas.strip():
+        pdf.setFont("Helvetica-Oblique", 8.2)
+        pdf.setFillColorRGB(0.35, 0.35, 0.35)
+        pdf.drawString(0.62 * inch, y, f"Observaciones: {notas.strip()[:115]}")
+        y -= 0.28 * inch
+
+    # Bloque de firmas obligatorio al pie
+    y_firma = max(1.55 * inch, y - 1.05 * inch)
+    pdf.setStrokeColorRGB(0.45, 0.45, 0.45)
+    pdf.line(0.75 * inch, y_firma, 3.45 * inch, y_firma)
+    pdf.line(ancho - 3.45 * inch, y_firma, ancho - 0.75 * inch, y_firma)
+
+    pdf.setFont("Helvetica-Bold", 8.6)
+    pdf.setFillColorRGB(0.098, 0.094, 0.094)
+    pdf.drawCentredString(2.10 * inch, y_firma - 0.17 * inch, "Recibido Conforme (Empleado)")
+    pdf.drawCentredString(ancho - 2.10 * inch, y_firma - 0.17 * inch, "Entregado por (Administración / Dirección)")
+
+    pdf.setFont("Helvetica", 8.2)
+    pdf.drawCentredString(2.10 * inch, y_firma - 0.34 * inch, empleado_nombre)
+    pdf.drawCentredString(2.10 * inch, y_firma - 0.50 * inch, f"C.I.: {empleado_cedula or '______________________'}")
+    pdf.drawCentredString(ancho - 2.10 * inch, y_firma - 0.34 * inch, "TEKIO ELECTRONICS 2024, C.A.")
+    pdf.drawCentredString(ancho - 2.10 * inch, y_firma - 0.50 * inch, "RIF: J-50637518-4")
 
     pdf.save()
     return buf.getvalue()

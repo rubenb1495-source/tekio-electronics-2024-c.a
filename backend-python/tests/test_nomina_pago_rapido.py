@@ -109,13 +109,14 @@ def test_nomina_pago_rapido_quincena_y_adelanto(cliente: TestClient) -> None:
     emp_data = next(e for e in r_emps.json() if e["id"] == emp_id)
     assert emp_data["saldo_prestamos_adelantos_usd"] == 150.0
 
-    # 5. Quincena con descuento PARCIAL ($60 de $150 -> neto $110, queda $90)
+    # 5. Quincena siguiente (2026-12-Q2) con descuento PARCIAL ($60 de $150 -> neto $110, queda $90)
     r_q_parc = cliente.post(
         "/api/finanzas/nomina/pago-rapido",
         headers=cab_dir,
         json={
             "empleado_id": emp_id,
             "tipo_pago": "QUINCENA",
+            "quincena": "2026-12-Q2",
             "descuento_deuda_usd": 60.0,
             "instrumento_id": inst_usd["id"],
             "referencia_pago": "QNC-PARC-02",
@@ -129,13 +130,14 @@ def test_nomina_pago_rapido_quincena_y_adelanto(cliente: TestClient) -> None:
     assert qp["nuevo_saldo_deuda_usd"] == 90.0
     _verificar_balance_cuadrado(cliente, cab_dir)
 
-    # 6. Quincena con descuento TOTAL ($90 restantes -> neto $80, deuda $0)
+    # 6. Quincena siguiente (2027-01-Q1) con descuento TOTAL ($90 restantes -> neto $80, deuda $0)
     r_q_tot = cliente.post(
         "/api/finanzas/nomina/pago-rapido",
         headers=cab_dir,
         json={
             "empleado_id": emp_id,
             "tipo_pago": "QUINCENA",
+            "quincena": "2027-01-Q1",
             "descuento_deuda_usd": 90.0,
             "instrumento_id": inst_usd["id"],
             "referencia_pago": "QNC-TOT-03",
@@ -154,6 +156,7 @@ def test_nomina_pago_rapido_quincena_y_adelanto(cliente: TestClient) -> None:
         json={
             "empleado_id": emp_id,
             "tipo_pago": "QUINCENA",
+            "quincena": "2027-01-Q2",
             "descuento_deuda_usd": 10.0,
             "instrumento_id": inst_usd["id"],
             "referencia_pago": "QNC-ERR-04",

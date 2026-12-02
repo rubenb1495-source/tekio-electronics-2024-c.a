@@ -304,6 +304,17 @@ def asegurar_columnas_compatibles() -> None:
                 conexion.execute(
                     text("ALTER TABLE nomina_empleados ADD COLUMN categoria_laboral VARCHAR(40) NOT NULL DEFAULT 'ASESOR'")
                 )
+    if inspector.has_table("gastos_operativos"):
+        columnas_go = {col["name"] for col in inspector.get_columns("gastos_operativos")}
+        for nombre_col, ddl_col in (
+            ("referencia_pago", "VARCHAR(120) NULL"),
+            ("subcategoria_servicio", "VARCHAR(120) NULL"),
+        ):
+            if nombre_col not in columnas_go:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE gastos_operativos ADD COLUMN {nombre_col} {ddl_col}")
+                    )
 
     # Tablas de Acceso Seguro de Creador (Passkeys WebAuthn + Magic Link)
     es_pg = motor.dialect.name == "postgresql"

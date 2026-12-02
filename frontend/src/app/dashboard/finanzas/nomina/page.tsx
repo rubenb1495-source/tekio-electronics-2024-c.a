@@ -74,6 +74,70 @@ interface PeriodoNomina {
   recibos: ReciboNomina[];
 }
 
+interface EstadoQuincenaEmpleado {
+  empleado_id: number;
+  empleado_nombre: string;
+  quincena: string;
+  etiqueta_quincena: string;
+  sueldo_base_mensual: number;
+  bono_mensual: number;
+  sueldo_quincenal_asignado: number;
+  total_pagado_quincena: number;
+  faltante_sueldo: number;
+  adelantos_pendientes: number;
+  quincena_pagada_completa: boolean;
+}
+
+interface DeudaEmpleadoResumen {
+  empleado_id: number;
+  empleado_nombre: string;
+  cedula: string;
+  cargo: string;
+  sucursal: string;
+  total_adelantos_otorgados_usd: number;
+  total_descontado_usd: number;
+  saldo_pendiente_usd: number;
+  historial: {
+    cxc_id: number;
+    fecha: string | null;
+    tipo: string;
+    referencia: string;
+    monto_original_usd: number;
+    descontado_usd: number;
+    saldo_pendiente_usd: number;
+    estado: string;
+    observaciones: string;
+    pago_egreso_id: number | null;
+  }[];
+}
+
+const MESES_NOMBRE = [
+  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+];
+
+function generarOpcionesQuincena(fechaIso: string): { codigo: string; etiqueta: string }[] {
+  const [anioStr, mesStr] = fechaIso.split("-");
+  const anioBase = Number(anioStr) || 2026;
+  const mesBase = Number(mesStr) || 12;
+  const res: { codigo: string; etiqueta: string }[] = [];
+  for (let delta = -2; delta <= 1; delta++) {
+    const d = new Date(anioBase, mesBase - 1 + delta, 1);
+    const a = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const mPad = String(m).padStart(2, "0");
+    const nom = MESES_NOMBRE[m - 1] || mPad;
+    res.push({ codigo: `${a}-${mPad}-Q1`, etiqueta: `1ra Quincena de ${nom} ${a} (${a}-${mPad}-Q1)` });
+    res.push({ codigo: `${a}-${mPad}-Q2`, etiqueta: `2da Quincena de ${nom} ${a} (${a}-${mPad}-Q2)` });
+  }
+  return res;
+}
+
+function quincenaDesdeFecha(fechaIso: string): string {
+  const [a, m, d] = fechaIso.split("-");
+  return `${a}-${m}-${Number(d) <= 15 ? "Q1" : "Q2"}`;
+}
+
 export default function PaginaNominaLaboral() {
   const hoy = fechaHoyCaracas();
   const [empleados, setEmpleados] = useState<EmpleadoNomina[]>([]);
@@ -100,6 +164,13 @@ export default function PaginaNominaLaboral() {
   const [refPago, setRefPago] = useState("");
 
   // Pago rápido de Quincena / Adelanto de Sueldo / Préstamo al Personal
+  const [tabActiva, setTabActiva] = useState<"NOMINA" | "DEUDAS">("NOMINA");
+  const [deudasEmpleados, setDeudasEmpleados] = useState<DeudaEmpleadoResumen[]>([]);
+  const [quincenaSel, setQuincenaSel] = useState<string>(() => quincenaDesdeFecha(hoy));
+  const opcionesQuincena = generarOpcionesQuincena(hoy);
+  const [estadoQuincena, setEstadoQuincena] = useState<EstadoQuincenaEmpleado | null>(null);
+  const [cargandoEstadoQ, setCargandoEstadoQ] = useState(false);
+
   const [modoRapido, setModoRapido] = useState<"QUINCENA" | "ADELANTO" | "PRESTAMO">("QUINCENA");
   const [busquedaEmp, setBusquedaEmp] = useState("");
   const [empRapidoSel, setEmpRapidoSel] = useState<EmpleadoNomina | null>(null);
@@ -109,21 +180,23 @@ export default function PaginaNominaLaboral() {
   const [refRapida, setRefRapida] = useState("");
   const [notaRapida, setNotaRapida] = useState("");
   const [enviandoRapido, setEnviandoRapido] = useState(false);
-  const [ultimoReciboPdfId, setUltimoReciboPdfId] = useState<number | null>(null);
+  const [ultimoComprobantePdfId, setUltimoComprobantePdfId] = useState<number | null>(null);
 
   const cargar = useCallback(async () => {
     setError(null);
     try {
-      const [emps, pers, ops, insts] = await Promise.all([
+      const [emps, pers, ops, insts, deudas] = await Promise.all([
         solicitarApi<EmpleadoNomina[]>("/api/finanzas/nomina/empleados"),
         solicitarApi<PeriodoNomina[]>("/api/finanzas/nomina/periodos"),
         solicitarApi<UsuarioOperativo[]>("/api/usuarios/operativos"),
         solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
+        solicitarApi<DeudaEmpleadoResumen[]>("/api/finanzas/nomina/deudas-empleados").catch(() => []),
       ]);
       setEmpleados(emps);
       setPeriodos(pers);
       setUsuarios(ops);
       setInstrumentos(insts);
+      setDeudasEmpleados(deudas);
       if (insts.length > 0 && !instRapidoId) {
         setInstRapidoId(String(insts[0].id));
       }
@@ -131,6 +204,34 @@ export default function PaginaNominaLaboral() {
       setError(err instanceof ErrorApi ? err.message : "Error cargando nómina.");
     }
   }, [instRapidoId]);
+
+  useEffect(() => {
+    if (!empRapidoSel) {
+      setEstadoQuincena(null);
+      return;
+    }
+    let cancelado = false;
+    setCargandoEstadoQ(true);
+    solicitarApi<EstadoQuincenaEmpleado>(
+      `/api/finanzas/nomina/estado-quincena?empleado_id=${empRapidoSel.id}&quincena=${encodeURIComponent(quincenaSel)}`
+    )
+      .then((res) => {
+        if (cancelado) return;
+        setEstadoQuincena(res);
+        if (modoRapido === "QUINCENA") {
+          setMontoRapido(res.faltante_sueldo > 0 ? res.faltante_sueldo.toFixed(2) : "0.00");
+        }
+      })
+      .catch(() => {
+        if (!cancelado) setEstadoQuincena(null);
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoEstadoQ(false);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [empRapidoSel, quincenaSel, modoRapido]);
 
   useEffect(() => {
     void cargar();
@@ -243,11 +344,13 @@ export default function PaginaNominaLaboral() {
     setEnviandoRapido(true);
     setError(null);
     setExito(null);
-    setUltimoReciboPdfId(null);
+    setUltimoComprobantePdfId(null);
     try {
       const res = await solicitarApi<{
         mensaje: string;
         recibo_id: number | null;
+        pago_egreso_id?: number | null;
+        comprobante_id?: number | null;
         cxc_id: number | null;
         descuento_deuda_usd?: number;
         nuevo_saldo_deuda_usd?: number | null;
@@ -255,7 +358,8 @@ export default function PaginaNominaLaboral() {
         method: "POST",
         body: JSON.stringify({
           empleado_id: empRapidoSel.id,
-          tipo_pago: modoRapido,
+          tipo_pago: modoRapido === "ADELANTO" ? "ADELANTO_SUELDO" : modoRapido,
+          quincena: quincenaSel,
           monto_usd: montoNum,
           descuento_deuda_usd: descNum,
           instrumento_id: Number(instRapidoId),
@@ -272,11 +376,12 @@ export default function PaginaNominaLaboral() {
           : "";
       setExito(
         res.cxc_id
-          ? `${res.mensaje} Registrado en CxC Empleados y contabilizado.`
+          ? `${res.mensaje} Registrado en Deudas y Adelantos y contabilizado.`
           : `${res.mensaje}${extraDesc} Descontado del banco/caja y contabilizado.`
       );
-      if (res.recibo_id) {
-        setUltimoReciboPdfId(res.recibo_id);
+      const compId = res.comprobante_id ?? res.pago_egreso_id ?? res.recibo_id;
+      if (compId) {
+        setUltimoComprobantePdfId(compId);
       }
       setRefRapida("");
       setNotaRapida("");
@@ -335,14 +440,36 @@ export default function PaginaNominaLaboral() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
-          <Users className="w-6 h-6 text-[#E85A28]" />
-          Gestión Laboral y Nómina
-        </h2>
-        <p className="text-sm text-neutral-500">
-          Fichas laborales, cálculo quincenal/mensual (IVSS, FAOV, RPE), pago automático en bancos y recibos PDF + WhatsApp.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
+            <Users className="w-6 h-6 text-[#E85A28]" />
+            Gestión Laboral y Nómina
+          </h2>
+          <p className="text-sm text-neutral-500">
+            Control por quincena con cálculo de faltante, relación de deudas/adelantos y comprobantes imprimibles con firma.
+          </p>
+        </div>
+        <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-1 gap-1">
+          <button
+            type="button"
+            onClick={() => setTabActiva("NOMINA")}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+              tabActiva === "NOMINA" ? "bg-[#E85A28] text-white" : "text-[#191818] hover:bg-white"
+            }`}
+          >
+            Nómina y Pagos
+          </button>
+          <button
+            type="button"
+            onClick={() => setTabActiva("DEUDAS")}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+              tabActiva === "DEUDAS" ? "bg-[#E85A28] text-white" : "text-[#191818] hover:bg-white"
+            }`}
+          >
+            Deudas y Adelantos ({deudasEmpleados.filter((d) => d.saldo_pendiente_usd > 0).length})
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -355,23 +482,143 @@ export default function PaginaNominaLaboral() {
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" /> <span>{exito}</span>
           </div>
-          {ultimoReciboPdfId && (
+          {ultimoComprobantePdfId && (
             <button
               type="button"
               onClick={() =>
                 void descargarPdfApi(
-                  `/api/finanzas/nomina/recibos/${ultimoReciboPdfId}/pdf`,
-                  `Recibo_Quincena_${ultimoReciboPdfId}.pdf`
+                  `/api/finanzas/nomina/pagos/${ultimoComprobantePdfId}/comprobante-pdf`,
+                  `Comprobante_Nomina_${ultimoComprobantePdfId}.pdf`
                 )
               }
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#D14D1F] text-white font-bold cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" />
-              Descargar Recibo PDF
+              Imprimir Comprobante (PDF)
             </button>
           )}
         </div>
       )}
+
+      {tabActiva === "DEUDAS" ? (
+        <div className="bg-white/90 backdrop-blur-md border border-neutral-200 rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-black text-[#191818]">
+                Relación de Deudas y Adelantos de Empleados
+              </h3>
+              <p className="text-xs text-neutral-500">
+                Saldo consolidado por colaborador e historial detallado para descontar en próximas quincenas.
+              </p>
+            </div>
+            <div className="px-3 py-1.5 rounded-xl bg-[#FDF0EB] border border-[#E85A28]/30 text-xs font-black text-[#E85A28] tabular-nums">
+              Deuda Total Activa:{" "}
+              {formatearUsd(
+                deudasEmpleados.reduce((acc, item) => acc + item.saldo_pendiente_usd, 0)
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {deudasEmpleados.map((empD) => (
+              <div
+                key={empD.empleado_id}
+                className="rounded-xl border border-neutral-200 bg-[#F6F6F6]/60 p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-black text-[#191818]">
+                      {empD.empleado_nombre}{" "}
+                      <span className="text-xs font-mono font-normal text-neutral-500">
+                        ({empD.cedula || "S/C"} · {empD.cargo || "Personal"} · {empD.sucursal})
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                    <span className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 font-semibold text-neutral-700">
+                      Otorgado: <strong>{formatearUsd(empD.total_adelantos_otorgados_usd)}</strong>
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-semibold text-emerald-800">
+                      Descontado: <strong>{formatearUsd(empD.total_descontado_usd)}</strong>
+                    </span>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg font-black ${
+                        empD.saldo_pendiente_usd > 0
+                          ? "bg-amber-100 text-amber-900 border border-amber-300"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      Saldo Pendiente: {formatearUsd(empD.saldo_pendiente_usd)}
+                    </span>
+                  </div>
+                </div>
+
+                {empD.historial.length === 0 ? (
+                  <p className="text-[11px] text-neutral-500">
+                    Sin adelantos ni préstamos registrados.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto bg-white rounded-xl border border-neutral-200/80">
+                    <table className="w-full text-xs text-left tabular-nums">
+                      <thead className="bg-neutral-50 border-b border-neutral-200 uppercase text-[10px] text-neutral-500">
+                        <tr>
+                          <th className="px-3 py-1.5">Fecha</th>
+                          <th className="px-3 py-1.5">Tipo / Ref.</th>
+                          <th className="px-3 py-1.5 text-right">Otorgado</th>
+                          <th className="px-3 py-1.5 text-right">Descontado</th>
+                          <th className="px-3 py-1.5 text-right">Pendiente</th>
+                          <th className="px-3 py-1.5 text-right">Comprobante</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100">
+                        {empD.historial.map((h) => (
+                          <tr key={h.cxc_id}>
+                            <td className="px-3 py-1.5 text-neutral-600">{h.fecha || "—"}</td>
+                            <td className="px-3 py-1.5">
+                              <span className="font-bold text-[#191818]">{h.tipo}</span>
+                              <span className="ml-1.5 font-mono text-[11px] text-neutral-500">
+                                {h.referencia}
+                              </span>
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-semibold">
+                              {formatearUsd(h.monto_original_usd)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right text-emerald-700 font-semibold">
+                              {formatearUsd(h.descontado_usd)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-black text-amber-800">
+                              {formatearUsd(h.saldo_pendiente_usd)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right">
+                              {h.pago_egreso_id ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void descargarPdfApi(
+                                      `/api/finanzas/nomina/pagos/${h.pago_egreso_id}/comprobante-pdf`,
+                                      `Comprobante_Adelanto_${h.pago_egreso_id}.pdf`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-neutral-200 bg-white hover:bg-[#FDF0EB] font-bold text-[#191818] cursor-pointer"
+                                >
+                                  <FileDown className="w-3 h-3 text-[#E85A28]" /> PDF
+                                </button>
+                              ) : (
+                                <span className="text-[10px] text-neutral-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Pago Rápido Automático: Quincena y Adelanto de Sueldo */}
       <form
@@ -507,6 +754,58 @@ export default function PaginaNominaLaboral() {
               </span>
             </div>
 
+            {/* Selector de Quincena + Estado Automático de Faltante / Bloqueo */}
+            <div className="p-3 rounded-xl bg-white border border-neutral-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[11px] font-bold text-[#191818]">Quincena:</label>
+                <select
+                  value={quincenaSel}
+                  onChange={(e) => setQuincenaSel(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs font-bold text-[#191818]"
+                >
+                  {opcionesQuincena.map((op) => (
+                    <option key={op.codigo} value={op.codigo}>
+                      {op.etiqueta}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {cargandoEstadoQ ? (
+                <span className="text-[11px] text-neutral-500">Calculando quincena...</span>
+              ) : estadoQuincena ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                  <span className="text-neutral-600">
+                    Asignado: <strong>{formatearUsd(estadoQuincena.sueldo_quincenal_asignado)}</strong> · Pagado:{" "}
+                    <strong>{formatearUsd(estadoQuincena.total_pagado_quincena)}</strong>
+                  </span>
+                  {estadoQuincena.quincena_pagada_completa ? (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-black text-[11px]">
+                      Quincena Pagada al 100%
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full bg-[#FDF0EB] border border-[#E85A28]/40 text-[#E85A28] font-black text-[11px]">
+                      Faltante en sueldo de esta quincena: {formatearUsd(estadoQuincena.faltante_sueldo)}
+                    </span>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            {modoRapido === "QUINCENA" && estadoQuincena?.quincena_pagada_completa && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                <span className="font-semibold">
+                  Esta quincena ya está pagada al 100%. No se pueden registrar más pagos de sueldo aquí; selecciona la siguiente quincena o registra un Adelanto de Sueldo.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => cambiarModoRapido("ADELANTO")}
+                  className="px-3 py-1 rounded-lg bg-[#E85A28] text-white font-bold cursor-pointer"
+                >
+                  Cambiar a Adelanto de Sueldo
+                </button>
+              </div>
+            )}
+
             {/* Bloque de descuento de préstamo/adelanto al pagar quincena */}
             {modoRapido === "QUINCENA" && (empRapidoSel.saldo_prestamos_adelantos_usd ?? 0) > 0 && (() => {
               const deudaActual = empRapidoSel.saldo_prestamos_adelantos_usd ?? 0;
@@ -639,7 +938,10 @@ export default function PaginaNominaLaboral() {
               <div className="flex items-end">
                 <button
                   type="submit"
-                  disabled={enviandoRapido}
+                  disabled={
+                    enviandoRapido ||
+                    (modoRapido === "QUINCENA" && Boolean(estadoQuincena?.quincena_pagada_completa))
+                  }
                   className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-black cursor-pointer"
                 >
                   <Banknote className="w-4 h-4" />
@@ -771,10 +1073,10 @@ export default function PaginaNominaLaboral() {
                       <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => void descargarPdfApi(`/api/finanzas/nomina/recibos/${r.id}/pdf`, `Recibo_${p.codigo}_${r.id}.pdf`)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 bg-white font-bold cursor-pointer"
+                          onClick={() => void descargarPdfApi(`/api/finanzas/nomina/pagos/${r.id}/comprobante-pdf`, `Comprobante_${p.codigo}_${r.id}.pdf`)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 bg-white hover:bg-[#FDF0EB] font-bold cursor-pointer"
                         >
-                          <FileDown className="w-3 h-3 text-[#E85A28]" /> PDF
+                          <FileDown className="w-3 h-3 text-[#E85A28]" /> Imprimir Comprobante (PDF)
                         </button>
                         <a
                           href={construirUrlWhatsApp(
@@ -796,6 +1098,8 @@ export default function PaginaNominaLaboral() {
           </div>
         ))}
       </div>
+        </>
+      )}
     </div>
   );
 }

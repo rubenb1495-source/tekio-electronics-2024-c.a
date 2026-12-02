@@ -29,6 +29,8 @@ class GastoOperativo(Base):
     sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=True)
     proveedor: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     factura_comprobante: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    referencia_pago: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    subcategoria_servicio: Mapped[str | None] = mapped_column(String(120), nullable=True)
     descripcion: Mapped[str] = mapped_column(Text, default="", nullable=False)
     moneda: Mapped[str] = mapped_column(String(10), default="USD", nullable=False)
     monto_origen: Mapped[Decimal] = mapped_column(Numeric(16, 2), nullable=False)
