@@ -1085,6 +1085,10 @@ def calcular_reporte_comisiones_rango(
         .all()
     )
     for c in casos_st:
+        # Si el caso ya está unido/facturado en una Nota de Venta POS (venta_id),
+        # su comisión 50% ya se contabilizó desde la venta POS (evita doble cobro/comisión).
+        if c.venta_id is not None:
+            continue
         if c.tecnico_id is None or c.fecha_ingreso is None:
             continue
         fecha_caso = c.fecha_ingreso.date()
