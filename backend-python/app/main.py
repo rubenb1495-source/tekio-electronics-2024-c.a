@@ -12,13 +12,14 @@ from sqlalchemy import inspect, text
 from app.base_datos import Base, SesionLocal, motor
 from app.configuracion import configuracion
 from app.core.validacion import formatear_error_validacion_es
+from app import modelos_activos_fijos as _modelos_activos_fijos  # noqa: F401
 from app import modelos_admin_finanzas as _modelos_admin_finanzas  # noqa: F401
 from app import modelos_contabilidad as _modelos_contabilidad  # noqa: F401
 from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import admin_finanzas, apertura_01_12, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -351,6 +352,50 @@ def asegurar_columnas_compatibles() -> None:
                 """
             )
         )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS activos_fijos (
+                    id {tipo_pk},
+                    codigo_activo VARCHAR(30) NOT NULL UNIQUE,
+                    sucursal_id INTEGER NULL REFERENCES sucursales(id),
+                    sucursal VARCHAR(120) NOT NULL DEFAULT '',
+                    ubicacion_interna VARCHAR(160) NOT NULL DEFAULT '',
+                    categoria VARCHAR(40) NOT NULL DEFAULT 'MOBILIARIO_EQUIPO',
+                    descripcion VARCHAR(255) NOT NULL,
+                    marca VARCHAR(100) NOT NULL DEFAULT '',
+                    modelo VARCHAR(100) NOT NULL DEFAULT '',
+                    serial VARCHAR(120) NOT NULL DEFAULT '',
+                    cantidad INTEGER NOT NULL DEFAULT 1,
+                    costo_unitario_usd NUMERIC(12, 2) NOT NULL DEFAULT 0,
+                    valor_total_usd NUMERIC(14, 2) NOT NULL DEFAULT 0,
+                    estado VARCHAR(30) NOT NULL DEFAULT 'OPERATIVO',
+                    fecha_adquisicion DATE NULL,
+                    responsable VARCHAR(160) NOT NULL DEFAULT '',
+                    es_apertura_inicial BOOLEAN NOT NULL DEFAULT TRUE,
+                    observaciones TEXT NOT NULL DEFAULT '',
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    actualizado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS activos_fijos_movimientos (
+                    id {tipo_pk},
+                    activo_id INTEGER NOT NULL REFERENCES activos_fijos(id) ON DELETE CASCADE,
+                    tipo_movimiento VARCHAR(40) NOT NULL,
+                    sucursal_origen VARCHAR(120) NOT NULL DEFAULT '',
+                    sucursal_destino VARCHAR(120) NOT NULL DEFAULT '',
+                    usuario_id INTEGER NULL REFERENCES usuarios(id),
+                    motivo TEXT NOT NULL DEFAULT '',
+                    fecha {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
 
 
 @asynccontextmanager
@@ -428,6 +473,7 @@ def verificar_salud() -> dict[str, str]:
 
 app.include_router(autenticacion.enrutador)
 app.include_router(auth_creator.enrutador)
+app.include_router(activos_fijos.enrutador)
 app.include_router(usuarios.enrutador)
 app.include_router(tasas.enrutador)
 app.include_router(catalogo.enrutador)

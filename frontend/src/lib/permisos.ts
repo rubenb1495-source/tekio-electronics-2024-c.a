@@ -93,6 +93,7 @@ export function puedeAccederRuta(
     ruta.startsWith("/dashboard/finanzas/utilidades") ||
     ruta.startsWith("/dashboard/finanzas/fiscal") ||
     ruta.startsWith("/dashboard/finanzas/nomina") ||
+    ruta.startsWith("/dashboard/finanzas/activos-fijos") ||
     ruta.startsWith("/dashboard/finanzas/auditoria")
   ) {
     return p.puedeVerFinanzasGlobales;

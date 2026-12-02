@@ -1003,8 +1003,27 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
         costo_u = ultimo[0] if ultimo else Decimal("0.00")
         inv_componentes += (costo_u * cant).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+    # 4b. Propiedad, Planta y Equipo (Activos Fijos activos, no desincorporados)
+    from app.modelos_activos_fijos import ActivoFijo
+
+    activos_fijos_usd = sum(
+        (
+            Decimal(str(af.valor_total_usd or 0))
+            for af in bd.query(ActivoFijo)
+            .filter(ActivoFijo.estado != "DESINCORPORADO")
+            .all()
+        ),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
     total_activos = (
-        cajas_bancos + cxc_clientes + cashea_cobrar + inv_equipos + inv_en_transito + inv_componentes
+        cajas_bancos
+        + cxc_clientes
+        + cashea_cobrar
+        + inv_equipos
+        + inv_en_transito
+        + inv_componentes
+        + activos_fijos_usd
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # 5. Pasivos: CxP Proveedores + Préstamos por Pagar + Obligaciones Fiscales
@@ -1075,6 +1094,7 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
             "inventario_equipos_usd": redondear_usd(inv_equipos),
             "inventario_en_transito_usd": redondear_usd(inv_en_transito),
             "inventario_componentes_usd": redondear_usd(inv_componentes),
+            "activos_fijos_usd": redondear_usd(activos_fijos_usd),
             "total_activos_usd": redondear_usd(total_activos),
         },
         "pasivos": {
