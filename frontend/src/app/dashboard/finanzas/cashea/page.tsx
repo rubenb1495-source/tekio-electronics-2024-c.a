@@ -73,7 +73,7 @@ export default function PaginaFinanzasCashea() {
       const qs = construirQueryParams();
       const [respCashea, respInst, respSuc] = await Promise.all([
         solicitarApi<CasheaConciliacionRespuesta>(`/api/finanzas/cashea?${qs}`),
-        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
         solicitarApi<Sucursal[]>("/api/sucursales"),
       ]);
       // Garantizar estrictamente 1 fila única por venta_id

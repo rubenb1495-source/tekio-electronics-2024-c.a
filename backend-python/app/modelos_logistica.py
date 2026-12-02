@@ -58,6 +58,7 @@ class EstadoEquipo(str, Enum):
     EN_REVISION = "EN_REVISION"
     POR_PREPARAR = "POR_PREPARAR"
     EN_PREPARACION = "EN_PREPARACION"
+    POR_INCIDENCIA = "POR_INCIDENCIA"
     LISTO = "LISTO"
     HOSPITAL = "HOSPITAL"
     RESERVADO = "RESERVADO"
@@ -254,6 +255,17 @@ class Equipo(Base):
     condicion_llegada: Mapped[str] = mapped_column(String(30), default="BUENO", nullable=False)
     incluye_cargador: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     observaciones_llegada: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    windows_os: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    licencia_bios: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    procesador: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    gpu_video: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    ram_detectada: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    disco_detectado: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    bateria_salud_real: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    mac_address: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    observaciones_tecnico: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    fecha_revision_tecnica: Mapped[date | None] = mapped_column(Date, nullable=True)
+    tecnico_revision: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -347,3 +359,30 @@ class AjusteInventario(Base):
     articulo = relationship("CatalogoArticulo")
     solicitado_por = relationship("Usuario", foreign_keys=[solicitado_por_id])
     revisado_por = relationship("Usuario", foreign_keys=[revisado_por_id])
+
+
+class RequisicionRepuesto(Base):
+    __tablename__ = "requisiciones_repuestos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    codigo: Mapped[str] = mapped_column(String(30), unique=True, index=True, nullable=False)
+    equipo_id: Mapped[int | None] = mapped_column(ForeignKey("equipos.id"), index=True, nullable=True)
+    serial_equipo: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
+    marca_modelo: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    repuesto_solicitado: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    prioridad: Mapped[str] = mapped_column(String(15), default="MEDIA", nullable=False, index=True)
+    observaciones_tecnico: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tecnico_nombre: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=True)
+    estado: Mapped[str] = mapped_column(String(20), default="PENDIENTE", nullable=False, index=True)
+    fecha_solicitud: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    fecha_actualizacion: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    compra_id: Mapped[int | None] = mapped_column(ForeignKey("compras.id"), index=True, nullable=True)
+
+    equipo = relationship("Equipo")
+    sucursal = relationship("Sucursal")
+    compra = relationship("Compra")

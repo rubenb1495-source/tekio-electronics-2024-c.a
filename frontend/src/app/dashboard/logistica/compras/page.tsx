@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
+import PanelRequisicionesRepuestos from "@/components/PanelRequisicionesRepuestos";
 import PanelTrackingsInternacionales from "@/components/PanelTrackingsInternacionales";
 import {
   ErrorApi,
@@ -51,11 +52,40 @@ interface EquipoFormulario {
   estado: EstadoEquipo;
 }
 
+type TipoPagoCompra = "CONTADO" | "CREDITO" | "PRESTAMO";
+
+interface PagoCompraFormulario {
+  tipo: TipoPagoCompra;
+  monto_usd: string;
+  instrumento_id: string;
+  prestamo_id: string;
+  referencia: string;
+  descripcion: string;
+}
+
+interface InstrumentoBasico {
+  id: number;
+  nombre: string;
+  moneda: string;
+  activo: boolean;
+}
+
+interface PrestamoBasico {
+  id: number;
+  acreedor: string;
+  monto_principal_usd: number;
+  estado: string;
+  fecha_inicio: string;
+}
+
 export default function PaginaCompras() {
+  const [pestana, setPestana] = useState<"COMPRAS" | "REQUISICIONES">("COMPRAS");
   const [compras, setCompras] = useState<CompraResumen[]>([]);
   const [busqueda, setBusqueda] = useState("");
   const [proveedores, setProveedores] = useState<Tercero[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
+  const [instrumentos, setInstrumentos] = useState<InstrumentoBasico[]>([]);
+  const [prestamos, setPrestamos] = useState<PrestamoBasico[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
@@ -63,6 +93,11 @@ export default function PaginaCompras() {
   // Validación Excel/CSV
   const [validacion, setValidacion] = useState<ValidacionArchivo | null>(null);
   const [validandoArchivo, setValidandoArchivo] = useState(false);
+  const [fechaArchivo, setFechaArchivo] = useState(fechaHoyCaracas());
+  const [recibidaArchivo, setRecibidaArchivo] = useState(false);
+  const [aduanaArchivo, setAduanaArchivo] = useState("0");
+  const [envioVzlaArchivo, setEnvioVzlaArchivo] = useState("0");
+  const [pagosArchivo, setPagosArchivo] = useState<PagoCompraFormulario[]>([]);
 
   // Modal nueva compra
   const [modalNueva, setModalNueva] = useState(false);
@@ -71,6 +106,10 @@ export default function PaginaCompras() {
   const [fecha, setFecha] = useState(fechaHoyCaracas());
   const [facturaOrden, setFacturaOrden] = useState("");
   const [llegaPreparada, setLlegaPreparada] = useState(false);
+  const [compraRecibida, setCompraRecibida] = useState(false);
+  const [aduanaUsd, setAduanaUsd] = useState("0");
+  const [envioVzlaUsd, setEnvioVzlaUsd] = useState("0");
+  const [pagosCompra, setPagosCompra] = useState<PagoCompraFormulario[]>([]);
   const [nota, setNota] = useState("");
   const [equipos, setEquipos] = useState<EquipoFormulario[]>([
     {
@@ -84,6 +123,7 @@ export default function PaginaCompras() {
     },
   ]);
   const [guardando, setGuardando] = useState(false);
+  const [recibiendoId, setRecibiendoId] = useState<number | null>(null);
 
   // Proveedor rápido
   const [nuevoProveedor, setNuevoProveedor] = useState("");
@@ -92,14 +132,18 @@ export default function PaginaCompras() {
     setCargando(true);
     setError(null);
     try {
-      const [respCompras, respProv, respSuc] = await Promise.all([
+      const [respCompras, respProv, respSuc, respInst, respPrest] = await Promise.all([
         solicitarApi<ComprasPaginadas>("/api/logistica/compras"),
         solicitarApi<Tercero[]>("/api/logistica/terceros"),
         solicitarApi<Sucursal[]>("/api/sucursales"),
+        solicitarApi<InstrumentoBasico[]>("/api/finanzas/instrumentos?solo_liquidos=true").catch(() => []),
+        solicitarApi<PrestamoBasico[]>("/api/finanzas/prestamos").catch(() => []),
       ]);
       setCompras(respCompras.elementos);
       setProveedores(respProv);
       setSucursales(respSuc);
+      setInstrumentos(respInst.filter((i) => i.activo !== false));
+      setPrestamos(respPrest.filter((p) => p.estado === "ACTIVO"));
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -167,18 +211,47 @@ export default function PaginaCompras() {
         0
       );
 
+      const pagosLimpios = pagosArchivo
+        .filter((p) => Number(p.monto_usd) > 0)
+        .map((p) => ({
+          tipo: p.tipo,
+          monto_usd: Number(p.monto_usd),
+          instrumento_id:
+            p.tipo === "CONTADO" && p.instrumento_id
+              ? Number(p.instrumento_id)
+              : null,
+          prestamo_id:
+            p.tipo === "PRESTAMO" && p.prestamo_id
+              ? Number(p.prestamo_id)
+              : null,
+          referencia: p.referencia.trim(),
+          descripcion: p.descripcion.trim(),
+        }));
+
       await solicitarApi("/api/logistica/compras", {
         method: "POST",
         body: JSON.stringify({
           origen: "IMPORTACION",
-          fecha: fechaHoyCaracas(),
+          fecha: fechaArchivo || fechaHoyCaracas(),
           factura_orden: validacion.nombre_archivo,
           monto_mercancia_usd: montoTotal,
+          aduana_usd: Number(aduanaArchivo || 0),
+          gastos_envio_venezuela_usd: Number(envioVzlaArchivo || 0),
+          recibida: recibidaArchivo,
           equipos: equiposValidos,
+          pagos_compra: pagosLimpios,
         }),
       });
       setValidacion(null);
-      setExito("Carga masiva confirmada y registrada en compras.");
+      setPagosArchivo([]);
+      setAduanaArchivo("0");
+      setEnvioVzlaArchivo("0");
+      setRecibidaArchivo(false);
+      setExito(
+        recibidaArchivo
+          ? "Carga masiva confirmada y registrada en inventario disponible."
+          : "Carga masiva confirmada y registrada en Inventario en Tránsito (1.1.06)."
+      );
       await cargarDatos();
     } catch (err) {
       setError(
@@ -240,6 +313,23 @@ export default function PaginaCompras() {
       0
     );
 
+    const pagosLimpios = pagosCompra
+      .filter((p) => Number(p.monto_usd) > 0)
+      .map((p) => ({
+        tipo: p.tipo,
+        monto_usd: Number(p.monto_usd),
+        instrumento_id:
+          p.tipo === "CONTADO" && p.instrumento_id
+            ? Number(p.instrumento_id)
+            : null,
+        prestamo_id:
+          p.tipo === "PRESTAMO" && p.prestamo_id
+            ? Number(p.prestamo_id)
+            : null,
+        referencia: p.referencia.trim(),
+        descripcion: p.descripcion.trim(),
+      }));
+
     setGuardando(true);
     try {
       await solicitarApi("/api/logistica/compras", {
@@ -250,14 +340,22 @@ export default function PaginaCompras() {
           fecha,
           factura_orden: facturaOrden.trim(),
           monto_mercancia_usd: monto,
+          aduana_usd: Number(aduanaUsd || 0),
+          gastos_envio_venezuela_usd: Number(envioVzlaUsd || 0),
           llega_preparada: llegaPreparada,
+          recibida: compraRecibida,
           nota: nota.trim(),
           equipos: equiposLimpios,
+          pagos_compra: pagosLimpios,
         }),
       });
       setModalNueva(false);
       setFacturaOrden("");
       setNota("");
+      setAduanaUsd("0");
+      setEnvioVzlaUsd("0");
+      setCompraRecibida(false);
+      setPagosCompra([]);
       setEquipos([
         {
           serial: "",
@@ -269,7 +367,11 @@ export default function PaginaCompras() {
           estado: "POR_PREPARAR",
         },
       ]);
-      setExito("Compra registrada correctamente.");
+      setExito(
+        compraRecibida
+          ? "Compra registrada y recibida en inventario."
+          : "Compra registrada en Inventario en Tránsito (1.1.06)."
+      );
       await cargarDatos();
     } catch (err) {
       setError(
@@ -278,6 +380,203 @@ export default function PaginaCompras() {
     } finally {
       setGuardando(false);
     }
+  };
+
+  const confirmarRecepcionCompra = async (compra: CompraResumen) => {
+    setRecibiendoId(compra.id);
+    setError(null);
+    setExito(null);
+    try {
+      const resp = await solicitarApi<{
+        numero_compra: string;
+        equipos_recibidos: number;
+        reclasificado_usd: number;
+      }>(`/api/logistica/compras/${compra.id}/recibir`, {
+        method: "POST",
+      });
+      setExito(
+        `Compra ${resp.numero_compra} recibida físicamente (${resp.equipos_recibidos} equipos · ${formatearUsd(resp.reclasificado_usd)} reclasificados de Inventario en Tránsito a Disponible).`
+      );
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo confirmar la recepción de la compra."
+      );
+    } finally {
+      setRecibiendoId(null);
+    }
+  };
+
+  const renderBloqueFinanciamiento = (
+    lista: PagoCompraFormulario[],
+    setLista: React.Dispatch<React.SetStateAction<PagoCompraFormulario[]>>,
+    totalObjetivo: number
+  ) => {
+    const sumaPagos = lista.reduce((acc, p) => acc + Number(p.monto_usd || 0), 0);
+    const pendiente = Math.max(0, totalObjetivo - sumaPagos);
+    return (
+      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-black uppercase text-slate-800">
+              Forma de Pago / Financiamiento (Contado · Crédito · Préstamo)
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Puedes combinar varios métodos (ej. Préstamo + Banco/Caja Tekio + Crédito Aduana). Lo no cubierto queda como saldo pendiente (CxP).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setLista((prev) => [
+                ...prev,
+                {
+                  tipo: "CONTADO",
+                  monto_usd: pendiente > 0 ? pendiente.toFixed(2) : "",
+                  instrumento_id: "",
+                  prestamo_id: "",
+                  referencia: "",
+                  descripcion: "",
+                },
+              ])
+            }
+            className="px-3 py-1.5 rounded-lg bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white border border-[#E85A28]/30 text-xs font-bold cursor-pointer transition-colors"
+          >
+            + Agregar método de pago
+          </button>
+        </div>
+
+        {lista.length > 0 && (
+          <div className="space-y-2">
+            {lista.map((pago, idx) => (
+              <div
+                key={idx}
+                className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-2.5 rounded-lg bg-white border border-slate-200 items-center"
+              >
+                <select
+                  value={pago.tipo}
+                  onChange={(e) => {
+                    const copia = [...lista];
+                    copia[idx] = {
+                      ...copia[idx],
+                      tipo: e.target.value as TipoPagoCompra,
+                      instrumento_id: "",
+                      prestamo_id: "",
+                    };
+                    setLista(copia);
+                  }}
+                  className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white"
+                >
+                  <option value="CONTADO">Contado (Banco / Caja)</option>
+                  <option value="PRESTAMO">Pagado con Préstamo</option>
+                  <option value="CREDITO">A Crédito (CxP)</option>
+                </select>
+
+                {pago.tipo === "CONTADO" ? (
+                  <select
+                    value={pago.instrumento_id}
+                    onChange={(e) => {
+                      const copia = [...lista];
+                      copia[idx] = { ...copia[idx], instrumento_id: e.target.value };
+                      setLista(copia);
+                    }}
+                    className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  >
+                    <option value="">Cuenta / Caja Tekio (general)</option>
+                    {instrumentos.map((inst) => (
+                      <option key={inst.id} value={inst.id}>
+                        {inst.nombre} ({inst.moneda})
+                      </option>
+                    ))}
+                  </select>
+                ) : pago.tipo === "PRESTAMO" ? (
+                  <select
+                    value={pago.prestamo_id}
+                    onChange={(e) => {
+                      const copia = [...lista];
+                      copia[idx] = { ...copia[idx], prestamo_id: e.target.value };
+                      setLista(copia);
+                    }}
+                    className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  >
+                    <option value="">Seleccionar préstamo activo...</option>
+                    {prestamos.map((pr) => (
+                      <option key={pr.id} value={pr.id}>
+                        #{pr.id} · {pr.acreedor} ({formatearUsd(pr.monto_principal_usd)})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    placeholder="Concepto crédito (ej. Aduana / Proveedor)"
+                    value={pago.descripcion}
+                    onChange={(e) => {
+                      const copia = [...lista];
+                      copia[idx] = { ...copia[idx], descripcion: e.target.value };
+                      setLista(copia);
+                    }}
+                    className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                )}
+
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Monto USD *"
+                  value={pago.monto_usd}
+                  onChange={(e) => {
+                    const copia = [...lista];
+                    copia[idx] = { ...copia[idx], monto_usd: e.target.value };
+                    setLista(copia);
+                  }}
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold bg-white"
+                />
+
+                <input
+                  type="text"
+                  placeholder={pago.tipo === "CREDITO" ? "Nota" : "Ref / Nota"}
+                  value={pago.tipo === "CREDITO" ? pago.referencia : pago.referencia}
+                  onChange={(e) => {
+                    const copia = [...lista];
+                    copia[idx] = { ...copia[idx], referencia: e.target.value };
+                    setLista(copia);
+                  }}
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setLista((prev) => prev.filter((_, i) => i !== idx))}
+                  className="sm:col-span-1 inline-flex items-center justify-center p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-slate-200">
+          <span>
+            Total compra (mercancía + aduana + envío):{" "}
+            <strong className="text-slate-900">{formatearUsd(totalObjetivo)}</strong>
+          </span>
+          <span>
+            Distribuido: <strong className="text-emerald-700">{formatearUsd(sumaPagos)}</strong>
+            {pendiente > 0.009 && (
+              <>
+                {" · "}Restante a CxP:{" "}
+                <strong className="text-amber-700">{formatearUsd(pendiente)}</strong>
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+    );
   };
 
   const comprasFiltradas = useMemo(() => {
@@ -312,29 +611,62 @@ export default function PaginaCompras() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-sm font-bold text-slate-800 cursor-pointer">
-            <Upload className="w-4 h-4 text-[#E85A28]" />
-            <span>
-              {validandoArchivo ? "Validando..." : "Importar Excel/CSV"}
-            </span>
-            <input
-              type="file"
-              accept=".xlsx,.csv"
-              onChange={manejarSubirArchivo}
-              className="hidden"
-            />
-          </label>
+          <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-1">
+            <button
+              type="button"
+              onClick={() => setPestana("COMPRAS")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                pestana === "COMPRAS"
+                  ? "bg-white text-[#191818] shadow-xs"
+                  : "text-neutral-600 hover:text-[#191818]"
+              }`}
+            >
+              Compras e Importaciones
+            </button>
+            <button
+              type="button"
+              onClick={() => setPestana("REQUISICIONES")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                pestana === "REQUISICIONES"
+                  ? "bg-[#E85A28] text-white shadow-xs"
+                  : "text-neutral-600 hover:text-[#191818]"
+              }`}
+            >
+              Requisiciones de Repuestos
+            </button>
+          </div>
+          {pestana === "COMPRAS" && (
+            <>
+              <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-sm font-bold text-slate-800 cursor-pointer">
+                <Upload className="w-4 h-4 text-[#E85A28]" />
+                <span>
+                  {validandoArchivo ? "Validando..." : "Importar Excel/CSV"}
+                </span>
+                <input
+                  type="file"
+                  accept=".xlsx,.csv"
+                  onChange={manejarSubirArchivo}
+                  className="hidden"
+                />
+              </label>
 
-          <button
-            type="button"
-            onClick={() => setModalNueva(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Nueva compra
-          </button>
+              <button
+                type="button"
+                onClick={() => setModalNueva(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Nueva compra
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {pestana === "REQUISICIONES" ? (
+        <PanelRequisicionesRepuestos />
+      ) : (
+        <>
 
       <PanelImportacionMasiva
         flujoInicial="compras_internacionales"
@@ -394,6 +726,71 @@ export default function PaginaCompras() {
               </button>
             </div>
           </div>
+
+          {/* Datos financieros y estado de recepción para la importación */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Fecha de compra
+              </label>
+              <input
+                type="date"
+                value={fechaArchivo}
+                onChange={(e) => setFechaArchivo(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Aduana USD
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={aduanaArchivo}
+                onChange={(e) => setAduanaArchivo(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Envío a Venezuela USD
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={envioVzlaArchivo}
+                onChange={(e) => setEnvioVzlaArchivo(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div className="flex items-end pb-1">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={recibidaArchivo}
+                  onChange={(e) => setRecibidaArchivo(e.target.checked)}
+                />
+                <span>
+                  {recibidaArchivo
+                    ? "Ya recibida (Inventario Disponible)"
+                    : "En tránsito (1.1.06 Inventario en Tránsito)"}
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {renderBloqueFinanciamiento(
+            pagosArchivo,
+            setPagosArchivo,
+            validacion.filas
+              .filter((f) => f.serial)
+              .reduce((acc, f) => acc + Number(f.costo_compra_usd || 0), 0) +
+              Number(aduanaArchivo || 0) +
+              Number(envioVzlaArchivo || 0)
+          )}
 
           <div className="overflow-x-auto border border-slate-200 rounded-xl">
             <table className="w-full text-xs text-left">
@@ -494,19 +891,55 @@ export default function PaginaCompras() {
                       <p className="text-xs text-slate-500">
                         {c.factura_orden || "Sin factura"}
                       </p>
+                      {c.nota && (
+                        <p className="text-[11px] text-slate-600 mt-0.5 max-w-md leading-snug">
+                          {c.nota}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right font-bold">
                       {c.total_equipos}
                     </td>
-                    <td className="px-4 py-3 text-right font-bold text-emerald-700">
-                      {formatearUsd(c.monto_mercancia_usd)}
+                    <td className="px-4 py-3 text-right">
+                      <p className="font-bold text-emerald-700">
+                        {formatearUsd(c.monto_mercancia_usd)}
+                      </p>
+                      {(c.aduana_usd ?? 0) > 0 && (
+                        <p className="text-[11px] text-slate-500">
+                          Aduana: {formatearUsd(c.aduana_usd)}
+                        </p>
+                      )}
+                      {(c.saldo_pendiente_usd ?? 0) > 0 && (
+                        <p className="text-[11px] font-bold text-amber-700">
+                          Por pagar: {formatearUsd(c.saldo_pendiente_usd)}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3">
-                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-orange-50 text-[#C9461A]">
-                        {c.estado}
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                          c.estado === "EN_TRANSITO"
+                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                            : c.estado === "RECIBIDA"
+                              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                              : "bg-orange-50 text-[#C9461A]"
+                        }`}
+                      >
+                        {c.estado === "EN_TRANSITO" ? "EN TRÁNSITO" : c.estado}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                      {c.estado === "EN_TRANSITO" && (
+                        <button
+                          type="button"
+                          disabled={recibiendoId === c.id}
+                          onClick={() => void confirmarRecepcionCompra(c)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {recibiendoId === c.id ? "Recibiendo..." : "Marcar Recibida"}
+                        </button>
+                      )}
                       <Link
                         href={`/dashboard/logistica/recepcion?compra_id=${c.id}`}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white border border-[#E85A28]/30 text-xs font-bold transition-colors"
@@ -610,14 +1043,78 @@ export default function PaginaCompras() {
                 </div>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={llegaPreparada}
-                  onChange={(e) => setLlegaPreparada(e.target.checked)}
-                />
-                Llega preparada (entra directo como LISTO en lugar de POR_PREPARAR)
-              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Aduana USD
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={aduanaUsd}
+                    onChange={(e) => setAduanaUsd(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Envío a Venezuela USD
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={envioVzlaUsd}
+                    onChange={(e) => setEnvioVzlaUsd(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Nota / Detalle
+                  </label>
+                  <input
+                    type="text"
+                    value={nota}
+                    onChange={(e) => setNota(e.target.value)}
+                    placeholder="Observaciones de la compra..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-4">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={compraRecibida}
+                    onChange={(e) => setCompraRecibida(e.target.checked)}
+                  />
+                  <span>
+                    {compraRecibida
+                      ? "Compra ya recibida físicamente (entra a Inventario Disponible)"
+                      : "Aún no recibida (entra a 1.1.06 Inventario en Tránsito)"}
+                  </span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={llegaPreparada}
+                    onChange={(e) => setLlegaPreparada(e.target.checked)}
+                  />
+                  Llega preparada (entra directo como LISTO en lugar de POR_PREPARAR)
+                </label>
+              </div>
+
+              {renderBloqueFinanciamiento(
+                pagosCompra,
+                setPagosCompra,
+                equipos.reduce((acc, eq) => acc + Number(eq.costo_compra_usd || 0), 0) +
+                  Number(aduanaUsd || 0) +
+                  Number(envioVzlaUsd || 0)
+              )}
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -763,6 +1260,8 @@ export default function PaginaCompras() {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

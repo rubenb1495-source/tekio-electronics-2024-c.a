@@ -310,6 +310,7 @@ def generar_pdf_lista_precios(
     fecha_emision: date,
     tasa_bcv: Decimal = Decimal("0"),
     tipo_precio: str = "PROMO",
+    contacto_asesora: dict[str, Any] | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=letter)
@@ -317,12 +318,26 @@ def generar_pdf_lista_precios(
     pagina = 1
     es_regular = (tipo_precio or "PROMO").upper() == "REGULAR"
 
+    contacto_etiqueta = ""
+    if contacto_asesora:
+        nom_a = str(contacto_asesora.get("nombre") or "").strip()
+        tel_a = str(contacto_asesora.get("telefono") or "").strip()
+        et_a = str(contacto_asesora.get("etiqueta") or "").strip()
+        if nom_a and tel_a:
+            contacto_etiqueta = f"Asesora: {nom_a} · Tel: {tel_a}"
+        elif et_a:
+            contacto_etiqueta = et_a
+        elif tel_a:
+            contacto_etiqueta = f"Asesoría y Pedidos: {tel_a}"
+
     def iniciar_pagina(num_pag: int) -> float:
         sub_der = (
             (f"Tasa BCV ref.: Bs. {tasa_bcv:,.2f}" if tasa_bcv > 0 else "Precios sujetos a tasa BCV vigente")
             if es_regular
             else "Precios en USD Divisas"
         )
+        if contacto_etiqueta:
+            sub_der = f"{contacto_etiqueta}  |  {sub_der}"
         y_inicio = _dibujar_encabezado_corporativo(
             pdf,
             ancho,
@@ -373,7 +388,7 @@ def generar_pdf_lista_precios(
                 pdf.drawString(
                     0.50 * inch,
                     0.48 * inch,
-                    "Disponibilidad sujeta a inventario al momento de la compra · Garantía de 180 días Tekio Electronics.",
+                    "Equipos Refurbished (usados certificados) · 6 meses de garantía · Batería con aval mínimo de 2 horas · Tekio Electronics.",
                 )
                 pdf.showPage()
                 pagina += 1
@@ -422,6 +437,49 @@ def generar_pdf_lista_precios(
             pdf.line(0.50 * inch, y - alto_fila + 0.16 * inch, ancho - 0.50 * inch, y - alto_fila + 0.16 * inch)
             y -= alto_fila
 
+    # Recuadro destacado con condiciones oficiales (Refurbished, 6 meses garantía, batería mín. 2h)
+    alto_caja_cond = 0.78 * inch
+    if y - alto_caja_cond < 0.88 * inch:
+        pdf.showPage()
+        pagina += 1
+        y = iniciar_pagina(pagina)
+
+    y_caja_top = y - 0.10 * inch
+    y_caja_bottom = y_caja_top - alto_caja_cond
+    pdf.setFillColorRGB(0.992, 0.941, 0.922)  # #FDF0EB
+    pdf.setStrokeColorRGB(0.910, 0.353, 0.157)  # #E85A28
+    pdf.setLineWidth(1.0)
+    pdf.roundRect(
+        0.50 * inch,
+        y_caja_bottom,
+        ancho - 1.0 * inch,
+        alto_caja_cond,
+        6,
+        fill=1,
+        stroke=1,
+    )
+    pdf.setFillColorRGB(0.910, 0.353, 0.157)
+    pdf.setFont("Helvetica-Bold", 8.5)
+    pdf.drawString(0.64 * inch, y_caja_top - 0.18 * inch, "CONDICIONES DE NUESTROS EQUIPOS")
+
+    pdf.setFillColorRGB(0.098, 0.094, 0.094)  # #191818
+    pdf.setFont("Helvetica", 8.0)
+    pdf.drawString(
+        0.64 * inch,
+        y_caja_top - 0.35 * inch,
+        "• Condición: Equipos Refurbished (usados certificados) en excelente estado.",
+    )
+    pdf.drawString(
+        0.64 * inch,
+        y_caja_top - 0.50 * inch,
+        "• Garantía: 6 meses de garantía.",
+    )
+    pdf.drawString(
+        0.64 * inch,
+        y_caja_top - 0.65 * inch,
+        "• Batería: Aval mínimo de duración de 2 horas.",
+    )
+
     # Pie corporativo final
     pdf.setFillColorRGB(0.45, 0.45, 0.45)
     pdf.setFont("Helvetica-Oblique", 7.6)
@@ -431,11 +489,14 @@ def generar_pdf_lista_precios(
         else "Precios expresados en USD Divisas. Disponibilidad sujeta a inventario al momento de la compra."
     )
     pdf.drawString(0.50 * inch, 0.55 * inch, texto_pie)
-    pdf.drawString(
-        0.50 * inch,
-        0.41 * inch,
-        "Todos nuestros equipos incluyen 180 días de garantía Tekio Electronics · WhatsApp: +58 424-4152658",
+    pie_contacto = (
+        f"Asesoría y Pedidos · {contacto_etiqueta}"
+        if contacto_etiqueta
+        else "Equipos Refurbished certificados · 6 meses de garantía · Batería aval mínimo 2 horas"
     )
+    pdf.setFillColorRGB(0.910, 0.353, 0.157)
+    pdf.setFont("Helvetica-Bold", 8.0)
+    pdf.drawString(0.50 * inch, 0.41 * inch, pie_contacto[:115])
 
     pdf.save()
     return buffer.getvalue()
@@ -771,9 +832,18 @@ def generar_pdf_cierre_caja(cierre: CierreCaja) -> bytes:
         subtitulo_der=f"Sucursal: {suc_nom}",
     )
 
+    try:
+        _res_op_pre = json.loads(getattr(cierre, "resumen_operativo_json", "{}") or "{}")
+    except Exception:
+        _res_op_pre = {}
+    total_reg_cierre = Decimal(str(_res_op_pre.get("total_ventas_regular_usd") or 0))
+    cant_reg_cierre = int(_res_op_pre.get("cantidad_ventas_regular") or 0)
+    tiene_regular = total_reg_cierre > Decimal("0")
+
     # Resumen ejecutivo
+    alto_caja = 1.20 * inch if tiene_regular else 1.04 * inch
     pdf.setFillColorRGB(0.953, 0.957, 0.965)
-    pdf.roundRect(0.50 * inch, y - 0.98 * inch, ancho - 1.0 * inch, 1.04 * inch, 6, fill=1, stroke=0)
+    pdf.roundRect(0.50 * inch, y - (alto_caja - 0.06 * inch), ancho - 1.0 * inch, alto_caja, 6, fill=1, stroke=0)
     pdf.setFillColorRGB(0.098, 0.094, 0.094)
     pdf.setFont("Helvetica-Bold", 8.8)
     pdf.drawString(0.62 * inch, y - 0.15 * inch, f"Sucursal: {suc_nom} · Responsable: {usr_nom}")
@@ -783,14 +853,26 @@ def generar_pdf_cierre_caja(cierre: CierreCaja) -> bytes:
         y - 0.35 * inch,
         f"Ventas emitidas: {cierre.cantidad_ventas} · Anulaciones/Devoluciones: {cierre.cantidad_anulaciones} · Total Ventas Promo: ${Decimal(str(cierre.total_ventas_usd)):,.2f}",
     )
+    off_reg = 0.0
+    if tiene_regular:
+        pdf.setFont("Helvetica-Bold", 8.3)
+        pdf.setFillColorRGB(0.910, 0.353, 0.157)
+        pdf.drawString(
+            0.62 * inch,
+            y - 0.53 * inch,
+            f"Ventas a Precio Regular ({cant_reg_cierre} venta{'s' if cant_reg_cierre != 1 else ''}): ${total_reg_cierre:,.2f} USD (Precio Regular)",
+        )
+        pdf.setFillColorRGB(0.098, 0.094, 0.094)
+        pdf.setFont("Helvetica", 8.3)
+        off_reg = 0.18 * inch
     pdf.drawString(
         0.62 * inch,
-        y - 0.54 * inch,
+        y - 0.54 * inch - off_reg,
         f"Ingresos: ${Decimal(str(cierre.total_ingresos_usd)):,.2f} USD / Bs. {Decimal(str(cierre.total_ingresos_bs)):,.2f} · Cashea Financiado: ${Decimal(str(cierre.total_cashea_usd)):,.2f}",
     )
     pdf.drawString(
         0.62 * inch,
-        y - 0.73 * inch,
+        y - 0.73 * inch - off_reg,
         f"Egresos: ${Decimal(str(cierre.total_egresos_usd)):,.2f} USD / Bs. {Decimal(str(cierre.total_egresos_bs)):,.2f}",
     )
     pdf.setFont("Helvetica-Bold", 8.5)
@@ -798,10 +880,10 @@ def generar_pdf_cierre_caja(cierre: CierreCaja) -> bytes:
     etiqueta_dif = "CUADRADO" if dif == 0 else ("SOBRANTE" if dif > 0 else "FALTANTE")
     pdf.drawString(
         0.62 * inch,
-        y - 0.90 * inch,
+        y - 0.90 * inch - off_reg,
         f"Efectivo Esperado USD: ${Decimal(str(cierre.efectivo_esperado_usd)):,.2f} · Declarado: ${Decimal(str(cierre.efectivo_declarado_usd)):,.2f} · Diferencia: ${dif:+,.2f} ({etiqueta_dif})",
     )
-    y -= 1.24 * inch
+    y -= (1.24 * inch + off_reg)
 
     # Bloque operativo ampliado: Líder/Encargado, Tasas, Inventario y Taller
     try:
@@ -939,6 +1021,346 @@ def generar_pdf_cierre_caja(cierre: CierreCaja) -> bytes:
     pdf.setFont("Helvetica", 7.8)
     pdf.setFillColorRGB(0.4, 0.4, 0.4)
     pdf.drawCentredString(2.15 * inch, y_firma - 0.30 * inch, usr_nom)
+
+    pdf.save()
+    return buffer.getvalue()
+
+
+# =====================================================================
+# 5. COMPROBANTE DE RECEPCIÓN DE GARANTÍA Y SERVICIO TÉCNICO
+# =====================================================================
+
+
+def generar_pdf_recepcion_taller(caso: Any) -> bytes:
+    """Genera el comprobante oficial de recepción de taller (Garantía o Servicio Técnico)
+    con el mismo membrete corporativo de la Nota de Entrega de Tekio Electronics."""
+    from datetime import datetime
+    from xml.sax.saxutils import escape as xml_escape
+    from zoneinfo import ZoneInfo
+
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_JUSTIFY, TA_LEFT
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph, Table, TableStyle
+
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=letter)
+    ancho, alto = letter
+    margen_x = 0.50 * inch
+    ancho_util = ancho - 2 * margen_x
+
+    tipo_val = str(getattr(caso, "tipo", "") or "").upper()
+    es_servicio = tipo_val in ("SERVICIO", "SERVICIO_TECNICO")
+
+    titulo_doc = "RECEPCIÓN · SERVICIO TÉCNICO" if es_servicio else "RECEPCIÓN DE GARANTÍA"
+    suc_nom = caso.sucursal.nombre if getattr(caso, "sucursal", None) else "Tekio Electronics"
+
+    fecha_ing = getattr(caso, "fecha_ingreso", None)
+    if fecha_ing and getattr(fecha_ing, "tzinfo", None):
+        fecha_caracas = fecha_ing.astimezone(ZoneInfo("America/Caracas")).strftime("%d/%m/%Y %I:%M %p")
+    elif fecha_ing:
+        fecha_caracas = fecha_ing.strftime("%d/%m/%Y %I:%M %p")
+    else:
+        fecha_caracas = datetime.now(ZoneInfo("America/Caracas")).strftime("%d/%m/%Y %I:%M %p")
+
+    cli = getattr(caso, "cliente", None)
+    if cli is not None:
+        cli_nom, etiq_doc, val_doc, cli_tel_reg, _ = _datos_cliente_tercero(cli)
+        cliente_nom = cli_nom
+        cliente_tel = cli_tel_reg or getattr(caso, "cliente_telefono_manual", "") or "N/D"
+        cliente_doc = f"{etiq_doc}: {val_doc}" if val_doc and val_doc != "N/A" else ""
+    else:
+        cliente_nom = getattr(caso, "cliente_nombre_manual", "") or "Cliente general"
+        cliente_tel = getattr(caso, "cliente_telefono_manual", "") or "N/D"
+        cliente_doc = ""
+
+    recibido_por = caso.recibido_por.nombre if getattr(caso, "recibido_por", None) else "Equipo Tekio"
+    tecnico_nom = caso.tecnico.nombre if getattr(caso, "tecnico", None) else "Cola de Taller Técnico"
+
+    pagina = 1
+    y = _dibujar_encabezado_corporativo(
+        pdf,
+        ancho,
+        alto,
+        titulo_doc=titulo_doc,
+        numero_doc=f"Caso: {caso.numero_caso}",
+        fecha_texto=f"Ingreso: {fecha_caracas}",
+        subtitulo_der=f"Sucursal: {suc_nom}",
+        pagina=pagina,
+    )
+
+    st_lbl = ParagraphStyle(
+        "RecLbl",
+        fontName="Helvetica-Bold",
+        fontSize=8.2,
+        leading=10.5,
+        textColor=colors.HexColor("#191818"),
+        alignment=TA_LEFT,
+    )
+    st_val = ParagraphStyle(
+        "RecVal",
+        fontName="Helvetica",
+        fontSize=8.3,
+        leading=10.8,
+        textColor=colors.HexColor("#191818"),
+        alignment=TA_LEFT,
+    )
+    st_alerta = ParagraphStyle(
+        "RecAlerta",
+        fontName="Helvetica-Bold",
+        fontSize=8.3,
+        leading=10.8,
+        textColor=colors.HexColor("#C2410C"),
+        alignment=TA_LEFT,
+    )
+
+    detalle_cliente = xml_escape(cliente_nom)
+    if cliente_doc:
+        detalle_cliente += f" &nbsp;·&nbsp; {xml_escape(cliente_doc)}"
+    detalle_cliente += f" &nbsp;·&nbsp; <b>Tel:</b> {xml_escape(cliente_tel)}"
+
+    if es_servicio:
+        detalle_tipo = "<b>SERVICIO TÉCNICO</b> (Reparación / Diagnóstico en Taller)"
+    else:
+        nota_ref = xml_escape(getattr(caso, "numero_nota_entrega", "") or "N/D")
+        detalle_tipo = f"<b>GARANTÍA</b> &nbsp;·&nbsp; Nota de Entrega N° <b>{nota_ref}</b>"
+
+    marca_color = getattr(caso, "tipo_marca_color", "") or ""
+    desc_equipo = getattr(caso, "descripcion_equipo", "") or "N/D"
+    detalle_equipo = xml_escape(desc_equipo) + (f" ({xml_escape(marca_color)})" if marca_color else "")
+
+    ingresa_apagado = bool(getattr(caso, "ingresa_apagado", False))
+    if ingresa_apagado:
+        p_condicion = Paragraph(
+            "INGRESA APAGADO (sin verificación previa de encendido, pantalla ni componentes internos)",
+            st_alerta,
+        )
+    else:
+        p_condicion = Paragraph("Ingresa encendido / operativo al momento de la recepción", st_val)
+
+    filas_datos = [
+        [Paragraph("DATOS DE RECEPCIÓN DEL EQUIPO", st_lbl), Paragraph("", st_lbl)],
+        [Paragraph("Cliente", st_lbl), Paragraph(detalle_cliente, st_val)],
+        [Paragraph("Tipo de Ingreso", st_lbl), Paragraph(detalle_tipo, st_val)],
+        [Paragraph("Equipo / Modelo", st_lbl), Paragraph(detalle_equipo, st_val)],
+        [
+            Paragraph("Serial / Código", st_lbl),
+            Paragraph(xml_escape(getattr(caso, "serial_o_codigo", "") or "Sin serial registrado"), st_val),
+        ],
+        [Paragraph("Condición al Ingreso", st_lbl), p_condicion],
+        [
+            Paragraph("Estado Físico", st_lbl),
+            Paragraph(
+                xml_escape(getattr(caso, "estado_fisico", "") or "Sin observaciones físicas registradas"),
+                st_val,
+            ),
+        ],
+        [
+            Paragraph("Accesorios Recibidos", st_lbl),
+            Paragraph(xml_escape(getattr(caso, "accesorios_recibidos", "") or "Ninguno"), st_val),
+        ],
+        [
+            Paragraph("Falla Reportada", st_lbl),
+            Paragraph(xml_escape(getattr(caso, "falla_reportada", "") or "No especificada"), st_val),
+        ],
+        [
+            Paragraph("Recepción / Taller", st_lbl),
+            Paragraph(
+                f"<b>Recibido por:</b> {xml_escape(recibido_por)} &nbsp;·&nbsp; "
+                f"<b>Asignado a:</b> {xml_escape(tecnico_nom)}",
+                st_val,
+            ),
+        ],
+    ]
+
+    tabla = Table(filas_datos, colWidths=[1.65 * inch, ancho_util - 1.65 * inch])
+    tabla.setStyle(
+        TableStyle(
+            [
+                ("SPAN", (0, 0), (1, 0)),
+                ("BACKGROUND", (0, 0), (1, 0), colors.HexColor("#FDF0EB")),
+                ("LINEBELOW", (0, 0), (1, 0), 1.0, colors.HexColor("#E85A28")),
+                ("BACKGROUND", (0, 1), (0, -1), colors.HexColor("#F6F6F6")),
+                ("BACKGROUND", (1, 1), (1, -1), colors.white),
+                ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#E5E7EB")),
+                ("INNERGRID", (0, 1), (-1, -1), 0.35, colors.HexColor("#E5E7EB")),
+                ("TOPPADDING", (0, 0), (-1, 0), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
+                ("TOPPADDING", (0, 1), (-1, -1), 3.6),
+                ("BOTTOMPADDING", (0, 1), (-1, -1), 3.6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ]
+        )
+    )
+    _, h_tabla = tabla.wrapOn(pdf, ancho_util, alto)
+    tabla.drawOn(pdf, margen_x, y - h_tabla)
+    y = y - h_tabla - 0.18 * inch
+
+    # Bloque de Cláusulas y Políticas
+    st_clausula = ParagraphStyle(
+        "RecClausula",
+        fontName="Helvetica",
+        fontSize=7.65,
+        leading=10.2,
+        textColor=colors.HexColor("#1F2937"),
+        alignment=TA_JUSTIFY,
+    )
+    st_clausula_hdr = ParagraphStyle(
+        "RecClausulaHdr",
+        fontName="Helvetica-Bold",
+        fontSize=8.4,
+        leading=10.5,
+        textColor=colors.HexColor("#E85A28"),
+        alignment=TA_LEFT,
+    )
+
+    if es_servicio:
+        titulo_clausulas = "CONDICIONES Y CLÁUSULAS DE SERVICIO TÉCNICO"
+        clausulas_html = [
+            "<b>1. Diagnóstico y Presupuesto:</b> El diagnóstico y revisión técnica tiene un costo de <b>$10 USD</b>, "
+            "los cuales serán <b>100% exonerados</b> si el cliente aprueba la reparación. Todo presupuesto tiene una "
+            "validez de <b>15 días continuos</b> y no se ejecutará ningún trabajo mayor sin autorización previa del cliente.",
+            "<b>2. Respaldo de Datos (Exoneración):</b> El cliente es el único responsable de respaldar sus archivos, "
+            "cuentas, contraseñas y licencias antes de entregar el equipo. Tekio Electronics <b>no se hace responsable</b> "
+            "por pérdida parcial o total de información derivada de fallas previas, virus, formateo o maniobras técnicas. "
+            "El respaldo de información es un servicio adicional sujeto a cotización.",
+            "<b>3. Equipos Apagados, Mojados o con Falla Crítica:</b> Si el equipo ingresa apagado, sin imagen, con "
+            "daño por líquidos o falla de placa base, no es posible verificar previamente pantalla, teclado, batería, "
+            "puertos ni otros componentes. El cliente acepta que las pruebas o reparación sobre componentes degradados "
+            "pueden revelar fallas ocultas o dejar el equipo inoperativo sin responsabilidad ni reposición por parte del taller.",
+            "<b>4. Garantía de la Reparación (30 Días Continuos):</b> Toda reparación cuenta con <b>30 días continuos</b> "
+            "de garantía desde la entrega, cubriendo únicamente la falla reparada y la pieza sustituida. Queda anulada "
+            "por golpes, humedad, descargas eléctricas, manipulación por terceros, ruptura de sellos o fallas de software/virus.",
+            "<b>5. Retiro, Almacenaje y Abandono:</b> Notificada la culminación del servicio o el rechazo del presupuesto, "
+            "el cliente dispone de <b>30 días continuos</b> para retirar el equipo. Transcurridos <b>60 días continuos</b> "
+            "sin retiro ni respuesta, el equipo se considerará en estado de abandono, facultando al taller a disponer del "
+            "mismo para cubrir gastos de custodia y almacenaje.",
+            "<b>6. Horario y Retiro Conforme:</b> Horario de soporte técnico: <b>10:00 AM a 5:00 PM</b>. El equipo solo "
+            "se entregará al titular o a quien presente este comprobante. Al retirar y firmar conformidad no se aceptarán "
+            "reclamos posteriores por detalles estéticos ni accesorios no declarados al ingreso.",
+        ]
+    else:
+        titulo_clausulas = "POLÍTICAS Y CONDICIONES DE GARANTÍA (SEGÚN NOTA DE ENTREGA)"
+        clausulas_html = [
+            "<b>1. Cobertura y Nota Obligatoria:</b> Todos nuestros equipos cuentan con <b>180 días continuos (6 meses)</b> "
+            "de garantía contados desde la emisión de la Nota de Entrega original, válida exclusivamente por defectos de "
+            "fábrica y presentando obligatoriamente la <b>Nota de Entrega</b>.",
+            "<b>2. Tiempo de Revisión y Horario:</b> Toda solicitud de garantía pasa por evaluación técnica con un tiempo "
+            "aproximado de <b>3 días hábiles</b>. Horario de atención de soporte técnico: <b>10:00 AM a 5:00 PM</b>.",
+            "<b>3. Resolución de Garantía (Importante):</b> <b>La garantía contempla reparación o reemplazo del producto, "
+            "según corresponda. No aplica reembolso de dinero.</b>",
+            "<b>4. Causales de Anulación de Garantía (Recalcadas):</b> La garantía quedará automáticamente <b>ANULADA</b> "
+            "ante: <b>(a) Maltrato físico o líquidos:</b> golpes, fracturas, humedad o indicadores internos/externos activados; "
+            "<b>(b) Manipulación por terceros:</b> apertura por personal no autorizado o sellos de garantía rotos/removidos; "
+            "<b>(c) Daños eléctricos o agentes externos:</b> sobrecargas, picos de voltaje o cargadores no compatibles; "
+            "<b>(d) Software o virus:</b> fallas de sistema operativo, programas o virus no están cubiertas y generan costo al cliente; "
+            "<b>(e) Pantallas:</b> todas las pantallas son probadas frente al cliente al momento de la entrega; solo se cubren "
+            "daños de circuitos internos o flex (no cubre táctil, líneas, manchas ni marcación).",
+            "<b>5. Respaldo de Información:</b> Tekio Electronics <b>no se hace responsable</b> por pérdida de archivos, "
+            "datos o configuraciones durante la revisión técnica, reparación o reemplazo del equipo en garantía.",
+            "<b>6. Retiro y Custodia:</b> Notificada la resolución de garantía, el cliente dispone de <b>30 días continuos</b> "
+            "para retirar el equipo presentando este comprobante. Transcurridos <b>60 días continuos</b> sin retiro, aplica "
+            "cláusula de custodia y abandono.",
+        ]
+
+    ancho_clausula = ancho_util - 0.24 * inch
+    p_hdr = Paragraph(titulo_clausulas, st_clausula_hdr)
+    _, h_hdr = p_hdr.wrapOn(pdf, ancho_clausula, alto)
+    parrafos_clausulas: list[tuple[Paragraph, float]] = []
+    altura_contenido = h_hdr + 6
+    for texto_html in clausulas_html:
+        p = Paragraph(texto_html, st_clausula)
+        _, h_p = p.wrapOn(pdf, ancho_clausula, alto)
+        parrafos_clausulas.append((p, h_p))
+        altura_contenido += h_p + 4.2
+
+    altura_caja = altura_contenido + 14
+
+    if y - altura_caja < 1.25 * inch:
+        pdf.showPage()
+        pagina += 1
+        y = _dibujar_encabezado_corporativo(
+            pdf,
+            ancho,
+            alto,
+            titulo_doc=titulo_doc,
+            numero_doc=f"Caso: {caso.numero_caso}",
+            fecha_texto=f"Ingreso: {fecha_caracas}",
+            subtitulo_der=f"Sucursal: {suc_nom}",
+            pagina=pagina,
+        )
+
+    y_caja_bottom = y - altura_caja
+    pdf.setFillColorRGB(0.996, 0.984, 0.976)  # #FEFBF9 sutil
+    pdf.setStrokeColorRGB(0.91, 0.85, 0.82)
+    pdf.setLineWidth(0.6)
+    pdf.roundRect(margen_x, y_caja_bottom, ancho_util, altura_caja, 5, fill=1, stroke=1)
+    # Barra lateral naranja Tekio (#E85A28)
+    pdf.setFillColorRGB(0.91, 0.35, 0.16)
+    pdf.rect(margen_x, y_caja_bottom, 3.2, altura_caja, fill=1, stroke=0)
+
+    cursor_y = y - 8 - h_hdr
+    p_hdr.drawOn(pdf, margen_x + 0.14 * inch, cursor_y)
+    cursor_y -= 6
+    for p, h_p in parrafos_clausulas:
+        cursor_y -= h_p
+        p.drawOn(pdf, margen_x + 0.14 * inch, cursor_y)
+        cursor_y -= 4.2
+
+    y = y_caja_bottom - 0.16 * inch
+
+    # Conformidad y Firmas
+    if y < 1.05 * inch:
+        pdf.showPage()
+        pagina += 1
+        y = _dibujar_encabezado_corporativo(
+            pdf,
+            ancho,
+            alto,
+            titulo_doc=titulo_doc,
+            numero_doc=f"Caso: {caso.numero_caso}",
+            fecha_texto=f"Ingreso: {fecha_caracas}",
+            subtitulo_der=f"Sucursal: {suc_nom}",
+            pagina=pagina,
+        )
+
+    pdf.setFillColorRGB(0.35, 0.35, 0.35)
+    pdf.setFont("Helvetica-Oblique", 7.6)
+    pdf.drawCentredString(
+        ancho / 2,
+        y,
+        "Al firmar este comprobante, el cliente declara haber leído y aceptado las condiciones descritas y el estado de recepción del equipo.",
+    )
+
+    y_firma = max(0.78 * inch, y - 0.46 * inch)
+    pdf.setStrokeColorRGB(0.55, 0.55, 0.55)
+    pdf.setLineWidth(0.7)
+    pdf.line(0.85 * inch, y_firma, 3.45 * inch, y_firma)
+    pdf.line(ancho - 3.45 * inch, y_firma, ancho - 0.85 * inch, y_firma)
+
+    pdf.setFillColorRGB(0.098, 0.094, 0.094)
+    pdf.setFont("Helvetica-Bold", 8.2)
+    pdf.drawCentredString(2.15 * inch, y_firma - 0.14 * inch, "Firma del Cliente")
+    pdf.drawCentredString(ancho - 2.15 * inch, y_firma - 0.14 * inch, "Recibido por (Tekio Electronics)")
+
+    pdf.setFont("Helvetica", 7.6)
+    pdf.setFillColorRGB(0.4, 0.4, 0.4)
+    pdf.drawCentredString(2.15 * inch, y_firma - 0.27 * inch, cliente_nom[:44])
+    pdf.drawCentredString(ancho - 2.15 * inch, y_firma - 0.27 * inch, recibido_por[:44])
+
+    # Pie institucional discreto
+    pdf.setStrokeColorRGB(0.90, 0.91, 0.92)
+    pdf.setLineWidth(0.5)
+    pdf.line(margen_x, 0.42 * inch, ancho - margen_x, 0.42 * inch)
+    pdf.setFillColorRGB(0.45, 0.45, 0.45)
+    pdf.setFont("Helvetica", 7.1)
+    pdf.drawCentredString(
+        ancho / 2,
+        0.28 * inch,
+        "TEKIO ELECTRONICS 2024, C.A. · RIF: J-50637518-4 · Somos tu solución · Valencia, Edo. Carabobo · WhatsApp: +58 424-4152658",
+    )
 
     pdf.save()
     return buffer.getvalue()

@@ -1,17 +1,20 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Copy, FileDown, Loader2 } from "lucide-react";
+import { Check, Copy, FileDown, FileSpreadsheet, Loader2 } from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
 import {
   copiarTextoPortapapeles,
   formatearWhatsAppListaPrecios,
 } from "@/lib/whatsapp";
 import {
   descargarPdfApi,
+  esRolAdministrativo,
   solicitarApi,
 } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 import type {
+  AsesoraContactoOption,
   ListaPreciosRespuesta,
   TipoPrecioLista,
 } from "@/tipos/operaciones";
@@ -25,10 +28,16 @@ export default function BarraListaPrecios({
   sucursalInicialId = "",
   categoria = "",
 }: BarraListaPreciosProps) {
+  const { usuario } = usarSesion();
+  const esAdmin = Boolean(usuario && esRolAdministrativo(usuario.rol));
+
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [sucursalId, setSucursalId] = useState(sucursalInicialId);
+  const [asesoras, setAsesoras] = useState<AsesoraContactoOption[]>([]);
+  const [asesoraId, setAsesoraId] = useState("");
   const [tipoPrecio, setTipoPrecio] = useState<TipoPrecioLista>("PROMO");
   const [descargandoPdf, setDescargandoPdf] = useState(false);
+  const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [copiandoWa, setCopiandoWa] = useState(false);
   const [copiadoOk, setCopiadoOk] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -40,6 +49,13 @@ export default function BarraListaPrecios({
   }, []);
 
   useEffect(() => {
+    if (!esAdmin) return;
+    solicitarApi<ListaPreciosRespuesta>("/api/catalogo/lista-precios?tipo_precio=PROMO")
+      .then((res) => setAsesoras(res.asesoras_disponibles || []))
+      .catch(() => {});
+  }, [esAdmin]);
+
+  useEffect(() => {
     setSucursalId(sucursalInicialId);
   }, [sucursalInicialId]);
 
@@ -48,7 +64,26 @@ export default function BarraListaPrecios({
     params.set("tipo_precio", tipoPrecio);
     if (sucursalId) params.set("sucursal_id", sucursalId);
     if (categoria.trim()) params.set("categoria", categoria.trim());
+    if (esAdmin && asesoraId) params.set("asesora_id", asesoraId);
     return `?${params.toString()}`;
+  };
+
+  const descargarExcel = async () => {
+    setDescargandoExcel(true);
+    setErrorMsg(null);
+    try {
+      const sufijo = tipoPrecio === "REGULAR" ? "Regular" : "Promo";
+      await descargarPdfApi(
+        `/api/catalogo/lista-precios-excel${construirQuery()}`,
+        `Lista_Precios_Tekio_${sufijo}.xlsx`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Error al descargar el Excel."
+      );
+    } finally {
+      setDescargandoExcel(false);
+    }
   };
 
   const descargarPdf = async () => {
@@ -148,18 +183,48 @@ export default function BarraListaPrecios({
           ))}
         </select>
 
+        {esAdmin && asesoras.length > 0 && (
+          <select
+            value={asesoraId}
+            onChange={(e) => setAsesoraId(e.target.value)}
+            className="rounded-xl border border-neutral-200 bg-white/90 px-3 py-2 text-xs font-medium text-tekio-carbon focus:outline-none focus:ring-2 focus:ring-tekio-naranja/40"
+            aria-label="Asesora de contacto"
+          >
+            <option value="">Asesora: Todas / Sede</option>
+            {asesoras.map((a) => (
+              <option key={a.id} value={String(a.id)}>
+                {a.nombre} ({a.telefono})
+              </option>
+            ))}
+          </select>
+        )}
+
         <button
           type="button"
           onClick={descargarPdf}
           disabled={descargandoPdf}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-tekio-naranja hover:bg-tekio-naranja-hover text-white px-3.5 py-2 text-xs font-semibold transition-colors disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-tekio-naranja hover:bg-tekio-naranja-hover text-white px-3.5 py-2 text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
         >
           {descargandoPdf ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
             <FileDown className="w-3.5 h-3.5" />
           )}
-          Descargar Lista de Precios
+          PDF
+        </button>
+
+        <button
+          type="button"
+          onClick={descargarExcel}
+          disabled={descargandoExcel}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-[#191818] px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+        >
+          {descargandoExcel ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85A28]" />
+          ) : (
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[#E85A28]" />
+          )}
+          Excel (.xlsx)
         </button>
 
         <button

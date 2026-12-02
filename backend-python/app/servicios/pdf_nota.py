@@ -356,6 +356,15 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
             )
             y -= 10
 
+    # N° de Orden Cashea si la venta incluye financiamiento Cashea
+    orden_cashea = (getattr(venta, "cashea_numero_orden", "") or "").strip()
+    if orden_cashea:
+        pdf.setFont("Helvetica-Bold", 8.2)
+        pdf.setFillColorRGB(0.91, 0.35, 0.16)  # #E85A28
+        pdf.drawString(0.60 * inch, y, f"N° de Orden Cashea: {orden_cashea}")
+        pdf.setFillColorRGB(0.098, 0.094, 0.094)
+        y -= 11
+
     # Constancia visible si el equipo fue entregado SIN cargador
     if bool(getattr(venta, "sin_cargador", False)):
         motivo_sc = (getattr(venta, "motivo_sin_cargador", "") or "").strip()

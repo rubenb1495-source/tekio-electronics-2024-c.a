@@ -15,6 +15,7 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 import { construirUrlWhatsApp } from "@/lib/whatsapp";
+import { usarSesion } from "@/contexto/SesionContexto";
 import type { Sucursal } from "@/tipos/dominio";
 
 interface RecepcionItem {
@@ -46,6 +47,7 @@ interface UsuarioOperativo {
 }
 
 export default function PaginaRecepcionTaller() {
+  const { usuario } = usarSesion();
   const [recepciones, setRecepciones] = useState<RecepcionItem[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [tecnicos, setTecnicos] = useState<UsuarioOperativo[]>([]);
@@ -83,14 +85,19 @@ export default function PaginaRecepcionTaller() {
       setSucursales(rSuc);
       setTecnicos(rUsr.filter((u) => u.rol === "TECNICO"));
       if (rSuc.length > 0 && !sucursalId) {
-        setSucursalId(String(rSuc[0].id));
+        const sucUsuario = usuario?.sucursal?.id;
+        const predeterminada =
+          sucUsuario && rSuc.some((s) => s.id === sucUsuario)
+            ? sucUsuario
+            : rSuc[0].id;
+        setSucursalId(String(predeterminada));
       }
     } catch (err) {
       setError(extraerMensajeError(err, "No se pudieron cargar las recepciones."));
     } finally {
       setCargando(false);
     }
-  }, [sucursalId]);
+  }, [sucursalId, usuario?.sucursal?.id]);
 
   useEffect(() => {
     void cargarDatos();

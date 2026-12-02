@@ -5,6 +5,7 @@ export interface InstrumentoFinanciero {
   tipo_precio: "PROMO" | "REGULAR";
   requiere_verificacion: boolean;
   liquida_en_bs: boolean;
+  es_liquido?: boolean;
   activo?: boolean;
 }
 
@@ -362,6 +363,7 @@ export interface DesgloseInstrumentoCaja {
   instrumento_id: number;
   instrumento: string;
   moneda: "USD" | "USDT" | "BS" | string;
+  es_liquido?: boolean;
   ingresos_origen: number;
   egresos_origen: number;
   neto_origen: number;
@@ -387,9 +389,21 @@ export interface PreviewCierreCaja {
   tasas_dia?: TasasDiaCierre | null;
   inventario?: InventarioCierre | null;
   taller?: TallerCierre | null;
+  recepcion_administracion?: {
+    recibido: boolean;
+    recibido_por?: string;
+    recibido_en?: string;
+    monto_usd?: number;
+    origen?: string;
+    destino?: string;
+    referencia?: string;
+    observaciones?: string;
+  } | null;
   cantidad_ventas: number;
   cantidad_anulaciones: number;
   total_ventas_usd: number;
+  total_ventas_regular_usd?: number;
+  cantidad_ventas_regular?: number;
   total_ingresos_usd: number;
   total_ingresos_bs: number;
   total_egresos_usd: number;
@@ -411,9 +425,21 @@ export interface CierreCajaResumen {
   tasas_dia?: TasasDiaCierre | null;
   inventario?: InventarioCierre | null;
   taller?: TallerCierre | null;
+  recepcion_administracion?: {
+    recibido: boolean;
+    recibido_por?: string;
+    recibido_en?: string;
+    monto_usd?: number;
+    origen?: string;
+    destino?: string;
+    referencia?: string;
+    observaciones?: string;
+  } | null;
   cantidad_ventas: number;
   cantidad_anulaciones: number;
   total_ventas_usd: number;
+  total_ventas_regular_usd?: number;
+  cantidad_ventas_regular?: number;
   total_ingresos_usd: number;
   total_ingresos_bs: number;
   total_egresos_usd: number;

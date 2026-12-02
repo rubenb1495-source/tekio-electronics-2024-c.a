@@ -404,9 +404,29 @@ export function formatearWhatsAppListaPrecios(
 
   lineas.push(
     "",
-    "🛡️ _Todos nuestros equipos incluyen 180 días de garantía Tekio Electronics._",
-    "📲 WhatsApp: +58 424-4152658 · Valencia, Edo. Carabobo"
+    "────────────────────────",
+    "ℹ️ *CONDICIONES DE NUESTROS EQUIPOS:*",
+    "• Equipos *Refurbished (usados certificados)* en excelente estado.",
+    "• *6 meses de garantía*.",
+    "• Batería con *aval mínimo de duración de 2 horas*.",
+    "────────────────────────"
   );
+
+  const contacto = lista.contacto_asesora;
+  if (contacto && contacto.multiples && contacto.multiples.length > 1) {
+    lineas.push("📲 *Asesoría y Pedidos:*");
+    for (const m of contacto.multiples) {
+      lineas.push(`• ${m.nombre} (${m.sucursal}): ${m.telefono}`);
+    }
+  } else if (contacto && contacto.nombre && contacto.telefono) {
+    lineas.push(
+      `📲 *Asesoría y Pedidos:* ${contacto.nombre} · ${contacto.telefono}`
+    );
+  } else if (contacto && contacto.etiqueta) {
+    lineas.push(`📲 *Asesoría y Pedidos:* ${contacto.etiqueta}`);
+  } else {
+    lineas.push("📲 *Asesoría y Pedidos:* Ventas Tekio · 0412-5284961");
+  }
   return lineas.join("\n");
 }
 
@@ -648,7 +668,15 @@ export function formatearWhatsAppCierreCaja(cierre: CierreCajaResumen): string {
   lineas.push(
     "",
     `🧾 Ventas emitidas: *${cierre.cantidad_ventas}* (Anulaciones/Dev.: ${cierre.cantidad_anulaciones})`,
-    `💵 Total Ventas Promo: *${formatearUsd(cierre.total_ventas_usd)}*`,
+    `💵 Total Ventas Promo: *${formatearUsd(cierre.total_ventas_usd)}*`
+  );
+  if (cierre.total_ventas_regular_usd && cierre.total_ventas_regular_usd > 0) {
+    const nReg = cierre.cantidad_ventas_regular || 0;
+    lineas.push(
+      `🏷️ Ventas a Precio Regular (${nReg} venta${nReg === 1 ? "" : "s"}): *${formatearUsd(cierre.total_ventas_regular_usd)}* (Precio Regular)`
+    );
+  }
+  lineas.push(
     `📥 Ingresos: *${formatearUsd(cierre.total_ingresos_usd)} USD* / ${formatearBs(cierre.total_ingresos_bs)}`,
     `🟣 Cashea Financiado: *${formatearUsd(cierre.total_cashea_usd)} USD*`,
     `📤 Egresos del día: *${formatearUsd(cierre.total_egresos_usd)} USD* / ${formatearBs(cierre.total_egresos_bs)}`,

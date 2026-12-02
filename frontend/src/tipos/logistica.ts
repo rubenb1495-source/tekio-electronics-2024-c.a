@@ -6,13 +6,15 @@ export type OrigenCompra =
   | "INVENTARIO_EXISTENTE"
   | "PARTE_DE_PAGO";
 
-export type EstadoCompra = "PENDIENTE" | "RECIBIDA_PARCIAL" | "RECIBIDA";
+export type EstadoCompra = "EN_TRANSITO" | "PENDIENTE" | "RECIBIDA_PARCIAL" | "RECIBIDA";
 export type ModalidadGuia = "AEREO" | "MARITIMO";
 export type EstadoGuia = "EN_TRANSITO" | "RECIBIDA";
 export type EstadoEquipo =
   | "EN_TRANSITO"
+  | "EN_REVISION"
   | "POR_PREPARAR"
   | "EN_PREPARACION"
+  | "POR_INCIDENCIA"
   | "LISTO"
   | "HOSPITAL"
   | "RESERVADO"
@@ -57,7 +59,11 @@ export interface CompraResumen {
   total_componentes: number;
   monto_mercancia_usd?: number;
   envio_usd?: number;
+  aduana_usd?: number;
+  gastos_envio_venezuela_usd?: number;
   otros_gastos_usd?: number;
+  subtotal_miami_usd?: number;
+  saldo_pendiente_usd?: number;
 }
 
 export interface ComprasPaginadas {

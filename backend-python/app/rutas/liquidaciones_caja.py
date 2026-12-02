@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -52,6 +53,7 @@ from app.rutas.tasas import obtener_fecha_hoy
 from app.rutas.ventas import generar_correlativo_corto, redondear_usd, verificar_mes_abierto
 from app.core.permisos import Permiso, require_permiso, validar_sucursal_permitida
 from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, requerir_roles
+from app.utils.tesoreria import es_instrumento_no_liquido, validar_instrumento_liquido
 from app.servicios.auditoria_service import registrar_auditoria
 from app.servicios.pdf_documentos import (
     generar_pdf_cierre_caja,
@@ -256,6 +258,8 @@ def crear_liquidacion_comisiones(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Instrumento financiero no encontrado.",
         )
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(instrumento, "el pago de liquidación de comisiones")
 
     f_ini, f_fin = datos.fecha_inicio, datos.fecha_fin
     if f_ini > f_fin:
@@ -454,7 +458,10 @@ def _calcular_preview_cierre_caja(
 
     q_ventas = (
         bd.query(Venta)
-        .options(joinedload(Venta.asesor))
+        .options(
+            joinedload(Venta.asesor),
+            joinedload(Venta.pagos).joinedload(Pago.instrumento),
+        )
         .filter(Venta.fecha == fecha_op)
     )
     if sucursal_id is not None:
@@ -468,6 +475,35 @@ def _calcular_preview_cierre_caja(
         v for v in ventas_dia if v.estado in (EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value)
     ]
     total_ventas_usd = sum((v.total_promo_usd for v in ventas_activas), Decimal("0"))
+
+    # Detectar ventas vendidas a Precio Regular (pagos en Bs, Cashea o instrumentos REGULAR)
+    total_ventas_regular_usd = Decimal("0")
+    cantidad_ventas_regular = 0
+    for v in ventas_activas:
+        pagos_ing = [
+            p
+            for p in (v.pagos or [])
+            if not p.anulado and p.tipo_movimiento == TipoMovimientoPago.INGRESO.value
+        ]
+        es_venta_regular = any(
+            (
+                p.instrumento is not None
+                and (
+                    (p.instrumento.tipo_precio or "").upper() == "REGULAR"
+                    or p.instrumento.moneda == MonedaInstrumento.BS.value
+                    or "cashea" in (p.instrumento.nombre or "").lower()
+                )
+            )
+            or (
+                p.cubre_promo_usd is not None
+                and p.cubre_promo_usd > Decimal("0")
+                and p.usd_nominal > p.cubre_promo_usd
+            )
+            for p in pagos_ing
+        )
+        if es_venta_regular:
+            cantidad_ventas_regular += 1
+            total_ventas_regular_usd += Decimal(str(v.total_regular_usd or 0))
 
     # Desglose de ventas activas por asesor
     por_asesor: dict[str, dict[str, Any]] = {}
@@ -496,21 +532,29 @@ def _calcular_preview_cierre_caja(
         for a in sorted(por_asesor.values(), key=lambda x: (-x["total_promo_usd"], x["asesor"]))
     ]
 
-    # Movimientos financieros operativos del día
-    # Excluye automáticamente egresos de tipo LIQUIDACION_COMISION para no distorsionar el cuadre diario
+    # Movimientos financieros operativos del día:
+    # - Excluye siempre saldos iniciales de apertura (APERTURA), liquidaciones de comisiones
+    #   y traslados internos hacia Administración (TRASLADO_CAJA_ADMIN).
+    # - En el cierre individual de una tienda (sucursal_id != None), solo incluye movimientos
+    #   de ventas/abonos/vueltos pertenecientes a esa tienda específica.
+    tipos_excluidos_cierre = (
+        TipoDocumentoPago.LIQUIDACION_COMISION.value,
+        "APERTURA",
+        "TRASLADO_CAJA_ADMIN",
+    )
     q_pagos = (
         bd.query(Pago)
         .options(joinedload(Pago.instrumento), joinedload(Pago.venta))
         .filter(
             Pago.fecha == fecha_op,
             Pago.anulado.is_(False),
-            Pago.tipo_documento != TipoDocumentoPago.LIQUIDACION_COMISION.value,
+            Pago.tipo_documento.notin_(tipos_excluidos_cierre),
         )
     )
     pagos_dia = q_pagos.all()
     if sucursal_id is not None:
         pagos_dia = [
-            p for p in pagos_dia if (p.venta is None or p.venta.sucursal_id == sucursal_id)
+            p for p in pagos_dia if p.venta is not None and p.venta.sucursal_id == sucursal_id
         ]
 
     total_ingresos_usd = Decimal("0")
@@ -527,14 +571,21 @@ def _calcular_preview_cierre_caja(
         inst_id = inst.id if inst else 0
         inst_nom = inst.nombre if inst else "Otro instrumento"
         mon = p.moneda
-        es_cashea = "cashea" in inst_nom.lower()
-        es_efectivo_usd = ("efectivo" in inst_nom.lower() or "caja" in inst_nom.lower()) and mon == MonedaInstrumento.USD.value
+        es_no_liquido = es_instrumento_no_liquido(inst) if inst is not None else False
+        inst_tipo = (getattr(inst, "tipo_instrumento", None) or "").upper() if inst is not None else ""
+        es_cashea = es_no_liquido and (inst_tipo == "CASHEA" or "cashea" in inst_nom.lower())
+        es_efectivo_usd = (
+            not es_no_liquido
+            and ("efectivo" in inst_nom.lower() or "caja" in inst_nom.lower())
+            and mon == MonedaInstrumento.USD.value
+        )
 
         if inst_id not in por_inst:
             por_inst[inst_id] = {
                 "instrumento_id": inst_id,
                 "instrumento": inst_nom,
                 "moneda": mon,
+                "es_liquido": not es_no_liquido,
                 "ingresos_origen": Decimal("0"),
                 "egresos_origen": Decimal("0"),
                 "ingresos_usd": Decimal("0"),
@@ -548,17 +599,18 @@ def _calcular_preview_cierre_caja(
         if p.tipo_movimiento == TipoMovimientoPago.EGRESO.value:
             entry["egresos_origen"] += p.monto_moneda_origen
             entry["egresos_usd"] += p.usd_nominal
-            if mon == MonedaInstrumento.BS.value:
-                total_egresos_bs += p.monto_moneda_origen
-            total_egresos_usd += p.usd_nominal
-            if es_efectivo_usd:
-                efectivo_esperado_usd -= p.usd_nominal
+            if not es_no_liquido:
+                if mon == MonedaInstrumento.BS.value:
+                    total_egresos_bs += p.monto_moneda_origen
+                total_egresos_usd += p.usd_nominal
+                if es_efectivo_usd:
+                    efectivo_esperado_usd -= p.usd_nominal
         else:
             entry["ingresos_origen"] += p.monto_moneda_origen
             entry["ingresos_usd"] += p.usd_nominal
             if es_cashea:
                 total_cashea_usd += p.usd_nominal
-            else:
+            elif not es_no_liquido:
                 if mon == MonedaInstrumento.BS.value:
                     total_ingresos_bs += p.monto_moneda_origen
                 total_ingresos_usd += p.usd_nominal
@@ -570,6 +622,7 @@ def _calcular_preview_cierre_caja(
             "instrumento_id": d["instrumento_id"],
             "instrumento": d["instrumento"],
             "moneda": d["moneda"],
+            "es_liquido": d["es_liquido"],
             "ingresos_origen": redondear_usd(d["ingresos_origen"]),
             "egresos_origen": redondear_usd(d["egresos_origen"]),
             "neto_origen": redondear_usd(d["ingresos_origen"] - d["egresos_origen"]),
@@ -699,6 +752,8 @@ def _calcular_preview_cierre_caja(
         "cantidad_ventas": len(ventas_activas),
         "cantidad_anulaciones": len(anulaciones),
         "total_ventas_usd": redondear_usd(total_ventas_usd),
+        "total_ventas_regular_usd": redondear_usd(total_ventas_regular_usd),
+        "cantidad_ventas_regular": cantidad_ventas_regular,
         "total_ingresos_usd": redondear_usd(total_ingresos_usd),
         "total_ingresos_bs": redondear_usd(total_ingresos_bs),
         "total_egresos_usd": redondear_usd(total_egresos_usd),
@@ -734,9 +789,12 @@ def _serializar_cierre_caja(cierre: CierreCaja) -> dict[str, Any]:
         "tasas_dia": resumen_op.get("tasas_dia"),
         "inventario": resumen_op.get("inventario"),
         "taller": resumen_op.get("taller"),
+        "recepcion_administracion": resumen_op.get("recepcion_administracion"),
         "cantidad_ventas": cierre.cantidad_ventas,
         "cantidad_anulaciones": cierre.cantidad_anulaciones,
         "total_ventas_usd": redondear_usd(cierre.total_ventas_usd),
+        "total_ventas_regular_usd": float(resumen_op.get("total_ventas_regular_usd", 0.0) or 0.0),
+        "cantidad_ventas_regular": int(resumen_op.get("cantidad_ventas_regular", 0) or 0),
         "total_ingresos_usd": redondear_usd(cierre.total_ingresos_usd),
         "total_ingresos_bs": redondear_usd(cierre.total_ingresos_bs),
         "total_egresos_usd": redondear_usd(cierre.total_egresos_usd),
@@ -827,6 +885,8 @@ def guardar_cierre_caja(
                 "tasas_dia": preview.get("tasas_dia"),
                 "inventario": preview.get("inventario"),
                 "taller": preview.get("taller"),
+                "total_ventas_regular_usd": preview.get("total_ventas_regular_usd", 0.0),
+                "cantidad_ventas_regular": preview.get("cantidad_ventas_regular", 0),
             },
             ensure_ascii=False,
         ),
@@ -845,6 +905,209 @@ def guardar_cierre_caja(
         .first()
     )
     return _serializar_cierre_caja(cierre_completo)
+
+
+class RecibirCajaCierreEntrada(BaseModel):
+    monto_usd: Decimal | None = Field(default=None, ge=0)
+    instrumento_origen_id: int | None = None
+    instrumento_destino_id: int | None = None
+    observaciones: str = Field(default="", max_length=500)
+
+
+@enrutador.post("/cierre-caja/{cierre_id}/recibir-administracion")
+def recibir_caja_cierre_en_administracion(
+    cierre_id: int,
+    datos: RecibirCajaCierreEntrada | None = None,
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Confirma en Administración la recepción física del efectivo de un cierre diario
+    de tienda y transfiere automáticamente el monto desde la caja de esa sucursal
+    hacia la caja principal de Administración (sin alterar el Balance General).
+    """
+    from datetime import datetime, timezone
+    from app.servicios.auditoria_service import registrar_auditoria
+
+    datos_in = datos or RecibirCajaCierreEntrada()
+    cierre = (
+        bd.query(CierreCaja)
+        .options(joinedload(CierreCaja.sucursal), joinedload(CierreCaja.usuario))
+        .filter(CierreCaja.id == cierre_id)
+        .first()
+    )
+    if cierre is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cierre de caja no encontrado.",
+        )
+    if cierre.sucursal_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Solo se puede recibir en Administración un cierre individual de tienda.",
+        )
+
+    try:
+        resumen_op = json.loads(getattr(cierre, "resumen_operativo_json", "{}") or "{}")
+    except Exception:
+        resumen_op = {}
+    if (resumen_op.get("recepcion_administracion") or {}).get("recibido"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="La caja de este cierre diario ya fue recibida en Administración.",
+        )
+
+    monto = (
+        datos_in.monto_usd
+        if datos_in.monto_usd is not None
+        else Decimal(str(cierre.efectivo_declarado_usd or 0))
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    insts_usd = (
+        bd.query(InstrumentoFinanciero)
+        .filter(
+            InstrumentoFinanciero.activo.is_(True),
+            InstrumentoFinanciero.moneda == MonedaInstrumento.USD.value,
+        )
+        .order_by(InstrumentoFinanciero.id.asc())
+        .all()
+    )
+
+    inst_origen = None
+    if datos_in.instrumento_origen_id:
+        inst_origen = next((i for i in insts_usd if i.id == datos_in.instrumento_origen_id), None)
+    if inst_origen is None:
+        # Priorizar Efectivo divisas asignado a la sucursal del cierre (evitando Caja Chica)
+        inst_origen = next(
+            (
+                i
+                for i in insts_usd
+                if i.sucursal_id == cierre.sucursal_id
+                and "caja chica" not in i.nombre.lower()
+                and "efectivo" in i.nombre.lower()
+            ),
+            None,
+        )
+    if inst_origen is None:
+        inst_origen = next(
+            (i for i in insts_usd if i.sucursal_id == cierre.sucursal_id),
+            None,
+        )
+    if inst_origen is None:
+        inst_origen = next(
+            (i for i in insts_usd if "efectivo" in i.nombre.lower()),
+            insts_usd[0] if insts_usd else None,
+        )
+
+    inst_destino = None
+    if datos_in.instrumento_destino_id:
+        inst_destino = next((i for i in insts_usd if i.id == datos_in.instrumento_destino_id), None)
+    if inst_destino is None:
+        inst_destino = next(
+            (
+                i
+                for i in insts_usd
+                if i.sucursal_id is None
+                and "efectivo" in i.nombre.lower()
+                and "admin" in i.nombre.lower()
+            ),
+            None,
+        )
+    if inst_destino is None:
+        inst_destino = next(
+            (
+                i
+                for i in insts_usd
+                if i.sucursal_id is None
+                and "efectivo" in i.nombre.lower()
+                and (inst_origen is None or i.id != inst_origen.id)
+            ),
+            None,
+        )
+    if inst_destino is None:
+        inst_destino = next(
+            (i for i in insts_usd if inst_origen is None or i.id != inst_origen.id),
+            inst_origen,
+        )
+
+    hoy = obtener_fecha_hoy()
+    tasa = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= hoy)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
+    tasa_bcv = tasa.tasa_bcv if tasa and tasa.tasa_bcv else Decimal("1")
+    tasa_usdt = tasa.tasa_usdt if tasa and tasa.tasa_usdt else tasa_bcv
+    ref = f"REC-CIERRE-{cierre.id}"
+    suc_nombre = cierre.sucursal.nombre if cierre.sucursal else f"Sucursal #{cierre.sucursal_id}"
+
+    if monto > Decimal("0.00") and inst_origen is not None and inst_destino is not None and inst_origen.id != inst_destino.id:
+        bd.add(
+            Pago(
+                venta_id=None,
+                instrumento_id=inst_origen.id,
+                fecha=hoy,
+                tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+                tipo_documento="TRASLADO_CAJA_ADMIN",
+                monto_moneda_origen=monto,
+                moneda=inst_origen.moneda,
+                tasa_bcv_dia=tasa_bcv,
+                tasa_usdt_dia=tasa_usdt,
+                usd_nominal=monto,
+                usd_real=monto,
+                cubre_promo_usd=Decimal("0.00"),
+                referencia=ref,
+                estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+                verificado_por_id=usuario_actual.id,
+                nota=f"Entrega caja cierre #{cierre.id} ({suc_nombre}) -> {inst_destino.nombre}",
+            )
+        )
+        bd.add(
+            Pago(
+                venta_id=None,
+                instrumento_id=inst_destino.id,
+                fecha=hoy,
+                tipo_movimiento=TipoMovimientoPago.INGRESO.value,
+                tipo_documento="TRASLADO_CAJA_ADMIN",
+                monto_moneda_origen=monto,
+                moneda=inst_destino.moneda,
+                tasa_bcv_dia=tasa_bcv,
+                tasa_usdt_dia=tasa_usdt,
+                usd_nominal=monto,
+                usd_real=monto,
+                cubre_promo_usd=Decimal("0.00"),
+                referencia=ref,
+                estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+                verificado_por_id=usuario_actual.id,
+                nota=f"Recepción caja cierre #{cierre.id} desde {inst_origen.nombre} ({suc_nombre})",
+            )
+        )
+
+    resumen_op["recepcion_administracion"] = {
+        "recibido": True,
+        "recibido_por": usuario_actual.nombre,
+        "recibido_en": datetime.now(timezone.utc).isoformat(),
+        "monto_usd": float(monto),
+        "origen": inst_origen.nombre if inst_origen else "",
+        "destino": inst_destino.nombre if inst_destino else "",
+        "referencia": ref,
+        "observaciones": datos_in.observaciones.strip(),
+    }
+    cierre.resumen_operativo_json = json.dumps(resumen_op, ensure_ascii=False)
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "CIERRE_CAJA",
+        "RECIBIR_CAJA_ADMIN",
+        ref,
+        {"recibido": False},
+        resumen_op["recepcion_administracion"],
+    )
+    bd.commit()
+    bd.refresh(cierre)
+    return _serializar_cierre_caja(cierre)
 
 
 @enrutador.get("/cierre-caja/{cierre_id}/pdf")
@@ -940,10 +1203,14 @@ def obtener_tablero_saldos_cierre(
     total_tienda_usd = Decimal("0.00")
     total_admin_usd = Decimal("0.00")
 
+    tiene_cajas_con_sucursal = any(i.sucursal_id is not None for i in instrumentos_activos)
+
+    from app.utils.tesoreria import es_instrumento_no_liquido
+
     for inst in instrumentos_activos:
-        nom_l = inst.nombre.lower()
-        if "cashea" in nom_l or "parte de pago" in nom_l or "cuenta por cobrar" in nom_l:
+        if es_instrumento_no_liquido(inst):
             continue
+        nom_l = inst.nombre.lower()
         saldo_orig = saldos_por_inst.get(inst.id, Decimal("0.00"))
         equiv_usd = (
             (saldo_orig / tasa_conv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -954,15 +1221,27 @@ def obtener_tablero_saldos_cierre(
             "id": inst.id,
             "nombre": inst.nombre,
             "moneda": inst.moneda,
+            "sucursal_id": inst.sucursal_id,
             "saldo_moneda_origen": redondear_usd(saldo_orig),
             "saldo_usd": redondear_usd(equiv_usd),
         }
-        if any(k in nom_l for k in canales_tienda_kw):
-            saldos_tienda_inst.append(fila)
-            total_tienda_usd += equiv_usd
+
+        if tiene_cajas_con_sucursal:
+            # Aislamiento estricto por sucursal: cada tienda solo ve sus propias cajas
+            if inst.sucursal_id is not None:
+                if suc_efectiva is None or inst.sucursal_id == suc_efectiva:
+                    saldos_tienda_inst.append(fila)
+                    total_tienda_usd += equiv_usd
+            else:
+                saldos_admin_inst.append(fila)
+                total_admin_usd += equiv_usd
         else:
-            saldos_admin_inst.append(fila)
-            total_admin_usd += equiv_usd
+            if any(k in nom_l for k in canales_tienda_kw):
+                saldos_tienda_inst.append(fila)
+                total_tienda_usd += equiv_usd
+            else:
+                saldos_admin_inst.append(fila)
+                total_admin_usd += equiv_usd
 
     salida: dict[str, Any] = {
         "fecha": fecha_op.isoformat(),

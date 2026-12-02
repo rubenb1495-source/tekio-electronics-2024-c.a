@@ -274,15 +274,40 @@ def _calcular_alertas_internas(bd: Session, hoy: date) -> dict[str, Any]:
             }
         )
 
+    # 6. Alertas de Taller: Requisiciones de repuestos ya RECIBIDOS en almacén (casados por Serial)
+    from app.modelos_logistica import RequisicionRepuesto
+
+    reqs_recibidas = (
+        bd.query(RequisicionRepuesto)
+        .filter(RequisicionRepuesto.estado == "RECIBIDO")
+        .order_by(RequisicionRepuesto.fecha_actualizacion.desc())
+        .limit(30)
+        .all()
+    )
+    alertas_repuestos_recibidos = [
+        {
+            "requisicion_id": r.id,
+            "codigo": r.codigo,
+            "serial_equipo": r.serial_equipo,
+            "marca_modelo": r.marca_modelo,
+            "repuesto_solicitado": r.repuesto_solicitado,
+            "prioridad": r.prioridad,
+            "mensaje": f"Repuesto disponible en almacén para Serial {r.serial_equipo}: {r.repuesto_solicitado} ({r.codigo}).",
+        }
+        for r in reqs_recibidas
+    ]
+
     return {
         "fecha_corte": hoy.isoformat(),
-        "total_alertas": len(stock_bajo) + len(cxp_alertas),
+        "total_alertas": len(stock_bajo) + len(cxp_alertas) + len(alertas_repuestos_recibidos),
         "total_stock_bajo": len(stock_bajo),
         "total_cxp": len(cxp_alertas),
         "total_seguridad": len(alertas_seguridad),
+        "total_repuestos_recibidos": len(alertas_repuestos_recibidos),
         "stock_bajo": stock_bajo,
         "cxp_por_vencer": cxp_alertas,
         "alertas_seguridad": alertas_seguridad,
+        "alertas_repuestos_recibidos": alertas_repuestos_recibidos,
     }
 
 
@@ -310,13 +335,19 @@ def obtener_resumen_direccion(
     tasa_bcv, tasa_usdt, recargo_pct = _obtener_tasas_vigentes(bd, hoy)
     tasa_conv_bs = tasa_usdt if tasa_usdt > 0 else tasa_bcv
 
-    # 1. Cajas y Bancos en vivo
-    instrumentos = (
-        bd.query(InstrumentoFinanciero)
-        .filter(InstrumentoFinanciero.activo.is_(True))
-        .order_by(InstrumentoFinanciero.id.asc())
-        .all()
-    )
+    # 1. Cajas y Bancos en vivo (solo instrumentos líquidos; excluye Cashea/CxC/parte de pago)
+    from app.utils.tesoreria import es_instrumento_no_liquido
+
+    instrumentos = [
+        i
+        for i in (
+            bd.query(InstrumentoFinanciero)
+            .filter(InstrumentoFinanciero.activo.is_(True))
+            .order_by(InstrumentoFinanciero.id.asc())
+            .all()
+        )
+        if not es_instrumento_no_liquido(i)
+    ]
     pagos_activos = (
         bd.query(Pago)
         .filter(Pago.anulado.is_(False))
@@ -628,20 +659,10 @@ def registrar_movimiento_tesoreria(
             detail="Instrumento financiero de origen o destino no encontrado.",
         )
 
-    no_liquidos = {
-        "cashea · financiado",
-        "equipo como parte de pago",
-        "cuenta por cobrar",
-    }
-    for etiqueta, inst_chk in (("origen", inst_orig), ("destino", inst_dest)):
-        if inst_chk.nombre.strip().lower() in no_liquidos:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    f"El instrumento de {etiqueta} '{inst_chk.nombre}' no es un instrumento líquido "
-                    "y no puede usarse en transferencias ni cambios de divisas."
-                ),
-            )
+    from app.utils.tesoreria import validar_instrumento_liquido
+
+    validar_instrumento_liquido(inst_orig, "transferencias o cambios de divisas (origen)")
+    validar_instrumento_liquido(inst_dest, "transferencias o cambios de divisas (destino)")
 
     fecha_op = datos.fecha or obtener_fecha_hoy()
     tasa_bcv, tasa_usdt, _ = _obtener_tasas_vigentes(bd, fecha_op)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import calendar
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import Field
@@ -52,6 +52,7 @@ from app.servicios.estados_financieros_export import (
     generar_xlsx_balance_general,
     generar_xlsx_pl_escalonado,
 )
+from app.utils.tesoreria import es_instrumento_no_liquido, validar_instrumento_liquido
 
 
 enrutador = APIRouter(prefix="/api/finanzas", tags=["Motor Contable, Préstamos y Estados Financieros"])
@@ -64,7 +65,8 @@ enrutador = APIRouter(prefix="/api/finanzas", tags=["Motor Contable, Préstamos 
 class PrestamoCrearEntrada(BaseModel):
     acreedor: str = Field(min_length=2, max_length=160)
     monto_principal_usd: Decimal = Field(gt=0)
-    tasa_interes_anual_pct: Decimal = Field(default=Decimal("0"), ge=0, le=200)
+    tasa_interes_mensual_pct: Decimal | None = Field(default=None, ge=0, le=100)
+    tasa_interes_anual_pct: Decimal = Field(default=Decimal("0"), ge=0, le=1200)
     plazo_meses: int = Field(ge=1, le=120)
     fecha_inicio: date | None = None
     instrumento_desembolso_id: int | None = None
@@ -75,6 +77,8 @@ class PrestamoCuotaPagarEntrada(BaseModel):
     instrumento_id: int
     fecha_pago: date | None = None
     referencia_pago: str = Field(default="", max_length=120)
+    modalidad_pago: Literal["CUOTA_COMPLETA", "SOLO_INTERES", "ABONO_CAPITAL"] = "CUOTA_COMPLETA"
+    monto_capital_usd: Decimal | None = Field(default=None, ge=0)
 
 
 def _sumar_meses(fecha_base: date, meses: int) -> date:
@@ -255,6 +259,7 @@ def _serializar_prestamo(p: Prestamo) -> dict[str, Any]:
         "id": p.id,
         "acreedor": p.acreedor,
         "monto_principal_usd": redondear_usd(p.monto_principal_usd),
+        "tasa_interes_mensual_pct": round(float(p.tasa_interes_anual_pct) / 12.0, 4),
         "tasa_interes_anual_pct": float(p.tasa_interes_anual_pct),
         "plazo_meses": p.plazo_meses,
         "fecha_inicio": p.fecha_inicio.isoformat(),
@@ -331,11 +336,20 @@ def crear_prestamo(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Instrumento de desembolso no encontrado.",
             )
+        validar_instrumento_liquido(inst, contexto="desembolsar un préstamo")
+
+    tasa_anual_efectiva = (
+        (datos.tasa_interes_mensual_pct * Decimal("12")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if datos.tasa_interes_mensual_pct is not None
+        else datos.tasa_interes_anual_pct
+    )
 
     prestamo = Prestamo(
         acreedor=datos.acreedor.strip(),
         monto_principal_usd=datos.monto_principal_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-        tasa_interes_anual_pct=datos.tasa_interes_anual_pct,
+        tasa_interes_anual_pct=tasa_anual_efectiva,
         plazo_meses=datos.plazo_meses,
         fecha_inicio=fecha_ini,
         estado="ACTIVO",
@@ -451,7 +465,7 @@ def pagar_cuota_prestamo(
 ) -> dict[str, Any]:
     cuota = (
         bd.query(PrestamoCuota)
-        .options(joinedload(PrestamoCuota.prestamo))
+        .options(joinedload(PrestamoCuota.prestamo).joinedload(Prestamo.cuotas))
         .filter(
             PrestamoCuota.id == cuota_id,
             PrestamoCuota.prestamo_id == prestamo_id,
@@ -479,6 +493,76 @@ def pagar_cuota_prestamo(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Instrumento/banco no encontrado.",
         )
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(inst, "el pago de cuotas de préstamos")
+
+    prestamo = cuota.prestamo
+    capital_pagado_previo = sum(
+        (Decimal(str(c.capital_usd)) for c in prestamo.cuotas if c.estado == "PAGADA"),
+        Decimal("0.00"),
+    )
+    saldo_capital_actual = max(
+        Decimal("0.00"),
+        (Decimal(str(prestamo.monto_principal_usd)) - capital_pagado_previo).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        ),
+    )
+    interes_mes = Decimal(str(cuota.interes_usd)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    modalidad = datos.modalidad_pago
+
+    pendientes_futuras = sorted(
+        [c for c in prestamo.cuotas if c.estado == "PENDIENTE" and c.id != cuota.id],
+        key=lambda c: c.nro_cuota,
+    )
+    max_nro_cuota = max((c.nro_cuota for c in prestamo.cuotas), default=cuota.nro_cuota)
+
+    if modalidad == "SOLO_INTERES":
+        if interes_mes <= Decimal("0.00"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Esta cuota no tiene intereses por pagar; seleccione Cuota Programada o Abono a Capital.",
+            )
+        cuota.capital_usd = Decimal("0.00")
+        cuota.interes_usd = interes_mes
+        cuota.cuota_total_usd = interes_mes
+        nuevo_saldo = saldo_capital_actual
+        etiqueta_modalidad = "Solo intereses"
+    elif modalidad == "ABONO_CAPITAL":
+        if datos.monto_capital_usd is None or datos.monto_capital_usd <= Decimal("0.00"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Debe indicar un monto de abono a capital mayor a $0.00.",
+            )
+        abono_cap = datos.monto_capital_usd.quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if abono_cap > saldo_capital_actual:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"El abono a capital (${abono_cap:.2f}) excede el saldo "
+                    f"pendiente de capital (${saldo_capital_actual:.2f})."
+                ),
+            )
+        cuota.capital_usd = abono_cap
+        cuota.interes_usd = interes_mes
+        cuota.cuota_total_usd = (abono_cap + interes_mes).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        nuevo_saldo = (saldo_capital_actual - abono_cap).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        etiqueta_modalidad = "Abono a capital"
+    else:
+        nuevo_saldo = max(
+            Decimal("0.00"),
+            (saldo_capital_actual - Decimal(str(cuota.capital_usd))).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            ),
+        )
+        etiqueta_modalidad = "Cuota programada"
 
     fecha_pago = datos.fecha_pago or obtener_fecha_hoy()
     tasa_bcv, tasa_usdt = _tasa_bcv_usdt_corte(bd, fecha_pago)
@@ -505,7 +589,7 @@ def pagar_cuota_prestamo(
         referencia=ref,
         estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
         verificado_por_id=usuario_actual.id,
-        nota=f"Pago cuota #{cuota.nro_cuota} préstamo {cuota.prestamo.acreedor}",
+        nota=f"Pago cuota #{cuota.nro_cuota} ({etiqueta_modalidad}) préstamo {prestamo.acreedor}",
     )
     bd.add(pago)
     bd.flush()
@@ -516,6 +600,45 @@ def pagar_cuota_prestamo(
     cuota.instrumento_pago_id = inst.id
     cuota.referencia_pago = ref
 
+    # Recalcular cuotas futuras cuando la modalidad altera el capital programado
+    if modalidad in ("SOLO_INTERES", "ABONO_CAPITAL"):
+        if nuevo_saldo <= Decimal("0.00"):
+            for pf in pendientes_futuras:
+                bd.delete(pf)
+            prestamo.estado = "PAGADO"
+        elif pendientes_futuras:
+            tabla_nueva = _generar_tabla_amortizacion(
+                monto_principal=nuevo_saldo,
+                tasa_anual_pct=Decimal(str(prestamo.tasa_interes_anual_pct)),
+                plazo_meses=len(pendientes_futuras),
+                fecha_inicio=cuota.fecha_vencimiento,
+            )
+            for pf, fila in zip(pendientes_futuras, tabla_nueva):
+                pf.capital_usd = fila["capital_usd"]
+                pf.interes_usd = fila["interes_usd"]
+                pf.cuota_total_usd = fila["cuota_total_usd"]
+        else:
+            # Era la última cuota pendiente y queda saldo de capital: extender 1 mes
+            tabla_extra = _generar_tabla_amortizacion(
+                monto_principal=nuevo_saldo,
+                tasa_anual_pct=Decimal(str(prestamo.tasa_interes_anual_pct)),
+                plazo_meses=1,
+                fecha_inicio=cuota.fecha_vencimiento,
+            )
+            fila_extra = tabla_extra[0]
+            bd.add(
+                PrestamoCuota(
+                    prestamo_id=prestamo.id,
+                    nro_cuota=max_nro_cuota + 1,
+                    fecha_vencimiento=_sumar_meses(cuota.fecha_vencimiento, 1),
+                    capital_usd=fila_extra["capital_usd"],
+                    interes_usd=fila_extra["interes_usd"],
+                    cuota_total_usd=fila_extra["cuota_total_usd"],
+                    estado="PENDIENTE",
+                )
+            )
+            prestamo.plazo_meses = int(prestamo.plazo_meses) + 1
+
     # Asiento automático: Debe Préstamos por Pagar (capital) + Intereses Financieros (interés) / Haber Caja y Bancos
     lineas_pago: list[dict[str, Any]] = []
     if cuota.capital_usd > Decimal("0.00"):
@@ -523,7 +646,7 @@ def pagar_cuota_prestamo(
             {
                 "codigo_cuenta": "2.1.03",
                 "debe_usd": cuota.capital_usd,
-                "descripcion": f"Amortización capital cuota #{cuota.nro_cuota} ({cuota.prestamo.acreedor})",
+                "descripcion": f"Amortización capital cuota #{cuota.nro_cuota} ({prestamo.acreedor})",
             }
         )
     if cuota.interes_usd > Decimal("0.00"):
@@ -531,7 +654,7 @@ def pagar_cuota_prestamo(
             {
                 "codigo_cuenta": "6.3.01",
                 "debe_usd": cuota.interes_usd,
-                "descripcion": f"Intereses cuota #{cuota.nro_cuota} ({cuota.prestamo.acreedor})",
+                "descripcion": f"Intereses cuota #{cuota.nro_cuota} ({prestamo.acreedor})",
             }
         )
     lineas_pago.append(
@@ -547,11 +670,12 @@ def pagar_cuota_prestamo(
         referencia=ref,
         modulo_origen="PRESTAMOS_PAGO",
         entidad_id=cuota.id,
-        descripcion=f"Pago cuota #{cuota.nro_cuota} préstamo #{prestamo_id} ({cuota.prestamo.acreedor})",
+        descripcion=f"Pago cuota #{cuota.nro_cuota} ({etiqueta_modalidad}) préstamo #{prestamo_id} ({prestamo.acreedor})",
         lineas=lineas_pago,
         creado_por_id=usuario_actual.id,
     )
 
+    bd.flush()
     pendientes_restantes = (
         bd.query(PrestamoCuota)
         .filter(
@@ -560,8 +684,8 @@ def pagar_cuota_prestamo(
         )
         .count()
     )
-    if pendientes_restantes == 0:
-        cuota.prestamo.estado = "PAGADO"
+    if pendientes_restantes == 0 or nuevo_saldo <= Decimal("0.00"):
+        prestamo.estado = "PAGADO"
 
     registrar_auditoria(
         bd,
@@ -569,15 +693,18 @@ def pagar_cuota_prestamo(
         "PRESTAMOS",
         "PAGAR_CUOTA",
         ref,
-        {"estado": "PENDIENTE"},
+        {"estado": "PENDIENTE", "saldo_capital_usd": float(saldo_capital_actual)},
         {
             "estado": "PAGADA",
+            "modalidad_pago": modalidad,
             "capital_usd": float(cuota.capital_usd),
             "interes_usd": float(cuota.interes_usd),
+            "nuevo_saldo_capital_usd": float(nuevo_saldo),
             "pago_egreso_id": pago.id,
         },
     )
     bd.commit()
+    bd.expire_all()
 
     prestamo_full = (
         bd.query(Prestamo)
@@ -764,8 +891,14 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
     tasa_bcv, tasa_usdt = _tasa_bcv_usdt_corte(bd, fecha_corte)
     tasa_conv = tasa_usdt if tasa_usdt > 0 else tasa_bcv
 
-    # 1. Cajas y Bancos (equivalente USD a fecha de corte)
-    instrumentos = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True)).all()
+    # 1. Cajas y Bancos (equivalente USD a fecha de corte, excluyendo Cashea/CxC/no líquidos)
+    from app.utils.tesoreria import es_instrumento_no_liquido
+
+    instrumentos = [
+        i
+        for i in bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True)).all()
+        if not es_instrumento_no_liquido(i)
+    ]
     pagos = (
         bd.query(Pago)
         .filter(Pago.anulado.is_(False), Pago.fecha <= fecha_corte)
@@ -787,15 +920,22 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
             equiv = s_orig.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         cajas_bancos += equiv
 
-    # 2. CxC Clientes y Cashea por Cobrar
-    cxcs = (
+    # 2. CxC Clientes y Cashea por Cobrar (excluyendo ventas ANULADA / DEVUELTA para cuadrar exacto con Conciliación Cashea)
+    cxcs_raw = (
         bd.query(CuentaPorCobrar)
+        .options(joinedload(CuentaPorCobrar.venta))
         .filter(
             CuentaPorCobrar.estado == EstadoCuentaPorCobrar.PENDIENTE.value,
             CuentaPorCobrar.saldo_pendiente_usd > Decimal("0"),
         )
         .all()
     )
+    cxcs = [
+        c
+        for c in cxcs_raw
+        if c.venta is None
+        or c.venta.estado not in (EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value)
+    ]
     cxc_clientes = sum(
         (c.saldo_pendiente_usd for c in cxcs if c.tipo != TipoCuentaPorCobrar.CASHEA.value),
         Decimal("0.00"),
@@ -806,6 +946,7 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # 3. Inventario de Equipos (propios, no vendidos ni cementerio)
+    # Separando estrictamente Inventario Físico Disponible vs Inventario en Tránsito (1.1.06)
     equipos_activos = (
         bd.query(Equipo)
         .filter(
@@ -815,7 +956,19 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
         .all()
     )
     inv_equipos = sum(
-        (e.costo_compra_usd + e.costo_flete_usd + e.costo_taller_usd for e in equipos_activos),
+        (
+            e.costo_compra_usd + e.costo_flete_usd + e.costo_taller_usd
+            for e in equipos_activos
+            if e.estado != EstadoEquipo.EN_TRANSITO.value
+        ),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    inv_en_transito = sum(
+        (
+            e.costo_compra_usd + e.costo_flete_usd + e.costo_taller_usd
+            for e in equipos_activos
+            if e.estado == EstadoEquipo.EN_TRANSITO.value
+        ),
         Decimal("0.00"),
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -851,7 +1004,7 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
         inv_componentes += (costo_u * cant).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     total_activos = (
-        cajas_bancos + cxc_clientes + cashea_cobrar + inv_equipos + inv_componentes
+        cajas_bancos + cxc_clientes + cashea_cobrar + inv_equipos + inv_en_transito + inv_componentes
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # 5. Pasivos: CxP Proveedores + Préstamos por Pagar + Obligaciones Fiscales
@@ -920,6 +1073,7 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
             "cxc_clientes_usd": redondear_usd(cxc_clientes),
             "cashea_por_cobrar_usd": redondear_usd(cashea_cobrar),
             "inventario_equipos_usd": redondear_usd(inv_equipos),
+            "inventario_en_transito_usd": redondear_usd(inv_en_transito),
             "inventario_componentes_usd": redondear_usd(inv_componentes),
             "total_activos_usd": redondear_usd(total_activos),
         },
@@ -1228,6 +1382,8 @@ def registrar_reparto_utilidades(
     )
     if inst is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento/banco no encontrado.")
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(inst, "el reparto de utilidades a socios")
 
     fecha_pago = datos.fecha_pago or obtener_fecha_hoy()
     anio, mes = int(datos.periodo_mes.split("-")[0]), int(datos.periodo_mes.split("-")[1])

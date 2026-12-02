@@ -15,6 +15,7 @@ import {
   Printer,
   Search,
   ShoppingCart,
+  Smartphone,
   Trash2,
   UserPlus,
   Wrench,
@@ -70,9 +71,9 @@ interface FilaPago {
 const ROLES_VENDEDORES = new Set([
   "ASESORA",
   "LIDER",
+  "LIDER_VENTAS",
+  "ENCARGADO",
   "TECNICO",
-  "ADMINISTRACION",
-  "DIRECCION",
 ]);
 
 function redondear2(valor: number): number {
@@ -177,6 +178,15 @@ export default function PaginaNuevaVentaPOS() {
   const [casheaNumeroOrden, setCasheaNumeroOrden] = useState("");
   const [sinCargadorAutorizado, setSinCargadorAutorizado] = useState(false);
   const [motivoSinCargador, setMotivoSinCargador] = useState("");
+  // Vuelto en Bs por Pago Móvil (USDT / BCV / Bs exacto)
+  const [vueltoPmActivo, setVueltoPmActivo] = useState(false);
+  const [vueltoPmTipoTasa, setVueltoPmTipoTasa] = useState<"USDT" | "BCV" | "BS_EXACTO">("USDT");
+  const [vueltoPmMontoUsd, setVueltoPmMontoUsd] = useState("");
+  const [vueltoPmMontoBs, setVueltoPmMontoBs] = useState("");
+  const [vueltoPmBanco, setVueltoPmBanco] = useState("");
+  const [vueltoPmTelefono, setVueltoPmTelefono] = useState("");
+  const [vueltoPmCedula, setVueltoPmCedula] = useState("");
+  const [vueltoPmTitular, setVueltoPmTitular] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [ventaCreada, setVentaCreada] = useState<VentaResumen | null>(null);
   const [copiado, setCopiado] = useState(false);
@@ -232,7 +242,10 @@ export default function PaginaNuevaVentaPOS() {
         ]);
       const activas = respSuc.filter((s) => s.estado === "ACTIVA");
       setSucursales(activas);
-      setInstrumentos(respInst);
+      const instPos = respInst.filter(
+        (i) => !i.nombre.toLowerCase().includes("cuenta por cobrar")
+      );
+      setInstrumentos(instPos);
       setCatalogo(respCat.elementos);
       setUsuariosOperativos(respOps);
       setClientes(respCli);
@@ -821,6 +834,28 @@ export default function PaginaNuevaVentaPOS() {
           sin_cargador: faltaCargador && sinCargadorAutorizado,
           motivo_sin_cargador:
             faltaCargador && sinCargadorAutorizado ? motivoSinCargador.trim() : "",
+          vuelto_pago_movil:
+            vueltoPmActivo &&
+            ((vueltoPmTipoTasa === "BS_EXACTO" && Number(vueltoPmMontoBs) > 0) ||
+              (vueltoPmTipoTasa !== "BS_EXACTO" && Number(vueltoPmMontoUsd) > 0))
+              ? {
+                  tipo_tasa: vueltoPmTipoTasa,
+                  monto_usd:
+                    vueltoPmTipoTasa === "BS_EXACTO"
+                      ? Number(vueltoPmMontoUsd) > 0
+                        ? Number(vueltoPmMontoUsd)
+                        : undefined
+                      : Number(vueltoPmMontoUsd),
+                  monto_bs:
+                    vueltoPmTipoTasa === "BS_EXACTO"
+                      ? Number(vueltoPmMontoBs)
+                      : undefined,
+                  banco_destino: vueltoPmBanco.trim(),
+                  telefono_destino: vueltoPmTelefono.trim(),
+                  cedula_destino: vueltoPmCedula.trim(),
+                  cliente_nombre: vueltoPmTitular.trim() || undefined,
+                }
+              : null,
           nota: nota.trim(),
           cotizacion_id: cotizacionOrigenId,
         }),
@@ -1018,26 +1053,61 @@ export default function PaginaNuevaVentaPOS() {
 
   return (
     <div ref={inicioPosRef} className="space-y-6 min-w-0">
-      <div>
-        <h2 className="text-2xl font-black text-slate-900 flex items-center gap-2">
-          <ShoppingCart className="w-6 h-6 text-[#E85A28] shrink-0" />
-          Punto de Venta (POS) · Pagos Mixtos y Servicio Técnico
-        </h2>
-        <p className="text-sm text-slate-500">
-          Combina equipos por serial, repuestos/componentes y mano de obra de
-          servicio técnico con cálculo en vivo de Precio Promo y Regular.
-        </p>
-        {tasaHoy?.etiqueta_vigencia_bcv && tasaHoy.tasa_bcv && (
-          <div className="inline-flex flex-wrap items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-[#FDF0EB] border border-[#E85A28]/30 text-xs font-bold text-[#191818]">
-            <span>
-              Tasa BCV: {formatearBs(tasaHoy.tasa_bcv)}{" "}
-              <span className="text-[#E85A28]">({tasaHoy.etiqueta_vigencia_bcv})</span>
-            </span>
-            {tasaHoy.alerta_proximo_dia_habil && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px]">
-                {tasaHoy.alerta_proximo_dia_habil}
-              </span>
+      {/* Cabecera Hero dinámica del POS */}
+      <div className="rounded-2xl border border-[#E85A28]/25 bg-gradient-to-r from-[#FDF0EB] via-white to-[#FFF7F3] p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-[#E85A28] text-white flex items-center justify-center shadow-sm shrink-0">
+              <ShoppingCart className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg sm:text-xl font-black text-[#191818]">
+                  Punto de Venta (POS) · Pagos Mixtos y Taller
+                </h2>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#E85A28]/10 text-[#C9461A] uppercase">
+                  En vivo
+                </span>
+              </div>
+              <p className="text-xs text-neutral-600 mt-0.5">
+                Combina equipos por serial, accesorios y servicio técnico con cálculo instantáneo de Precio Promo y Regular.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {tasaHoy?.tasa_bcv && Number(tasaHoy.tasa_bcv) > 0 && (
+              <div className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 shadow-2xs text-xs">
+                <span className="text-[10px] font-bold uppercase text-neutral-400 mr-1.5">BCV</span>
+                <span className="font-black text-[#191818] tabular-nums">
+                  {formatearBs(tasaHoy.tasa_bcv)}
+                </span>
+                {tasaHoy.etiqueta_vigencia_bcv && (
+                  <span className="text-[10px] font-bold text-[#E85A28] ml-1.5">
+                    ({tasaHoy.etiqueta_vigencia_bcv})
+                  </span>
+                )}
+              </div>
             )}
+            {tasaHoy?.tasa_usdt && Number(tasaHoy.tasa_usdt) > 0 && (
+              <div className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 shadow-2xs text-xs">
+                <span className="text-[10px] font-bold uppercase text-neutral-400 mr-1.5">USDT</span>
+                <span className="font-black text-[#E85A28] tabular-nums">
+                  Bs {Number(tasaHoy.tasa_usdt).toFixed(2)}
+                </span>
+              </div>
+            )}
+            <div className="px-3 py-1.5 rounded-xl bg-[#191818] text-white text-xs font-bold tabular-nums">
+              {carrito.length} {carrito.length === 1 ? "ítem" : "ítems"}
+              {simulacion ? ` · ${formatearUsd(usaCasheaEfectivo ? simulacion.total_regular_usd : simulacion.total_promo_usd)}` : ""}
+            </div>
+          </div>
+        </div>
+        {tasaHoy?.alerta_proximo_dia_habil && (
+          <div className="mt-3 pt-2.5 border-t border-[#E85A28]/15">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold">
+              {tasaHoy.alerta_proximo_dia_habil}
+            </span>
           </div>
         )}
       </div>
@@ -1062,7 +1132,15 @@ export default function PaginaNuevaVentaPOS() {
         className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0"
       >
         {/* Columna izquierda: Datos, Asesor/Técnico y Carrito */}
-        <div className="lg:col-span-7 min-w-0 overflow-visible bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <div className="lg:col-span-7 min-w-0 overflow-visible bg-white rounded-2xl border border-neutral-200 shadow-xs p-5 space-y-5">
+          <div className="flex items-center gap-2 pb-2 border-b border-neutral-100">
+            <span className="w-6 h-6 rounded-lg bg-[#FDF0EB] text-[#E85A28] text-xs font-black flex items-center justify-center">
+              1
+            </span>
+            <h3 className="text-xs font-black uppercase tracking-wide text-[#191818]">
+              Sede, Canal y Modalidad de Entrega
+            </h3>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1266,6 +1344,14 @@ export default function PaginaNuevaVentaPOS() {
           )}
 
           {/* Buscador interactivo de Cliente */}
+          <div className="flex items-center gap-2 pt-2 pb-1 border-t border-neutral-100">
+            <span className="w-6 h-6 rounded-lg bg-[#FDF0EB] text-[#E85A28] text-xs font-black flex items-center justify-center">
+              2
+            </span>
+            <h3 className="text-xs font-black uppercase tracking-wide text-[#191818]">
+              Cliente y Equipo de Venta
+            </h3>
+          </div>
           <div
             ref={contenedorClientesRef}
             className="relative z-45 space-y-1 min-w-0"
@@ -1441,6 +1527,19 @@ export default function PaginaNuevaVentaPOS() {
           </div>
 
           {/* Agregar equipo LISTO por serial (desplegable con búsqueda y z-50) */}
+          <div className="flex items-center justify-between gap-2 pt-2 pb-1 border-t border-neutral-100">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-[#FDF0EB] text-[#E85A28] text-xs font-black flex items-center justify-center">
+                3
+              </span>
+              <h3 className="text-xs font-black uppercase tracking-wide text-[#191818]">
+                Productos, Accesorios y Servicio Técnico
+              </h3>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-[#FDF0EB] text-[#C9461A] tabular-nums">
+              {carrito.length} en carrito
+            </span>
+          </div>
           <div
             ref={contenedorSelectorEquiposRef}
             className="relative z-40 space-y-1.5 min-w-0"
@@ -1974,11 +2073,16 @@ export default function PaginaNuevaVentaPOS() {
         </div>
 
         {/* Columna derecha: Pagos Mixtos y Simulador */}
-        <div className="lg:col-span-5 min-w-0 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-black uppercase text-slate-800">
-              Métodos de pago
-            </h3>
+        <div className="lg:col-span-5 lg:sticky lg:top-4 min-w-0 bg-white rounded-2xl border border-neutral-200 shadow-sm p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-100">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-[#FDF0EB] text-[#E85A28] text-xs font-black flex items-center justify-center">
+                4
+              </span>
+              <h3 className="text-xs font-black uppercase tracking-wide text-[#191818]">
+                Métodos de Pago y Cuadre
+              </h3>
+            </div>
             <button
               type="button"
               onClick={() =>
@@ -1995,7 +2099,7 @@ export default function PaginaNuevaVentaPOS() {
                   },
                 ])
               }
-              className="inline-flex items-center gap-1 text-xs font-bold text-[#E85A28] cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white border border-[#E85A28]/30 text-xs font-bold cursor-pointer transition-colors shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Añadir pago
@@ -2181,81 +2285,398 @@ export default function PaginaNuevaVentaPOS() {
           </div>
 
           {/* Panel en vivo de cuadre */}
-          {simulacion && (
+          {simulacion && (() => {
+            const objetivo = usaCasheaEfectivo
+              ? Number(simulacion.total_regular_usd || 0)
+              : Number(simulacion.total_promo_usd || 0);
+            const cubierto = usaCasheaEfectivo
+              ? Number(inicialesRegularUsd || 0) + Number(casheaFinanciadoAutoUsd || 0)
+              : Number(simulacion.cubierto_promo_usd || 0);
+            const pctCuadre =
+              objetivo > 0 ? Math.min(100, Math.round((cubierto / objetivo) * 100)) : 0;
+            const esCuadrada = simulacion.estado === "CUADRADA";
+
+            return (
+              <div
+                className={`p-4 rounded-2xl border-2 space-y-2.5 text-xs transition-all duration-200 ${
+                  esCuadrada
+                    ? "bg-gradient-to-br from-emerald-50 via-white to-emerald-50/70 border-emerald-300 text-emerald-950 shadow-xs"
+                    : "bg-gradient-to-br from-amber-50 via-white to-orange-50/60 border-amber-300 text-amber-950"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wide opacity-75">
+                    Resumen de Cuadre en Vivo
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                      esCuadrada
+                        ? "bg-emerald-600 text-white"
+                        : "bg-amber-200 text-amber-950"
+                    }`}
+                  >
+                    {esCuadrada ? "✓ CUADRADA" : `${pctCuadre}% CUBIERTO`}
+                  </span>
+                </div>
+
+                {/* Barra de progreso */}
+                <div className="h-2 w-full rounded-full bg-black/10 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      esCuadrada ? "bg-emerald-500" : "bg-[#E85A28]"
+                    }`}
+                    style={{ width: `${pctCuadre}%` }}
+                  />
+                </div>
+
+                {usaCasheaEfectivo ? (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex justify-between font-black text-sm tabular-nums">
+                      <span>Total Regular ({simulacion.recargo_porcentaje}%):</span>
+                      <span>{formatearUsd(simulacion.total_regular_usd)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] opacity-75 tabular-nums">
+                      <span>Referencia Precio Promo (no aplica con Cashea):</span>
+                      <span>{formatearUsd(simulacion.total_promo_usd)}</span>
+                    </div>
+                    <div className="flex justify-between tabular-nums">
+                      <span>Inicial(es) recibida(s):</span>
+                      <span className="font-bold">
+                        {formatearUsd(inicialesRegularUsd)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between tabular-nums">
+                      <span>Financiado Cashea:</span>
+                      <span className="font-bold">
+                        {formatearUsd(casheaFinanciadoAutoUsd)}
+                        {casheaFinanciadoAutoBs !== null
+                          ? ` (${formatearBs(casheaFinanciadoAutoBs)})`
+                          : ""}
+                      </span>
+                    </div>
+                    <div className="pt-2 border-t border-current/15 font-black text-sm tabular-nums">
+                      {esCuadrada
+                        ? "✅ Venta CUADRADA (Precio Regular)"
+                        : `Falta ${formatearUsd(simulacion.falta_usd_regular)} USD Regular (${formatearBs(simulacion.falta_bs)})`}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex justify-between font-black text-sm tabular-nums">
+                      <span>Total Promo:</span>
+                      <span className="text-base">{formatearUsd(simulacion.total_promo_usd)}</span>
+                    </div>
+                    <div className="flex justify-between tabular-nums">
+                      <span>Total Regular ({simulacion.recargo_porcentaje}%):</span>
+                      <span className="font-bold">
+                        {formatearUsd(simulacion.total_regular_usd)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between tabular-nums">
+                      <span>Cubierto (equiv. Promo):</span>
+                      <span className="font-bold">
+                        {formatearUsd(simulacion.cubierto_promo_usd)}
+                      </span>
+                    </div>
+                    <div className="pt-2 border-t border-current/15 font-black text-sm tabular-nums">
+                      {esCuadrada
+                        ? "✅ Venta CUADRADA"
+                        : `Falta ${formatearUsd(simulacion.falta_usd_promo)} en divisas o ${formatearBs(simulacion.falta_bs)}`}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Interruptor moderno Cuenta por Cobrar (CON_SALDO) */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setQuedaConSaldo((prev) => !prev)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setQuedaConSaldo((prev) => !prev);
+              }
+            }}
+            className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 cursor-pointer select-none transition-all ${
+              quedaConSaldo
+                ? "border-amber-400 bg-amber-50/70"
+                : "border-neutral-200 bg-white hover:border-neutral-300"
+            }`}
+          >
+            <div>
+              <p className="text-xs font-black text-[#191818]">
+                Registrar como Cuenta por Cobrar (CON_SALDO)
+              </p>
+              <p className="text-[11px] text-neutral-500">
+                Activa esta opción si el cliente deja un saldo pendiente por pagar.
+              </p>
+            </div>
             <div
-              className={`p-4 rounded-xl border-2 space-y-1.5 text-xs ${
-                simulacion.estado === "CUADRADA"
-                  ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-                  : "bg-amber-50 border-amber-300 text-amber-900"
+              className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                quedaConSaldo ? "bg-amber-500" : "bg-neutral-300"
               }`}
             >
-              {usaCasheaEfectivo ? (
-                <>
-                  <div className="flex justify-between font-bold text-sm">
-                    <span>Total Regular ({simulacion.recargo_porcentaje}%):</span>
-                    <span>{formatearUsd(simulacion.total_regular_usd)}</span>
-                  </div>
-                  <div className="flex justify-between text-[11px] opacity-80">
-                    <span>Referencia Precio Promo (no aplica con Cashea):</span>
-                    <span>{formatearUsd(simulacion.total_promo_usd)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Inicial(es) recibida(s):</span>
-                    <span className="font-semibold">
-                      {formatearUsd(inicialesRegularUsd)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Financiado Cashea:</span>
-                    <span className="font-bold">
-                      {formatearUsd(casheaFinanciadoAutoUsd)}
-                      {casheaFinanciadoAutoBs !== null
-                        ? ` (${formatearBs(casheaFinanciadoAutoBs)})`
-                        : ""}
-                    </span>
-                  </div>
-                  <div className="pt-2 border-t border-current/20 font-black text-sm">
-                    {simulacion.estado === "CUADRADA"
-                      ? "✅ Venta CUADRADA (Precio Regular)"
-                      : `Falta ${formatearUsd(simulacion.falta_usd_regular)} USD Regular (${formatearBs(simulacion.falta_bs)})`}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex justify-between font-bold text-sm">
-                    <span>Total Promo:</span>
-                    <span>{formatearUsd(simulacion.total_promo_usd)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Total Regular ({simulacion.recargo_porcentaje}%):</span>
-                    <span className="font-semibold">
-                      {formatearUsd(simulacion.total_regular_usd)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Cubierto (equiv. Promo):</span>
-                    <span className="font-bold">
-                      {formatearUsd(simulacion.cubierto_promo_usd)}
-                    </span>
-                  </div>
-                  <div className="pt-2 border-t border-current/20 font-black text-sm">
-                    {simulacion.estado === "CUADRADA"
-                      ? "✅ Venta CUADRADA"
-                      : `Falta ${formatearUsd(simulacion.falta_usd_promo)} en divisas o ${formatearBs(simulacion.falta_bs)}`}
-                  </div>
-                </>
-              )}
+              <span
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                  quedaConSaldo ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
             </div>
-          )}
+          </div>
 
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-            <input
-              type="checkbox"
-              checked={quedaConSaldo}
-              onChange={(e) => setQuedaConSaldo(e.target.checked)}
-            />
-            Permitir registrar como Cuenta por Cobrar (CON_SALDO)
-          </label>
+          {/* Bloque dinámico de Vuelto en Bs por Pago Móvil (USDT / BCV / Bs exacto) */}
+          {(() => {
+            const tasaUsdtUi = Number(tasaHoy?.tasa_usdt || 0);
+            const tasaBcvUi = Number(tasaHoy?.tasa_bcv || 0);
+            const montoBsPreview =
+              vueltoPmTipoTasa === "BS_EXACTO"
+                ? Number(vueltoPmMontoBs || 0)
+                : vueltoPmTipoTasa === "BCV"
+                  ? Number(vueltoPmMontoUsd || 0) * tasaBcvUi
+                  : Number(vueltoPmMontoUsd || 0) * tasaUsdtUi;
+            const bancosRapidos = ["Banesco", "Mercantil", "BDV", "Provincial", "BNC", "Bancamiga"];
+
+            return (
+              <div
+                className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
+                  vueltoPmActivo
+                    ? "border-[#E85A28]/50 bg-gradient-to-br from-[#FDF0EB]/80 via-white to-[#FFF8F5] shadow-sm"
+                    : "border-neutral-200 bg-white hover:border-[#E85A28]/40"
+                }`}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setVueltoPmActivo((prev) => !prev)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setVueltoPmActivo((prev) => !prev);
+                    }
+                  }}
+                  className="p-4 flex items-center justify-between gap-3 cursor-pointer select-none"
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                        vueltoPmActivo
+                          ? "bg-[#E85A28] text-white shadow-xs"
+                          : "bg-[#FDF0EB] text-[#E85A28]"
+                      }`}
+                    >
+                      <Smartphone className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-black text-[#191818]">
+                          Vuelto en Bs por Pago Móvil
+                        </p>
+                        {vueltoPmActivo && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E85A28] text-white">
+                            Activo
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        Calcula a tasa USDT, BCV o Bs exacto y envíalo directo a la cola de Tesorería.
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                      vueltoPmActivo ? "bg-[#E85A28]" : "bg-neutral-300"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                        vueltoPmActivo ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {vueltoPmActivo && (
+                  <div className="px-4 pb-4 pt-2 border-t border-[#E85A28]/15 space-y-3.5">
+                    {/* Selector de tasa */}
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            id: "USDT" as const,
+                            titulo: "Tasa USDT",
+                            sub: tasaUsdtUi > 0 ? `Bs ${tasaUsdtUi.toFixed(2)}` : "Auto",
+                          },
+                          {
+                            id: "BCV" as const,
+                            titulo: "Tasa BCV",
+                            sub: tasaBcvUi > 0 ? `Bs ${tasaBcvUi.toFixed(2)}` : "N/D",
+                          },
+                          {
+                            id: "BS_EXACTO" as const,
+                            titulo: "Bs Exacto",
+                            sub: "Monto manual",
+                          },
+                        ]
+                      ).map((op) => (
+                        <button
+                          key={op.id}
+                          type="button"
+                          onClick={() => setVueltoPmTipoTasa(op.id)}
+                          className={`px-3 py-2 rounded-xl border text-left cursor-pointer transition-all ${
+                            vueltoPmTipoTasa === op.id
+                              ? "bg-[#E85A28] border-[#E85A28] text-white shadow-xs"
+                              : "bg-white border-neutral-200 text-[#191818] hover:border-[#E85A28]/60"
+                          }`}
+                        >
+                          <span className="block text-[11px] font-black">{op.titulo}</span>
+                          <span
+                            className={`block text-[10px] tabular-nums ${
+                              vueltoPmTipoTasa === op.id ? "text-white/85" : "text-neutral-500"
+                            }`}
+                          >
+                            {op.sub}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Monto + Vista previa en vivo */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+                      <div className="rounded-xl bg-white border border-neutral-200 p-3">
+                        {vueltoPmTipoTasa === "BS_EXACTO" ? (
+                          <>
+                            <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                              Monto exacto a devolver (Bs) *
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              value={vueltoPmMontoBs}
+                              onChange={(e) => setVueltoPmMontoBs(e.target.value)}
+                              placeholder="Ej. 450.00"
+                              className="w-full px-3 py-2 rounded-lg border border-[#E85A28]/50 bg-[#FFFBF9] text-sm font-black font-mono tabular-nums focus:outline-none focus:border-[#E85A28]"
+                            />
+                          </>
+                        ) : (
+                          <>
+                            <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                              Monto vuelto (USD) *
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              value={vueltoPmMontoUsd}
+                              onChange={(e) => setVueltoPmMontoUsd(e.target.value)}
+                              placeholder="Ej. 10.00"
+                              className="w-full px-3 py-2 rounded-lg border border-neutral-300 bg-[#F6F6F6]/60 focus:bg-white text-sm font-black font-mono tabular-nums focus:outline-none focus:border-[#E85A28]"
+                            />
+                          </>
+                        )}
+                      </div>
+
+                      <div className="rounded-xl bg-[#FDF0EB] border border-[#E85A28]/30 p-3 flex flex-col justify-center">
+                        <p className="text-[10px] font-bold uppercase text-[#C9461A]">
+                          Total a transferir por Pago Móvil
+                        </p>
+                        <p className="text-xl font-black text-[#E85A28] tabular-nums leading-tight mt-0.5">
+                          {montoBsPreview > 0 ? formatearBs(montoBsPreview) : "Bs 0,00"}
+                        </p>
+                        <p className="text-[10px] font-semibold text-neutral-600 tabular-nums mt-0.5">
+                          {vueltoPmTipoTasa === "BS_EXACTO"
+                            ? tasaUsdtUi > 0 && montoBsPreview > 0
+                              ? `≈ ${formatearUsd(montoBsPreview / tasaUsdtUi)} · Bs exacto`
+                              : "Monto exacto en bolívares"
+                            : `Plazo: siguiente día hábil · Tasa ${vueltoPmTipoTasa}`}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Chips rápidos de bancos */}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase text-neutral-500">
+                          Banco destino * (selección rápida)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {bancosRapidos.map((bco) => (
+                          <button
+                            key={bco}
+                            type="button"
+                            onClick={() => setVueltoPmBanco(bco)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                              vueltoPmBanco.toLowerCase() === bco.toLowerCase()
+                                ? "bg-[#191818] border-[#191818] text-white"
+                                : "bg-white border-neutral-200 text-neutral-700 hover:border-[#E85A28]/60"
+                            }`}
+                          >
+                            {bco}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Datos del Pago Móvil */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                          Banco destino *
+                        </label>
+                        <input
+                          type="text"
+                          value={vueltoPmBanco}
+                          onChange={(e) => setVueltoPmBanco(e.target.value)}
+                          placeholder="Banesco / Mercantil..."
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white focus:border-[#E85A28] focus:outline-none text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                          Teléfono Pago Móvil *
+                        </label>
+                        <input
+                          type="text"
+                          value={vueltoPmTelefono}
+                          onChange={(e) => setVueltoPmTelefono(e.target.value)}
+                          placeholder="0414-1234567"
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white focus:border-[#E85A28] focus:outline-none text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                          Cédula / RIF *
+                        </label>
+                        <input
+                          type="text"
+                          value={vueltoPmCedula}
+                          onChange={(e) => setVueltoPmCedula(e.target.value)}
+                          placeholder="V-12345678"
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white focus:border-[#E85A28] focus:outline-none text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                          Titular (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={vueltoPmTitular}
+                          onChange={(e) => setVueltoPmTitular(e.target.value)}
+                          placeholder="Nombre del titular"
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white focus:border-[#E85A28] focus:outline-none text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Alerta obligatoria de cargador al vender equipos */}
           {faltaCargador && (
@@ -2334,7 +2755,7 @@ export default function PaginaNuevaVentaPOS() {
               bloqueadoPorCargador ||
               (usaCasheaLocal && !casheaNumeroOrden.trim())
             }
-            className="w-full py-3 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-sm cursor-pointer transition-colors"
+            className="w-full py-3.5 rounded-2xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-sm shadow-md hover:shadow-lg cursor-pointer transition-all"
           >
             {guardando
               ? "Registrando venta..."
@@ -2344,6 +2765,8 @@ export default function PaginaNuevaVentaPOS() {
               ? "Agrega un cargador o desbloquea 'Sin cargador' para emitir"
               : usaCasheaLocal && !casheaNumeroOrden.trim()
               ? "Ingresa el Nro. de Orden Cashea para emitir"
+              : simulacion
+              ? `Confirmar y Emitir Nota · ${formatearUsd(usaCasheaEfectivo ? simulacion.total_regular_usd : simulacion.total_promo_usd)}`
               : "Confirmar y Emitir Nota"}
           </button>
         </div>

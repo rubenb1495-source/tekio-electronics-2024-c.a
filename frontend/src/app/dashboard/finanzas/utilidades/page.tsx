@@ -89,7 +89,7 @@ export default function PaginaRepartoUtilidades() {
       const [rSoc, rRep, rInst, rSim] = await Promise.all([
         solicitarApi<SocioItem[]>("/api/finanzas/socios"),
         solicitarApi<RepartoItem[]>("/api/finanzas/utilidades/repartos"),
-        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
         solicitarApi<SimulacionReparto>(
           `/api/finanzas/utilidades/simular?${qs.toString()}`
         ),

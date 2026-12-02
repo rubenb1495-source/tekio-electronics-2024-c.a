@@ -91,6 +91,8 @@ export default function PaginaCierreCajaDiario() {
   const [observaciones, setObservaciones] = useState("");
   const [busqueda, setBusqueda] = useState("");
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
+  const [recibiendoId, setRecibiendoId] = useState<number | null>(null);
+  const [mensajeRecepcion, setMensajeRecepcion] = useState<string | null>(null);
 
   useEffect(() => {
     solicitarApi<Sucursal[]>("/api/sucursales")
@@ -132,6 +134,36 @@ export default function PaginaCierreCajaDiario() {
       setCargando(false);
     }
   }, [fecha, sucursalId]);
+
+  const recibirCajaEnAdmin = async (c: CierreCajaResumen) => {
+    setRecibiendoId(c.id);
+    setError(null);
+    setMensajeRecepcion(null);
+    try {
+      const actualizado = await solicitarApi<CierreCajaResumen>(
+        `/api/finanzas/cierre-caja/${c.id}/recibir-administracion`,
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        }
+      );
+      const rec = actualizado.recepcion_administracion;
+      setMensajeRecepcion(
+        `Caja de ${c.sucursal} (${c.fecha}) recibida en Administración: ${formatearUsd(
+          rec?.monto_usd ?? c.efectivo_declarado_usd
+        )}${rec?.origen && rec?.destino ? ` (${rec.origen} → ${rec.destino})` : ""}.`
+      );
+      await cargarTodo();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo registrar la recepción de la caja en Administración."
+      );
+    } finally {
+      setRecibiendoId(null);
+    }
+  };
 
   useEffect(() => {
     void cargarTodo();
@@ -539,6 +571,12 @@ export default function PaginaCierreCajaDiario() {
             <p className="text-xl font-black text-[#191818] mt-1 tabular-nums">
               {formatearUsd(preview.total_ventas_usd)}
             </p>
+            {(preview.total_ventas_regular_usd ?? 0) > 0 && (
+              <p className="text-[11px] font-bold text-[#E85A28] mt-0.5 tabular-nums">
+                Precio Regular ({preview.cantidad_ventas_regular ?? 0}):{" "}
+                {formatearUsd(preview.total_ventas_regular_usd ?? 0)}
+              </p>
+            )}
             <p className="text-[11px] text-neutral-400">
               Anulaciones / Dev.: {preview.cantidad_anulaciones}
             </p>
@@ -558,10 +596,13 @@ export default function PaginaCierreCajaDiario() {
 
           <div className="bg-white/75 backdrop-blur-md p-4 rounded-2xl border border-white/60 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border-t-2 border-t-purple-600">
             <p className="text-[11px] font-bold uppercase text-neutral-500">
-              Cashea Financiado
+              Financiado Cashea (CxC)
             </p>
             <p className="text-xl font-black text-purple-700 mt-1 tabular-nums">
               {formatearUsd(preview.total_cashea_usd)}
+            </p>
+            <p className="text-[10px] font-semibold text-purple-600/90 mt-0.5">
+              Informativo · No suma a caja/bancos
             </p>
           </div>
 
@@ -618,34 +659,51 @@ export default function PaginaCierreCajaDiario() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100">
-                  {preview.desglose_instrumentos.map((d) => (
-                    <tr key={d.instrumento_id} className="hover:bg-white/60">
-                      <td className="px-4 py-2.5 font-semibold text-[#191818]">
-                        {d.instrumento}
-                        <span className="block text-[11px] font-normal text-neutral-400">
-                          {d.cantidad_movimientos} mov.
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-center text-xs font-bold text-neutral-600">
-                        {d.moneda}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700 font-semibold">
-                        {d.moneda === "BS"
-                          ? formatearBs(d.ingresos_origen)
-                          : formatearUsd(d.ingresos_origen)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-red-600 font-semibold">
-                        {d.moneda === "BS"
-                          ? formatearBs(d.egresos_origen)
-                          : formatearUsd(d.egresos_origen)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums font-black text-[#191818]">
-                        {formatearUsd(d.neto_usd)}
-                      </td>
-                    </tr>
-                  ))}
+                  {preview.desglose_instrumentos
+                    .filter((d) => d.es_liquido !== false)
+                    .map((d) => (
+                      <tr key={d.instrumento_id} className="hover:bg-white/60">
+                        <td className="px-4 py-2.5 font-semibold text-[#191818]">
+                          {d.instrumento}
+                          <span className="block text-[11px] font-normal text-neutral-400">
+                            {d.cantidad_movimientos} mov.
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-center text-xs font-bold text-neutral-600">
+                          {d.moneda}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700 font-semibold">
+                          {d.moneda === "BS"
+                            ? formatearBs(d.ingresos_origen)
+                            : formatearUsd(d.ingresos_origen)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-red-600 font-semibold">
+                          {d.moneda === "BS"
+                            ? formatearBs(d.egresos_origen)
+                            : formatearUsd(d.egresos_origen)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums font-black text-[#191818]">
+                          {formatearUsd(d.neto_usd)}
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
+              {preview.total_cashea_usd > 0 && (
+                <div className="px-4 py-3 bg-purple-50/70 border-t border-purple-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-black text-purple-900">
+                      Financiado Cashea (CxC)
+                    </span>
+                    <span className="block text-[11px] text-purple-700">
+                      Línea informativa · Cuenta por Cobrar (no suma a efectivo ni bancos recibidos hoy)
+                    </span>
+                  </div>
+                  <span className="text-sm font-black text-purple-800 tabular-nums">
+                    {formatearUsd(preview.total_cashea_usd)}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -781,6 +839,13 @@ export default function PaginaCierreCajaDiario() {
           </div>
         </div>
 
+        {mensajeRecepcion && (
+          <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{mensajeRecepcion}</span>
+          </div>
+        )}
+
         {cierresFiltrados.length === 0 ? (
           <p className="text-sm text-neutral-500 text-center py-6">
             Aún no hay cierres de caja guardados.
@@ -796,11 +861,14 @@ export default function PaginaCierreCajaDiario() {
                   <th className="px-4 py-2.5 text-right">Egresos USD</th>
                   <th className="px-4 py-2.5 text-right">Efectivo Decl.</th>
                   <th className="px-4 py-2.5 text-right">Diferencia</th>
+                  <th className="px-4 py-2.5">Entrega Admin</th>
                   <th className="px-4 py-2.5 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
-                {cierresFiltrados.map((c) => (
+                {cierresFiltrados.map((c) => {
+                  const rec = c.recepcion_administracion;
+                  return (
                   <tr key={c.id} className="hover:bg-white/60">
                     <td className="px-4 py-3">
                       <p className="font-bold text-[#191818]">{c.fecha}</p>
@@ -830,7 +898,39 @@ export default function PaginaCierreCajaDiario() {
                       {c.diferencia_usd >= 0 ? "+" : ""}
                       {formatearUsd(c.diferencia_usd)}
                     </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      {c.sucursal_id === null ? (
+                        <span className="text-[11px] text-neutral-400">Consolidado</span>
+                      ) : rec?.recibido ? (
+                        <div>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Recibido en Admin
+                          </span>
+                          {rec.recibido_por && (
+                            <p className="text-[10px] text-neutral-500 mt-0.5">
+                              {rec.recibido_por}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          Pendiente entrega
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                      {permisos.esAdmin && c.sucursal_id !== null && !rec?.recibido && (
+                        <button
+                          type="button"
+                          disabled={recibiendoId === c.id}
+                          onClick={() => void recibirCajaEnAdmin(c)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Landmark className="w-3.5 h-3.5" />
+                          {recibiendoId === c.id ? "Recibiendo..." : "Recibir Caja"}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -858,7 +958,8 @@ export default function PaginaCierreCajaDiario() {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

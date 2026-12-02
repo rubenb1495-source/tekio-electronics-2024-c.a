@@ -18,7 +18,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import admin_finanzas, apertura_01_12, autenticacion, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import admin_finanzas, apertura_01_12, autenticacion, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -243,6 +243,17 @@ def asegurar_columnas_compatibles() -> None:
             ("condicion_llegada", "VARCHAR(30) NOT NULL DEFAULT 'BUENO'"),
             ("incluye_cargador", "BOOLEAN NOT NULL DEFAULT TRUE"),
             ("observaciones_llegada", "TEXT NOT NULL DEFAULT ''"),
+            ("windows_os", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("licencia_bios", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("procesador", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("gpu_video", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("ram_detectada", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("disco_detectado", "VARCHAR(255) NOT NULL DEFAULT ''"),
+            ("bateria_salud_real", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("mac_address", "VARCHAR(80) NOT NULL DEFAULT ''"),
+            ("observaciones_tecnico", "TEXT NOT NULL DEFAULT ''"),
+            ("fecha_revision_tecnica", "DATE NULL"),
+            ("tecnico_revision", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("primer_costo_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("comision_preparacion_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("costo_final_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
@@ -386,3 +397,4 @@ app.include_router(apertura_01_12.enrutador)
 app.include_router(contabilidad_prestamos.enrutador)
 app.include_router(respaldo.enrutador)
 app.include_router(nivelacion_01_12.enrutador)
+app.include_router(preparacion_masiva.enrutador)

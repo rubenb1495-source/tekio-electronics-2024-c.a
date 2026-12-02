@@ -70,7 +70,7 @@ export default function PaginaTesoreriaDivisas() {
     setError(null);
     try {
       const [insts, movs] = await Promise.all([
-        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
         solicitarApi<MovimientoTesoreriaResumen[]>("/api/finanzas/tesoreria"),
       ]);
       setInstrumentos(insts);
