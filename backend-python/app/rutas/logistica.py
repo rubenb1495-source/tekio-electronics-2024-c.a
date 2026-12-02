@@ -291,7 +291,11 @@ def listar_compras(
         if incluir_costos:
             item["monto_mercancia_usd"] = redondear_usd(c.monto_mercancia_usd)
             item["envio_usd"] = redondear_usd(c.envio_usd)
+            item["aduana_usd"] = redondear_usd(c.aduana_usd)
+            item["gastos_envio_venezuela_usd"] = redondear_usd(c.gastos_envio_venezuela_usd)
             item["otros_gastos_usd"] = redondear_usd(c.otros_gastos_usd)
+            item["subtotal_miami_usd"] = redondear_usd(c.subtotal_miami_usd)
+            item["saldo_pendiente_usd"] = redondear_usd(c.saldo_pendiente_usd)
         elementos.append(item)
 
     return {
@@ -371,10 +375,15 @@ def crear_compra(
             else "NACIONAL"
         )
     )
-    es_lote_en_transito = (
-        datos.origen == OrigenCompra.IMPORTACION
-        or (tipo_efectivo == "INTERNACIONAL" and len(datos.equipos) == 0)
-    )
+    if datos.recibida is False:
+        es_lote_en_transito = True
+    elif datos.recibida is True:
+        es_lote_en_transito = False
+    else:
+        es_lote_en_transito = (
+            datos.origen == OrigenCompra.IMPORTACION
+            or (tipo_efectivo == "INTERNACIONAL" and len(datos.equipos) == 0)
+        )
     es_inmediata = not es_lote_en_transito
     estado_compra = "EN_TRANSITO" if es_lote_en_transito else EstadoCompra.RECIBIDA.value
     es_consignacion = (
@@ -438,7 +447,7 @@ def crear_compra(
     equipos_creados: list[Equipo] = []
     for eq in datos.equipos:
         ubicacion_id = eq.ubicacion_id or bodega.id
-        if datos.origen == OrigenCompra.IMPORTACION:
+        if es_lote_en_transito:
             estado_eq = EstadoEquipo.EN_TRANSITO.value
         elif datos.origen == OrigenCompra.INVENTARIO_EXISTENTE and eq.estado is not None:
             estado_eq = eq.estado.value
@@ -552,33 +561,161 @@ def crear_compra(
         Decimal("0.00"),
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     total_inv_compra = (costo_eq_total + costo_comp_total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if total_inv_compra == Decimal("0.00") and not es_consignacion:
+        total_inv_compra = (datos.monto_mercancia_usd + gastos_prorrateo).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
     if total_inv_compra > Decimal("0.00") and not es_consignacion:
         lineas_compra: list[dict[str, Any]] = []
-        if costo_eq_total > Decimal("0.00"):
+        if es_lote_en_transito:
             lineas_compra.append(
-                {"codigo_cuenta": "1.1.04", "debe_usd": costo_eq_total, "descripcion": f"Ingreso equipos {numero_compra}"}
+                {
+                    "codigo_cuenta": "1.1.06",
+                    "debe_usd": total_inv_compra,
+                    "descripcion": f"Inventario en tránsito {numero_compra}",
+                }
             )
-        if costo_comp_total > Decimal("0.00"):
-            lineas_compra.append(
-                {"codigo_cuenta": "1.1.05", "debe_usd": costo_comp_total, "descripcion": f"Ingreso componentes {numero_compra}"}
+        else:
+            if costo_eq_total > Decimal("0.00"):
+                lineas_compra.append(
+                    {"codigo_cuenta": "1.1.04", "debe_usd": costo_eq_total, "descripcion": f"Ingreso equipos {numero_compra}"}
+                )
+            if costo_comp_total > Decimal("0.00"):
+                lineas_compra.append(
+                    {"codigo_cuenta": "1.1.05", "debe_usd": costo_comp_total, "descripcion": f"Ingreso componentes {numero_compra}"}
+                )
+            if not lineas_compra:
+                lineas_compra.append(
+                    {"codigo_cuenta": "1.1.04", "debe_usd": total_inv_compra, "descripcion": f"Ingreso compra {numero_compra}"}
+                )
+
+        if datos.pagos_compra:
+            from app.modelos_contabilidad import Prestamo
+            from app.modelos_finanzas import (
+                EstadoVerificacionPago,
+                InstrumentoFinanciero,
+                Pago,
+                TipoMovimientoPago,
             )
-        saldo_cxp = min(total_inv_compra, (datos.saldo_pendiente_usd or Decimal("0.00")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-        pagado_contado = (total_inv_compra - saldo_cxp).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        if saldo_cxp > Decimal("0.00"):
-            lineas_compra.append(
-                {"codigo_cuenta": "2.1.01", "haber_usd": saldo_cxp, "descripcion": f"CxP proveedor {numero_compra}"}
+
+            suma_pagos = sum(
+                (p.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) for p in datos.pagos_compra),
+                Decimal("0.00"),
             )
-        if pagado_contado > Decimal("0.00"):
-            lineas_compra.append(
-                {"codigo_cuenta": "1.1.01", "haber_usd": pagado_contado, "descripcion": f"Desembolso compra {numero_compra}"}
+            if suma_pagos > total_inv_compra + Decimal("0.01"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"La suma de los pagos/financiamientos (${suma_pagos:,.2f}) "
+                        f"supera el total de la compra (${total_inv_compra:,.2f})."
+                    ),
+                )
+
+            saldo_cxp_total = Decimal("0.00")
+            resumen_pagos: list[str] = []
+            for p_item in datos.pagos_compra:
+                tipo_p = (p_item.tipo or "CONTADO").strip().upper()
+                monto_p = p_item.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if tipo_p == "CREDITO":
+                    saldo_cxp_total += monto_p
+                    desc_c = (p_item.descripcion or f"Crédito proveedor {numero_compra}").strip()
+                    lineas_compra.append(
+                        {"codigo_cuenta": "2.1.01", "haber_usd": monto_p, "descripcion": desc_c[:250]}
+                    )
+                    resumen_pagos.append(f"Crédito (${monto_p:,.2f}{': ' + p_item.descripcion.strip() if p_item.descripcion.strip() else ''})")
+                elif tipo_p == "PRESTAMO":
+                    etiqueta_prest = "Préstamo"
+                    if p_item.prestamo_id is not None:
+                        prest = bd.query(Prestamo).filter(Prestamo.id == p_item.prestamo_id).first()
+                        if prest is None:
+                            raise HTTPException(
+                                status_code=status.HTTP_404_NOT_FOUND,
+                                detail=f"El préstamo ID {p_item.prestamo_id} no existe.",
+                            )
+                        etiqueta_prest = f"Préstamo #{prest.id} ({prest.acreedor})"
+                    desc_p = (p_item.descripcion or f"Pagado con {etiqueta_prest} · {numero_compra}").strip()
+                    lineas_compra.append(
+                        {"codigo_cuenta": "1.1.01", "haber_usd": monto_p, "descripcion": desc_p[:250]}
+                    )
+                    resumen_pagos.append(f"{etiqueta_prest} (${monto_p:,.2f})")
+                else:
+                    # CONTADO (efectivo / banco)
+                    etiqueta_inst = "Caja/Banco Tekio"
+                    if p_item.instrumento_id is not None:
+                        inst = (
+                            bd.query(InstrumentoFinanciero)
+                            .filter(InstrumentoFinanciero.id == p_item.instrumento_id)
+                            .first()
+                        )
+                        if inst is None:
+                            raise HTTPException(
+                                status_code=status.HTTP_404_NOT_FOUND,
+                                detail=f"El instrumento de pago ID {p_item.instrumento_id} no existe.",
+                            )
+                        etiqueta_inst = inst.nombre
+                        bd.add(
+                            Pago(
+                                venta_id=None,
+                                instrumento_id=inst.id,
+                                fecha=datos.fecha,
+                                tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+                                tipo_documento="COMPRA",
+                                monto_moneda_origen=monto_p,
+                                moneda=inst.moneda,
+                                usd_nominal=monto_p,
+                                usd_real=monto_p,
+                                cubre_promo_usd=monto_p,
+                                referencia=(p_item.referencia or numero_compra).strip()[:120],
+                                estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+                                nota=(p_item.descripcion or f"Pago compra {numero_compra}").strip()[:500],
+                            )
+                        )
+                    desc_cont = (p_item.descripcion or f"Desembolso {etiqueta_inst} {numero_compra}").strip()
+                    lineas_compra.append(
+                        {"codigo_cuenta": "1.1.01", "haber_usd": monto_p, "descripcion": desc_cont[:250]}
+                    )
+                    ref_txt = f" ref {p_item.referencia.strip()}" if p_item.referencia.strip() else ""
+                    resumen_pagos.append(f"{etiqueta_inst} (${monto_p:,.2f}{ref_txt})")
+
+            diferencia = (total_inv_compra - suma_pagos).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if diferencia > Decimal("0.00"):
+                saldo_cxp_total += diferencia
+                lineas_compra.append(
+                    {
+                        "codigo_cuenta": "2.1.01",
+                        "haber_usd": diferencia,
+                        "descripcion": f"Saldo pendiente por pagar {numero_compra}",
+                    }
+                )
+                resumen_pagos.append(f"Pendiente CxP (${diferencia:,.2f})")
+
+            compra.saldo_pendiente_usd = saldo_cxp_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if resumen_pagos:
+                texto_fin = "Financiamiento: " + " + ".join(resumen_pagos)
+                compra.nota = f"{compra.nota} | {texto_fin}".strip(" |") if compra.nota else texto_fin
+        else:
+            saldo_cxp = min(
+                total_inv_compra,
+                (datos.saldo_pendiente_usd or Decimal("0.00")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
             )
+            pagado_contado = (total_inv_compra - saldo_cxp).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if saldo_cxp > Decimal("0.00"):
+                lineas_compra.append(
+                    {"codigo_cuenta": "2.1.01", "haber_usd": saldo_cxp, "descripcion": f"CxP proveedor {numero_compra}"}
+                )
+            if pagado_contado > Decimal("0.00"):
+                lineas_compra.append(
+                    {"codigo_cuenta": "1.1.01", "haber_usd": pagado_contado, "descripcion": f"Desembolso compra {numero_compra}"}
+                )
+
         registrar_asiento(
             bd,
             fecha=datos.fecha,
             referencia=numero_compra,
             modulo_origen="COMPRAS",
             entidad_id=compra.id,
-            descripcion=f"Registro de compra {numero_compra} ({datos.origen.value})",
+            descripcion=f"Registro de compra {numero_compra} ({datos.origen.value}{' · EN TRÁNSITO' if es_lote_en_transito else ''})",
             lineas=lineas_compra,
             creado_por_id=usuario_actual.id,
         )
@@ -597,8 +734,135 @@ def crear_compra(
         "envio_miami_usd": redondear_usd(compra.envio_miami_usd),
         "subtotal_miami_usd": redondear_usd(compra.subtotal_miami_usd),
         "gastos_envio_venezuela_usd": redondear_usd(compra.gastos_envio_venezuela_usd),
+        "aduana_usd": redondear_usd(compra.aduana_usd),
+        "saldo_pendiente_usd": redondear_usd(compra.saldo_pendiente_usd),
+        "nota": compra.nota,
         "total_equipos": len(equipos_creados),
         "total_componentes": sum(c.cantidad for c in datos.componentes),
+    }
+
+
+@enrutador.post("/compras/{compra_id}/recibir")
+def recibir_compra_en_transito(
+    compra_id: int,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Confirma la recepción física de una compra EN_TRANSITO y reclasifica
+    contablemente de 1.1.06 Inventario en Tránsito -> 1.1.04/1.1.05 Inventario Disponible."""
+    compra = (
+        bd.query(Compra)
+        .options(joinedload(Compra.equipos), joinedload(Compra.componentes))
+        .filter(Compra.id == compra_id)
+        .first()
+    )
+    if compra is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compra no encontrada.")
+    if compra.estado == EstadoCompra.RECIBIDA.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Esta compra ya fue recibida anteriormente.",
+        )
+
+    bodega = obtener_bodega(bd)
+    hoy = obtener_fecha_hoy()
+    equipos_recibidos = [e for e in compra.equipos if e.estado == EstadoEquipo.EN_TRANSITO.value]
+    nuevo_estado_eq = EstadoEquipo.LISTO.value if compra.llega_preparada else EstadoEquipo.POR_PREPARAR.value
+
+    costo_eq_rec = Decimal("0.00")
+    for eq in equipos_recibidos:
+        eq.estado = nuevo_estado_eq
+        eq.ubicacion_id = eq.ubicacion_id or bodega.id
+        eq.recibido_por_id = usuario_actual.id
+        eq.fecha_recepcion = hoy
+        if not eq.es_consignacion:
+            costo_eq_rec += (eq.costo_compra_usd + eq.costo_flete_usd)
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.COMPRA.value,
+                articulo_id=eq.articulo_id,
+                equipo_id=eq.id,
+                sucursal_id=eq.ubicacion_id,
+                cantidad=1,
+                costo_unitario_usd=Decimal("0") if eq.es_consignacion else (eq.costo_compra_usd + eq.costo_flete_usd),
+                documento_ref=compra.numero_compra,
+                motivo=f"Recepción física de compra en tránsito {compra.numero_compra}",
+                usuario_id=usuario_actual.id,
+            )
+        )
+
+    costo_comp_rec = Decimal("0.00")
+    total_comp_rec = 0
+    for cc in compra.componentes:
+        faltante = max(0, int(cc.cantidad) - int(cc.cantidad_recibida or 0))
+        if faltante > 0:
+            cc.cantidad_recibida = cc.cantidad
+            total_comp_rec += faltante
+            costo_unit = (cc.costo_unitario_usd or Decimal("0")) + (cc.costo_flete_unitario_usd or Decimal("0"))
+            costo_comp_rec += costo_unit * Decimal(faltante)
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.COMPRA.value,
+                    articulo_id=cc.articulo_id,
+                    equipo_id=None,
+                    sucursal_id=bodega.id,
+                    cantidad=faltante,
+                    costo_unitario_usd=costo_unit,
+                    documento_ref=compra.numero_compra,
+                    motivo=f"Recepción física de componentes {compra.numero_compra}",
+                    usuario_id=usuario_actual.id,
+                )
+            )
+
+    compra.estado = EstadoCompra.RECIBIDA.value
+
+    costo_eq_rec = costo_eq_rec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    costo_comp_rec = costo_comp_rec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_reclasif = (costo_eq_rec + costo_comp_rec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if total_reclasif > Decimal("0.00"):
+        lineas_rec: list[dict[str, Any]] = []
+        if costo_eq_rec > Decimal("0.00"):
+            lineas_rec.append(
+                {
+                    "codigo_cuenta": "1.1.04",
+                    "debe_usd": costo_eq_rec,
+                    "descripcion": f"Ingreso físico equipos {compra.numero_compra}",
+                }
+            )
+        if costo_comp_rec > Decimal("0.00"):
+            lineas_rec.append(
+                {
+                    "codigo_cuenta": "1.1.05",
+                    "debe_usd": costo_comp_rec,
+                    "descripcion": f"Ingreso físico componentes {compra.numero_compra}",
+                }
+            )
+        lineas_rec.append(
+            {
+                "codigo_cuenta": "1.1.06",
+                "haber_usd": total_reclasif,
+                "descripcion": f"Salida de inventario en tránsito {compra.numero_compra}",
+            }
+        )
+        registrar_asiento(
+            bd,
+            fecha=hoy,
+            referencia=f"REC-{compra.numero_compra}",
+            modulo_origen="COMPRAS_RECEPCION",
+            entidad_id=compra.id,
+            descripcion=f"Recepción física y reclasificación de inventario en tránsito {compra.numero_compra}",
+            lineas=lineas_rec,
+            creado_por_id=usuario_actual.id,
+        )
+
+    bd.commit()
+    return {
+        "compra_id": compra.id,
+        "numero_compra": compra.numero_compra,
+        "estado": compra.estado,
+        "equipos_recibidos": len(equipos_recibidos),
+        "componentes_recibidos": total_comp_rec,
+        "reclasificado_usd": redondear_usd(total_reclasif),
     }
 
 
@@ -1033,6 +1297,52 @@ def recibir_guia(
             EstadoCompra.RECIBIDA_PARCIAL.value
             if (pendientes_eq or pendientes_comp)
             else EstadoCompra.RECIBIDA.value
+        )
+
+    # Reclasificar inventario recibido desde 1.1.06 Inventario en Tránsito -> 1.1.04/1.1.05
+    reclasif_eq = sum(
+        (e.costo_compra_usd for e in equipos_recibidos if not e.es_consignacion),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    reclasif_comp = sum(
+        (cc.costo_unitario_usd * Decimal(cant) for cc, cant in componentes_recibidos_pares),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_reclasif_guia = (reclasif_eq + reclasif_comp).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if total_reclasif_guia > Decimal("0.00"):
+        lineas_guia: list[dict[str, Any]] = []
+        if reclasif_eq > Decimal("0.00"):
+            lineas_guia.append(
+                {
+                    "codigo_cuenta": "1.1.04",
+                    "debe_usd": reclasif_eq,
+                    "descripcion": f"Ingreso físico equipos guía {guia.numero_guia}",
+                }
+            )
+        if reclasif_comp > Decimal("0.00"):
+            lineas_guia.append(
+                {
+                    "codigo_cuenta": "1.1.05",
+                    "debe_usd": reclasif_comp,
+                    "descripcion": f"Ingreso físico componentes guía {guia.numero_guia}",
+                }
+            )
+        lineas_guia.append(
+            {
+                "codigo_cuenta": "1.1.06",
+                "haber_usd": total_reclasif_guia,
+                "descripcion": f"Salida inventario en tránsito guía {guia.numero_guia}",
+            }
+        )
+        registrar_asiento(
+            bd,
+            fecha=datos.fecha_llegada_real,
+            referencia=guia.numero_guia,
+            modulo_origen="COMPRAS_RECEPCION",
+            entidad_id=guia.id,
+            descripcion=f"Recepción de guía {guia.numero_guia} · reclasificación de inventario en tránsito",
+            lineas=lineas_guia,
+            creado_por_id=usuario_actual.id,
         )
 
     bd.commit()

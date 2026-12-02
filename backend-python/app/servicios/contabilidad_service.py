@@ -25,6 +25,7 @@ CUENTAS_BASE_TEKIO: list[tuple[str, str, TipoCuentaContable]] = [
     ("1.1.03", "Cashea por Cobrar", TipoCuentaContable.ACTIVO),
     ("1.1.04", "Inventario de Equipos", TipoCuentaContable.ACTIVO),
     ("1.1.05", "Inventario de Componentes", TipoCuentaContable.ACTIVO),
+    ("1.1.06", "Inventario en Tránsito", TipoCuentaContable.ACTIVO),
     ("2.1.01", "Cuentas por Pagar Proveedores", TipoCuentaContable.PASIVO),
     ("2.1.02", "Obligaciones Fiscales por Pagar", TipoCuentaContable.PASIVO),
     ("2.1.03", "Préstamos por Pagar", TipoCuentaContable.PASIVO),

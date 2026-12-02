@@ -50,6 +50,7 @@ interface BalanceGeneral {
     cxc_clientes_usd: number;
     cashea_por_cobrar_usd: number;
     inventario_equipos_usd: number;
+    inventario_en_transito_usd?: number;
     inventario_componentes_usd: number;
     total_activos_usd: number;
   };
@@ -453,8 +454,14 @@ export default function PaginaEstadosFinancieros() {
                     <span className="font-semibold">{formatearUsd(balance.activos.cashea_por_cobrar_usd)}</span>
                   </div>
                   <div className="px-5 py-3 flex justify-between">
-                    <span>Inventario de Equipos (Costo Total)</span>
+                    <span>Inventario de Equipos (Disponible / Físico)</span>
                     <span className="font-semibold">{formatearUsd(balance.activos.inventario_equipos_usd)}</span>
+                  </div>
+                  <div className="px-5 py-3 flex justify-between">
+                    <span className="text-amber-800 font-medium">Inventario en Tránsito (Compras no recibidas)</span>
+                    <span className="font-semibold text-amber-800">
+                      {formatearUsd(balance.activos.inventario_en_transito_usd ?? 0)}
+                    </span>
                   </div>
                   <div className="px-5 py-3 flex justify-between">
                     <span>Inventario de Componentes</span>

@@ -929,6 +929,7 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # 3. Inventario de Equipos (propios, no vendidos ni cementerio)
+    # Separando estrictamente Inventario Físico Disponible vs Inventario en Tránsito (1.1.06)
     equipos_activos = (
         bd.query(Equipo)
         .filter(
@@ -938,7 +939,19 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
         .all()
     )
     inv_equipos = sum(
-        (e.costo_compra_usd + e.costo_flete_usd + e.costo_taller_usd for e in equipos_activos),
+        (
+            e.costo_compra_usd + e.costo_flete_usd + e.costo_taller_usd
+            for e in equipos_activos
+            if e.estado != EstadoEquipo.EN_TRANSITO.value
+        ),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    inv_en_transito = sum(
+        (
+            e.costo_compra_usd + e.costo_flete_usd + e.costo_taller_usd
+            for e in equipos_activos
+            if e.estado == EstadoEquipo.EN_TRANSITO.value
+        ),
         Decimal("0.00"),
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -974,7 +987,7 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
         inv_componentes += (costo_u * cant).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     total_activos = (
-        cajas_bancos + cxc_clientes + cashea_cobrar + inv_equipos + inv_componentes
+        cajas_bancos + cxc_clientes + cashea_cobrar + inv_equipos + inv_en_transito + inv_componentes
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # 5. Pasivos: CxP Proveedores + Préstamos por Pagar + Obligaciones Fiscales
@@ -1043,6 +1056,7 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
             "cxc_clientes_usd": redondear_usd(cxc_clientes),
             "cashea_por_cobrar_usd": redondear_usd(cashea_cobrar),
             "inventario_equipos_usd": redondear_usd(inv_equipos),
+            "inventario_en_transito_usd": redondear_usd(inv_en_transito),
             "inventario_componentes_usd": redondear_usd(inv_componentes),
             "total_activos_usd": redondear_usd(total_activos),
         },
