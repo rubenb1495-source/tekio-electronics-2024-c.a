@@ -18,7 +18,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import admin_finanzas, apertura_01_12, autenticacion, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import admin_finanzas, apertura_01_12, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -305,6 +305,42 @@ def asegurar_columnas_compatibles() -> None:
                     text("ALTER TABLE nomina_empleados ADD COLUMN categoria_laboral VARCHAR(40) NOT NULL DEFAULT 'ASESOR'")
                 )
 
+    # Tablas de Acceso Seguro de Creador (Passkeys WebAuthn + Magic Link)
+    es_pg = motor.dialect.name == "postgresql"
+    tipo_pk = "SERIAL PRIMARY KEY" if es_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    tipo_ts = "TIMESTAMPTZ" if es_pg else "DATETIME"
+    with motor.begin() as conexion:
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS usuario_passkeys (
+                    id {tipo_pk},
+                    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                    credential_id VARCHAR(512) NOT NULL UNIQUE,
+                    public_key TEXT NOT NULL,
+                    sign_count INTEGER NOT NULL DEFAULT 0,
+                    nombre_dispositivo VARCHAR(160) NOT NULL DEFAULT 'Dispositivo Passkey',
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    ultimo_uso_en {tipo_ts} NULL
+                )
+                """
+            )
+        )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS auth_magic_links (
+                    id {tipo_pk},
+                    email VARCHAR(180) NOT NULL,
+                    token_hash VARCHAR(128) NOT NULL UNIQUE,
+                    expira_en {tipo_ts} NOT NULL,
+                    usado BOOLEAN NOT NULL DEFAULT FALSE,
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
+
 
 @asynccontextmanager
 async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
@@ -379,6 +415,7 @@ def verificar_salud() -> dict[str, str]:
 
 
 app.include_router(autenticacion.enrutador)
+app.include_router(auth_creator.enrutador)
 app.include_router(usuarios.enrutador)
 app.include_router(tasas.enrutador)
 app.include_router(catalogo.enrutador)

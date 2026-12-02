@@ -54,6 +54,45 @@ class Configuracion(BaseSettings):
     # Google Identity Services / OAuth 2.0
     GOOGLE_CLIENT_ID: str = ""
 
+    # Acceso seguro de Propietario/Creador sin contraseña (Passkey + Google + Magic Link)
+    CREATOR_EMAIL: str = ""
+    RP_ID: str = ""
+    RP_ORIGIN: str = ""
+    RP_NAME: str = "Tekio Electronics"
+
+    # Proveedores de correo para Magic Link (Resend o SMTP)
+    RESEND_API_KEY: str = ""
+    EMAIL_FROM: str = "Tekio Electronics <no-reply@tekio-admin.vercel.app>"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASS: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+
+    @property
+    def creator_email_efectivo(self) -> str:
+        return (self.CREATOR_EMAIL or os.getenv("CREATOR_EMAIL", "")).strip().lower()
+
+    @property
+    def rp_origin_efectivo(self) -> str:
+        raw = (self.RP_ORIGIN or os.getenv("RP_ORIGIN", "")).strip().rstrip("/")
+        if raw:
+            return raw
+        if self.es_vercel_serverless:
+            return self.url_frontend_efectiva
+        return "http://localhost:3000"
+
+    @property
+    def rp_id_efectivo(self) -> str:
+        raw = (self.RP_ID or os.getenv("RP_ID", "")).strip()
+        if raw:
+            return raw
+        from urllib.parse import urlparse
+
+        host = (urlparse(self.rp_origin_efectivo).hostname or "").strip()
+        return host or "localhost"
+
     @property
     def google_client_id_efectivo(self) -> str:
         return (self.GOOGLE_CLIENT_ID or os.getenv("GOOGLE_CLIENT_ID", "")).strip()

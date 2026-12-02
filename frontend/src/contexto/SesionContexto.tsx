@@ -11,6 +11,7 @@ interface ValorContextoSesion {
   cargandoTasa: boolean;
   iniciarSesion: (correo: string, clave: string) => Promise<void>;
   iniciarSesionGoogle: (credential: string) => Promise<void>;
+  establecerSesionDirecta: (respuesta: RespuestaLogin) => Promise<void>;
   cerrarSesion: () => void;
   recargarTasaHoy: () => Promise<void>;
   sincronizarTasaHoy: () => Promise<void>;
@@ -109,6 +110,15 @@ export function ProveedorSesion({ children }: { children: React.ReactNode }) {
     [recargarTasaHoy]
   );
 
+  const establecerSesionDirecta = useCallback(
+    async (respuesta: RespuestaLogin) => {
+      guardarToken(respuesta.token);
+      setUsuario(respuesta.usuario);
+      await recargarTasaHoy();
+    },
+    [recargarTasaHoy]
+  );
+
   const cerrarSesion = useCallback(() => {
     guardarToken(null);
     setUsuario(null);
@@ -124,6 +134,7 @@ export function ProveedorSesion({ children }: { children: React.ReactNode }) {
         cargandoTasa,
         iniciarSesion,
         iniciarSesionGoogle,
+        establecerSesionDirecta,
         cerrarSesion,
         recargarTasaHoy,
         sincronizarTasaHoy,
