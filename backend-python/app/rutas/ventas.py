@@ -73,6 +73,36 @@ from app.servicios.pdf_nota import generar_pdf_nota_entrega
 enrutador = APIRouter(prefix="/api", tags=["Ventas y Devoluciones"])
 
 
+ORIGENES_VENTA_VALIDOS: tuple[str, ...] = (
+    "LEAD",
+    "PASILLO",
+    "REFERIDO",
+    "INSTAGRAM",
+    "WHATSAPP",
+    "RECOMPRA",
+    "OTRO",
+)
+
+
+def normalizar_origen_venta(valor: str | None) -> str:
+    txt = (valor or "").strip().upper()
+    if not txt:
+        return "PASILLO"
+    if "LEAD" in txt:
+        return "LEAD"
+    if any(k in txt for k in ("PASILLO", "TIENDA", "LOCAL", "WALK")):
+        return "PASILLO"
+    if "REFER" in txt or "RECOMEND" in txt:
+        return "REFERIDO"
+    if "INSTAGRAM" in txt or txt == "IG":
+        return "INSTAGRAM"
+    if "WHATSAPP" in txt or txt == "WA":
+        return "WHATSAPP"
+    if "RECOMPRA" in txt or "RECURRENTE" in txt:
+        return "RECOMPRA"
+    return "OTRO"
+
+
 def redondear_usd(valor: Decimal) -> float:
     return float(valor.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
@@ -519,6 +549,7 @@ def serializar_venta(venta: Venta, incluir_costos: bool) -> dict[str, Any]:
         "tecnico_id": venta.tecnico_id,
         "tecnico": venta.tecnico.nombre if venta.tecnico else None,
         "canal_visita": venta.canal_visita,
+        "origen_venta": normalizar_origen_venta(getattr(venta, "origen_venta", "") or venta.canal_visita),
         "tipo_entrega": normalizar_tipo_entrega(venta.tipo_entrega),
         "datos_entrega": (
             json.loads(venta.datos_entrega_json)
@@ -765,6 +796,11 @@ def simular_venta(
 def listar_ventas(
     sucursal_id: int | None = Query(default=None),
     estado: EstadoVenta | None = Query(default=None),
+    asesor_id: int | None = Query(default=None),
+    origen_venta: str | None = Query(default=None),
+    fecha_desde: date | None = Query(default=None),
+    fecha_hasta: date | None = Query(default=None),
+    limite: int = Query(default=100, ge=1, le=500),
     usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
@@ -782,8 +818,21 @@ def listar_ventas(
         consulta = consulta.filter(Venta.sucursal_id == sucursal_id)
     if estado is not None:
         consulta = consulta.filter(Venta.estado == estado.value)
+    if asesor_id is not None:
+        consulta = consulta.filter(Venta.asesor_id == asesor_id)
+    if fecha_desde is not None:
+        consulta = consulta.filter(Venta.fecha >= fecha_desde)
+    if fecha_hasta is not None:
+        consulta = consulta.filter(Venta.fecha <= fecha_hasta)
 
-    ventas = consulta.order_by(Venta.id.desc()).limit(100).all()
+    ventas = consulta.order_by(Venta.id.desc()).limit(limite).all()
+    if origen_venta and origen_venta.strip():
+        origen_norm = normalizar_origen_venta(origen_venta)
+        ventas = [
+            v
+            for v in ventas
+            if normalizar_origen_venta(getattr(v, "origen_venta", "") or v.canal_visita) == origen_norm
+        ]
     return sanear_respuesta_costos(
         [serializar_venta(v, incluir_costos) for v in ventas],
         usuario_actual.rol,
@@ -934,6 +983,7 @@ def crear_venta(
         asesor_id=datos.asesor_id,
         tecnico_id=datos.tecnico_id,
         canal_visita=datos.canal_visita.strip(),
+        origen_venta=normalizar_origen_venta(datos.origen_venta or datos.canal_visita),
         tipo_entrega=tipo_entrega_norm,
         datos_entrega_json=(
             json.dumps(datos.datos_entrega, ensure_ascii=False)

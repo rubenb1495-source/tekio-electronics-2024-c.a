@@ -53,6 +53,7 @@ class VentaCrearEntrada(BaseModel):
     asesor_id: int | None = None
     tecnico_id: int | None = None
     canal_visita: str = Field(default="Tienda", max_length=60)
+    origen_venta: str | None = Field(default=None, max_length=40)
     entrega: str = Field(default="RETIRO_TIENDA", max_length=60)
     datos_entrega: dict[str, Any] | None = None
     envio_destinatario_nombre: str | None = Field(default=None, max_length=180)

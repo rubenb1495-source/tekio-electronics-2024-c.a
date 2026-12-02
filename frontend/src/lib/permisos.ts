@@ -32,6 +32,7 @@ export function obtenerPermisos(
   const esAdmin = r === "DIRECCION" || r === "ADMINISTRACION";
   const esDireccion = r === "DIRECCION";
   const esEncargado = r === "ENCARGADO";
+  const esLiderVentas = r === "LIDER_VENTAS" || (r as string) === "LIDER_COMERCIAL";
   const esLogistica = esAdmin || r === "LOGISTICA";
 
   return {
@@ -44,14 +45,14 @@ export function obtenerPermisos(
     puedeVerCostos: esLogistica,
     puedeGestionarCatalogo: esLogistica,
     puedeGestionarCompras: esLogistica,
-    puedeRegistrarTraslados: esLogistica || esEncargado || r === "LIDER" || r === "LIDER_VENTAS",
+    puedeRegistrarTraslados: esLogistica || esEncargado || r === "LIDER" || esLiderVentas,
     puedeLiquidar: esAdmin,
-    puedeVerComisiones: esAdmin || esEncargado || r === "LIDER_VENTAS",
+    puedeVerComisiones: esAdmin || esEncargado || esLiderVentas,
     puedeVerFinanzasGlobales: esAdmin,
     puedeGestionarUsuarios: esAdmin,
     puedeEditarTasasManual: esAdmin,
     puedeTaller: esLogistica || r === "TECNICO",
-    sucursalRestringidaId: esAdmin ? null : (sucursalId ?? null),
+    sucursalRestringidaId: esAdmin || esLiderVentas ? null : (sucursalId ?? null),
   };
 }
 
@@ -78,7 +79,24 @@ export function puedeAccederRuta(
 
   // Ventas en Vivo (exclusivo Dirección, Administración y Líder de Ventas)
   if (ruta.startsWith("/dashboard/ventas-en-vivo")) {
-    return p.esAdmin || rol === "LIDER_VENTAS";
+    return p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL";
+  }
+
+  // Demanda Insatisfecha (equipo comercial completo + Dirección/Admin)
+  if (ruta.startsWith("/dashboard/lider/demanda")) {
+    return (
+      p.esAdmin ||
+      rol === "LIDER_VENTAS" ||
+      (rol as string) === "LIDER_COMERCIAL" ||
+      rol === "LIDER" ||
+      rol === "ENCARGADO" ||
+      rol === "ASESORA"
+    );
+  }
+
+  // Panel del Líder y Cierre Diario Comercial
+  if (ruta.startsWith("/dashboard/lider")) {
+    return p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL";
   }
 
   // Finanzas globales (bancos, pagos, CxC, Cashea, conciliación, tesorería, contabilidad, fiscal, nómina, auditoría)

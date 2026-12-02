@@ -187,6 +187,13 @@ export default function PaginaHistorialVentas() {
             </span>
           )}
         </button>
+        <Link
+          href="/dashboard/lider/demanda"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition ml-auto"
+        >
+          <AlertCircle className="w-4 h-4 text-[#E85A28]" />
+          Registrar pedido sin stock
+        </Link>
       </div>
 
       {tabActiva === "apartados" ? (

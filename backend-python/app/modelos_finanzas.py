@@ -112,6 +112,7 @@ class Venta(Base):
     asesor_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
     tecnico_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
     canal_visita: Mapped[str] = mapped_column(String(60), default="Tienda", nullable=False)
+    origen_venta: Mapped[str] = mapped_column(String(40), default="", nullable=False, index=True)
     tipo_entrega: Mapped[str] = mapped_column(String(60), default="RETIRO_TIENDA", nullable=False)
     datos_entrega_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
     envio_destinatario_nombre: Mapped[str] = mapped_column(String(180), default="", nullable=False)

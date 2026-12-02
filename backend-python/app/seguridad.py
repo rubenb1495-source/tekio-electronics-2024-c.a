@@ -21,6 +21,8 @@ esquema_bearer = HTTPBearer(auto_error=False)
 ROLES_SIN_COSTOS: frozenset[str] = frozenset({
     RolUsuario.ENCARGADO.value,
     RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
+    "LIDER_COMERCIAL",
     RolUsuario.ASESORA.value,
     RolUsuario.TECNICO.value,
 })

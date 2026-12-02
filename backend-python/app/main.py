@@ -16,10 +16,11 @@ from app import modelos_activos_fijos as _modelos_activos_fijos  # noqa: F401
 from app import modelos_admin_finanzas as _modelos_admin_finanzas  # noqa: F401
 from app import modelos_contabilidad as _modelos_contabilidad  # noqa: F401
 from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
+from app import modelos_lider as _modelos_lider  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -82,6 +83,7 @@ def asegurar_columnas_compatibles() -> None:
         columnas_vta = {col["name"] for col in inspector.get_columns("ventas")}
         tipo_ts_vta = "TIMESTAMPTZ" if motor.dialect.name == "postgresql" else "DATETIME"
         nuevas_ventas = [
+            ("origen_venta", "VARCHAR(40) NOT NULL DEFAULT ''"),
             ("datos_entrega_json", "TEXT NOT NULL DEFAULT ''"),
             ("envio_destinatario_nombre", "VARCHAR(180) NOT NULL DEFAULT ''"),
             ("envio_destinatario_documento", "VARCHAR(60) NOT NULL DEFAULT ''"),
@@ -487,6 +489,7 @@ app.include_router(logistica.enrutador)
 app.include_router(logistica.enrutador_inventario)
 app.include_router(recepcion_compras.enrutador)
 app.include_router(taller.enrutador)
+app.include_router(lider_ventas.enrutador)
 app.include_router(ventas.enrutador)
 app.include_router(finanzas.enrutador)
 app.include_router(cashea_conciliacion.enrutador)

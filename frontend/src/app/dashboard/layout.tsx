@@ -140,6 +140,29 @@ export default function DisenoDashboard({
           visible: esAdmin || usuario.rol === "LIDER_VENTAS",
         },
         {
+          href: "/dashboard/lider",
+          etiqueta: "Panel Líder Comercial",
+          icono: <Award className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: esAdmin || usuario.rol === "LIDER_VENTAS",
+        },
+        {
+          href: "/dashboard/lider/cierre-diario",
+          etiqueta: "Cierre Diario Comercial",
+          icono: <FileSpreadsheet className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || usuario.rol === "LIDER_VENTAS",
+        },
+        {
+          href: "/dashboard/lider/demanda",
+          etiqueta: "Demanda sin Stock",
+          icono: <AlertTriangle className="w-4 h-4 shrink-0" />,
+          visible:
+            esAdmin ||
+            usuario.rol === "LIDER_VENTAS" ||
+            usuario.rol === "ASESORA" ||
+            usuario.rol === "LIDER" ||
+            usuario.rol === "ENCARGADO",
+        },
+        {
           href: "/dashboard/cotizaciones",
           etiqueta: "Cotizaciones",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,

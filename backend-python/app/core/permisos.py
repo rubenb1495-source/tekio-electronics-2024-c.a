@@ -82,7 +82,11 @@ MATRIZ_PERMISOS: dict[Permiso, frozenset[str]] = {
     Permiso.REGISTRAR_TRASLADO: ROLES_TRASLADOS_SUCURSAL,
     Permiso.CONFIRMAR_TRASLADO: ROLES_TODOS,
     Permiso.VER_FINANZAS_GLOBALES: ROLES_ADMIN,
-    Permiso.VER_COMISIONES: ROLES_ADMIN | frozenset({RolUsuario.ENCARGADO.value}),
+    Permiso.VER_COMISIONES: ROLES_ADMIN | frozenset({
+        RolUsuario.ENCARGADO.value,
+        RolUsuario.LIDER_VENTAS.value,
+        "LIDER_COMERCIAL",
+    }),
     Permiso.LIQUIDAR_COMISIONES: ROLES_ADMIN,
     Permiso.CIERRE_CAJA: ROLES_OPERATIVOS_POS,
     Permiso.CONFIRMAR_RECARGO_DIARIO: ROLES_TODOS,

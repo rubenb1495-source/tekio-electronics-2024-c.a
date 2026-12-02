@@ -1174,8 +1174,11 @@ export default function PaginaNuevaVentaPOS() {
                 className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
               >
                 <option value="Tienda">Tienda / Pasillo</option>
-                <option value="WhatsApp">WhatsApp / Leads</option>
+                <option value="Lead">Lead (Redes / Campaña)</option>
+                <option value="WhatsApp">WhatsApp</option>
                 <option value="Instagram">Instagram</option>
+                <option value="Referido">Referido</option>
+                <option value="Recompra">Recompra</option>
                 <option value="TikTok">TikTok</option>
                 <option value="Facebook">Facebook</option>
                 <option value="Otros">Otros</option>
