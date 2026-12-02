@@ -259,6 +259,8 @@ def crear_gasto_operativo(
     inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_id).first()
     if inst is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento/banco no encontrado.")
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(inst, "el pago de gastos operativos")
 
     fecha_op = datos.fecha or obtener_fecha_hoy()
     tasa_bcv, tasa_usdt = _tasa_bcv_usdt(bd, fecha_op)
@@ -1209,6 +1211,8 @@ def aprobar_y_pagar_nomina(
     inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_id).first()
     if inst is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento/banco no encontrado.")
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(inst, "el pago de gastos operativos")
 
     hoy = obtener_fecha_hoy()
     tasa_bcv, tasa_usdt = _tasa_bcv_usdt(bd, hoy)
@@ -1337,6 +1341,8 @@ def registrar_pago_rapido_nomina(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Instrumento/banco no encontrado.",
         )
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(inst, "el pago rápido de nómina, adelanto o préstamo")
 
     if datos.monto_usd is not None:
         monto_bruto_usd = datos.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

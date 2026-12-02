@@ -52,6 +52,7 @@ from app.servicios.estados_financieros_export import (
     generar_xlsx_balance_general,
     generar_xlsx_pl_escalonado,
 )
+from app.utils.tesoreria import es_instrumento_no_liquido, validar_instrumento_liquido
 
 
 enrutador = APIRouter(prefix="/api/finanzas", tags=["Motor Contable, Préstamos y Estados Financieros"])
@@ -335,6 +336,7 @@ def crear_prestamo(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Instrumento de desembolso no encontrado.",
             )
+        validar_instrumento_liquido(inst, contexto="desembolsar un préstamo")
 
     tasa_anual_efectiva = (
         (datos.tasa_interes_mensual_pct * Decimal("12")).quantize(
@@ -491,6 +493,8 @@ def pagar_cuota_prestamo(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Instrumento/banco no encontrado.",
         )
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(inst, "el pago de cuotas de préstamos")
 
     prestamo = cuota.prestamo
     capital_pagado_previo = sum(
@@ -887,8 +891,14 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
     tasa_bcv, tasa_usdt = _tasa_bcv_usdt_corte(bd, fecha_corte)
     tasa_conv = tasa_usdt if tasa_usdt > 0 else tasa_bcv
 
-    # 1. Cajas y Bancos (equivalente USD a fecha de corte)
-    instrumentos = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True)).all()
+    # 1. Cajas y Bancos (equivalente USD a fecha de corte, excluyendo Cashea/CxC/no líquidos)
+    from app.utils.tesoreria import es_instrumento_no_liquido
+
+    instrumentos = [
+        i
+        for i in bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True)).all()
+        if not es_instrumento_no_liquido(i)
+    ]
     pagos = (
         bd.query(Pago)
         .filter(Pago.anulado.is_(False), Pago.fecha <= fecha_corte)
@@ -910,15 +920,22 @@ def _calcular_balance_general(bd: Session, fecha_corte: date) -> dict[str, Any]:
             equiv = s_orig.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         cajas_bancos += equiv
 
-    # 2. CxC Clientes y Cashea por Cobrar
-    cxcs = (
+    # 2. CxC Clientes y Cashea por Cobrar (excluyendo ventas ANULADA / DEVUELTA para cuadrar exacto con Conciliación Cashea)
+    cxcs_raw = (
         bd.query(CuentaPorCobrar)
+        .options(joinedload(CuentaPorCobrar.venta))
         .filter(
             CuentaPorCobrar.estado == EstadoCuentaPorCobrar.PENDIENTE.value,
             CuentaPorCobrar.saldo_pendiente_usd > Decimal("0"),
         )
         .all()
     )
+    cxcs = [
+        c
+        for c in cxcs_raw
+        if c.venta is None
+        or c.venta.estado not in (EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value)
+    ]
     cxc_clientes = sum(
         (c.saldo_pendiente_usd for c in cxcs if c.tipo != TipoCuentaPorCobrar.CASHEA.value),
         Decimal("0.00"),
@@ -1365,6 +1382,8 @@ def registrar_reparto_utilidades(
     )
     if inst is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento/banco no encontrado.")
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(inst, "el reparto de utilidades a socios")
 
     fecha_pago = datos.fecha_pago or obtener_fecha_hoy()
     anio, mes = int(datos.periodo_mes.split("-")[0]), int(datos.periodo_mes.split("-")[1])

@@ -1297,31 +1297,10 @@ def crear_venta(
             creado_por_id=usuario_actual.id,
         )
 
-    if calc["total_deducciones_cashea_usd"] > Decimal("0.00"):
-        registrar_asiento(
-            bd,
-            fecha=fecha_op,
-            referencia=numero_venta,
-            modulo_origen="CASHEA_DEDUCCIONES",
-            entidad_id=venta.id,
-            descripcion=(
-                f"Deducciones financieras Cashea {numero_venta} "
-                f"(4% total + 4% financiado + 16% IVA + 2% ISLR)"
-            ),
-            lineas=[
-                {
-                    "codigo_cuenta": "6.3.03",
-                    "debe_usd": calc["total_deducciones_cashea_usd"],
-                    "descripcion": f"Comisión/Impuestos Cashea {numero_venta}",
-                },
-                {
-                    "codigo_cuenta": "1.1.03",
-                    "haber_usd": calc["total_deducciones_cashea_usd"],
-                    "descripcion": f"Ajuste neto Cashea por cobrar {numero_venta}",
-                },
-            ],
-            creado_por_id=usuario_actual.id,
-        )
+    # Doble Momento Contable Cashea:
+    # Momento 1 (aquí al emitir venta): Debe 1.1.01 (inicial líquida) + Debe 1.1.03 (100% financiado Cashea) / Haber 4.1.01/4.1.02.
+    # Momento 2 (en cashea_conciliacion.py al liquidar lote): Debe 1.1.01 (neto depositado) + Debe 6.3.03 (comisiones reales) / Haber 1.1.03 (100% financiado).
+    # Por lo tanto, NO se registra gasto de comisiones Cashea (6.3.03) al momento de la venta.
 
     bd.commit()
 

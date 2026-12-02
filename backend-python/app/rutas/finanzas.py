@@ -53,6 +53,7 @@ from app.core.permisos import (
     validar_sucursal_permitida,
 )
 from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, requerir_roles
+from app.utils.tesoreria import es_instrumento_no_liquido, validar_instrumento_liquido
 
 
 enrutador = APIRouter(prefix="/api/finanzas", tags=["Finanzas, Conciliación y Cierres"])
@@ -62,30 +63,39 @@ enrutador = APIRouter(prefix="/api/finanzas", tags=["Finanzas, Conciliación y C
 
 @enrutador.get("/instrumentos")
 def listar_instrumentos(
+    solo_liquidos: bool = Query(default=False),
     _usuario: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
+    from app.utils.tesoreria import es_instrumento_no_liquido
+
     filas = (
         bd.query(InstrumentoFinanciero)
         .filter(InstrumentoFinanciero.activo.is_(True))
         .order_by(InstrumentoFinanciero.id.asc())
         .all()
     )
-    return [
-        {
-            "id": i.id,
-            "nombre": i.nombre,
-            "moneda": i.moneda,
-            "tipo_precio": i.tipo_precio,
-            "tipo_instrumento": i.tipo_instrumento or "",
-            "cuenta_contable": i.cuenta_contable or "",
-            "sucursal_id": i.sucursal_id,
-            "requiere_verificacion": i.requiere_verificacion,
-            "liquida_en_bs": i.liquida_en_bs,
-            "saldo_inicial": redondear_usd(i.saldo_inicial or Decimal("0")),
-        }
-        for i in filas
-    ]
+    resultado = []
+    for i in filas:
+        es_liq = not es_instrumento_no_liquido(i)
+        if solo_liquidos and not es_liq:
+            continue
+        resultado.append(
+            {
+                "id": i.id,
+                "nombre": i.nombre,
+                "moneda": i.moneda,
+                "tipo_precio": i.tipo_precio,
+                "tipo_instrumento": i.tipo_instrumento or "",
+                "cuenta_contable": i.cuenta_contable or "",
+                "sucursal_id": i.sucursal_id,
+                "requiere_verificacion": i.requiere_verificacion,
+                "liquida_en_bs": i.liquida_en_bs,
+                "es_liquido": es_liq,
+                "saldo_inicial": redondear_usd(i.saldo_inicial or Decimal("0")),
+            }
+        )
+    return resultado
 
 
 class SaldoInicialInstrumentoEntrada(BaseModel):
@@ -457,12 +467,7 @@ def registrar_abono_cxc(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Instrumento #{item.instrumento_id} no encontrado.",
             )
-        nom_low = (inst.nombre or "").lower()
-        if "cuenta por cobrar" in nom_low or "cashea" in nom_low:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"No se puede registrar un abono usando el instrumento '{inst.nombre}'.",
-            )
+        validar_instrumento_liquido(inst, contexto="registrar un abono a cuenta por cobrar")
         if inst.moneda == MonedaInstrumento.BS.value and (tasa is None or tasa_bcv <= 0):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -602,6 +607,7 @@ def liquidar_cashea(
     )
     if destino is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento destino no encontrado.")
+    validar_instrumento_liquido(destino, contexto="recibir una liquidación de Cashea")
 
     cuentas_directas = (
         bd.query(CuentaPorCobrar)
@@ -651,7 +657,7 @@ def liquidar_cashea(
             venta_id=None,
             instrumento_id=destino.id,
             fecha=datos.fecha_pago,
-            tipo_movimiento=TipoMovimientoPago.TRASLADO.value,
+            tipo_movimiento=TipoMovimientoPago.INGRESO.value,
             tipo_documento=TipoDocumentoPago.CASHEA.value,
             monto_moneda_origen=monto_origen,
             moneda=destino.moneda,
@@ -672,6 +678,56 @@ def liquidar_cashea(
     for c in cuentas:
         c.saldo_pendiente_usd = Decimal("0")
         c.estado = EstadoCuentaPorCobrar.PAGADA.value
+
+    if ventas_ids_lote:
+        ventas_lote = bd.query(Venta).filter(Venta.id.in_(ventas_ids_lote)).all()
+        for vl in ventas_lote:
+            vl.cashea_estado_conciliacion = "CONCILIADO"
+            vl.cashea_fecha_pago_real = datos.fecha_pago
+            vl.cashea_referencia_pago = datos.referencia.strip()
+
+    # Momento 2 contable: Debe 1.1.01 (neto real) + Debe 6.3.03 (comisiones/retenciones) / Haber 1.1.03 (100% financiado)
+    descuento_total_usd = max(Decimal("0.00"), total_bruto_usd - neto_usd)
+    lineas_cashea: list[dict[str, Any]] = []
+    if neto_usd > Decimal("0.00"):
+        lineas_cashea.append(
+            {
+                "codigo_cuenta": "1.1.01",
+                "debe_usd": neto_usd,
+                "descripcion": f"Depósito neto Cashea en {destino.nombre}",
+            }
+        )
+    if descuento_total_usd > Decimal("0.00"):
+        lineas_cashea.append(
+            {
+                "codigo_cuenta": "6.3.03",
+                "debe_usd": descuento_total_usd,
+                "descripcion": "Comisiones e impuestos reales Cashea",
+            }
+        )
+    if total_bruto_usd > Decimal("0.00"):
+        lineas_cashea.append(
+            {
+                "codigo_cuenta": "1.1.03",
+                "haber_usd": total_bruto_usd,
+                "descripcion": f"Cancelación CxC Cashea ({notas_unicas} notas)",
+            }
+        )
+        from app.servicios.contabilidad_service import registrar_asiento
+
+        registrar_asiento(
+            bd,
+            fecha=datos.fecha_pago,
+            referencia=(datos.referencia.strip() or f"LIQ-CASHEA-{datos.fecha_pago.isoformat()}")[:110],
+            modulo_origen="CASHEA_LIQUIDACION",
+            entidad_id=cuentas[0].id,
+            descripcion=(
+                f"Liquidación manual Cashea ({notas_unicas} notas) · Bruto ${redondear_usd(total_bruto_usd):.2f} · "
+                f"Neto ${redondear_usd(neto_usd):.2f}"
+            ),
+            lineas=lineas_cashea,
+            creado_por_id=_usuario.id,
+        )
 
     bd.commit()
     return {

@@ -136,7 +136,7 @@ export default function PaginaCompras() {
         solicitarApi<ComprasPaginadas>("/api/logistica/compras"),
         solicitarApi<Tercero[]>("/api/logistica/terceros"),
         solicitarApi<Sucursal[]>("/api/sucursales"),
-        solicitarApi<InstrumentoBasico[]>("/api/finanzas/instrumentos").catch(() => []),
+        solicitarApi<InstrumentoBasico[]>("/api/finanzas/instrumentos?solo_liquidos=true").catch(() => []),
         solicitarApi<PrestamoBasico[]>("/api/finanzas/prestamos").catch(() => []),
       ]);
       setCompras(respCompras.elementos);

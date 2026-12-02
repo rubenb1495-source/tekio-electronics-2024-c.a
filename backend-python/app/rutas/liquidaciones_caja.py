@@ -53,6 +53,7 @@ from app.rutas.tasas import obtener_fecha_hoy
 from app.rutas.ventas import generar_correlativo_corto, redondear_usd, verificar_mes_abierto
 from app.core.permisos import Permiso, require_permiso, validar_sucursal_permitida
 from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, requerir_roles
+from app.utils.tesoreria import es_instrumento_no_liquido, validar_instrumento_liquido
 from app.servicios.auditoria_service import registrar_auditoria
 from app.servicios.pdf_documentos import (
     generar_pdf_cierre_caja,
@@ -257,6 +258,8 @@ def crear_liquidacion_comisiones(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Instrumento financiero no encontrado.",
         )
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(instrumento, "el pago de liquidación de comisiones")
 
     f_ini, f_fin = datos.fecha_inicio, datos.fecha_fin
     if f_ini > f_fin:
@@ -568,14 +571,21 @@ def _calcular_preview_cierre_caja(
         inst_id = inst.id if inst else 0
         inst_nom = inst.nombre if inst else "Otro instrumento"
         mon = p.moneda
-        es_cashea = "cashea" in inst_nom.lower()
-        es_efectivo_usd = ("efectivo" in inst_nom.lower() or "caja" in inst_nom.lower()) and mon == MonedaInstrumento.USD.value
+        es_no_liquido = es_instrumento_no_liquido(inst) if inst is not None else False
+        inst_tipo = (getattr(inst, "tipo_instrumento", None) or "").upper() if inst is not None else ""
+        es_cashea = es_no_liquido and (inst_tipo == "CASHEA" or "cashea" in inst_nom.lower())
+        es_efectivo_usd = (
+            not es_no_liquido
+            and ("efectivo" in inst_nom.lower() or "caja" in inst_nom.lower())
+            and mon == MonedaInstrumento.USD.value
+        )
 
         if inst_id not in por_inst:
             por_inst[inst_id] = {
                 "instrumento_id": inst_id,
                 "instrumento": inst_nom,
                 "moneda": mon,
+                "es_liquido": not es_no_liquido,
                 "ingresos_origen": Decimal("0"),
                 "egresos_origen": Decimal("0"),
                 "ingresos_usd": Decimal("0"),
@@ -589,17 +599,18 @@ def _calcular_preview_cierre_caja(
         if p.tipo_movimiento == TipoMovimientoPago.EGRESO.value:
             entry["egresos_origen"] += p.monto_moneda_origen
             entry["egresos_usd"] += p.usd_nominal
-            if mon == MonedaInstrumento.BS.value:
-                total_egresos_bs += p.monto_moneda_origen
-            total_egresos_usd += p.usd_nominal
-            if es_efectivo_usd:
-                efectivo_esperado_usd -= p.usd_nominal
+            if not es_no_liquido:
+                if mon == MonedaInstrumento.BS.value:
+                    total_egresos_bs += p.monto_moneda_origen
+                total_egresos_usd += p.usd_nominal
+                if es_efectivo_usd:
+                    efectivo_esperado_usd -= p.usd_nominal
         else:
             entry["ingresos_origen"] += p.monto_moneda_origen
             entry["ingresos_usd"] += p.usd_nominal
             if es_cashea:
                 total_cashea_usd += p.usd_nominal
-            else:
+            elif not es_no_liquido:
                 if mon == MonedaInstrumento.BS.value:
                     total_ingresos_bs += p.monto_moneda_origen
                 total_ingresos_usd += p.usd_nominal
@@ -611,6 +622,7 @@ def _calcular_preview_cierre_caja(
             "instrumento_id": d["instrumento_id"],
             "instrumento": d["instrumento"],
             "moneda": d["moneda"],
+            "es_liquido": d["es_liquido"],
             "ingresos_origen": redondear_usd(d["ingresos_origen"]),
             "egresos_origen": redondear_usd(d["egresos_origen"]),
             "neto_origen": redondear_usd(d["ingresos_origen"] - d["egresos_origen"]),
@@ -1193,10 +1205,12 @@ def obtener_tablero_saldos_cierre(
 
     tiene_cajas_con_sucursal = any(i.sucursal_id is not None for i in instrumentos_activos)
 
+    from app.utils.tesoreria import es_instrumento_no_liquido
+
     for inst in instrumentos_activos:
-        nom_l = inst.nombre.lower()
-        if "cashea" in nom_l or "parte de pago" in nom_l or "cuenta por cobrar" in nom_l:
+        if es_instrumento_no_liquido(inst):
             continue
+        nom_l = inst.nombre.lower()
         saldo_orig = saldos_por_inst.get(inst.id, Decimal("0.00"))
         equiv_usd = (
             (saldo_orig / tasa_conv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

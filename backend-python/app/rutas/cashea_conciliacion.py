@@ -819,6 +819,8 @@ def confirmar_reporte_cashea(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Instrumento/banco destino no encontrado.",
         )
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(destino, "el depósito de liquidación de Cashea")
 
     tasa_row = (
         bd.query(TasaDiaria)

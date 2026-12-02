@@ -112,7 +112,7 @@ export default function PaginaDevolucionesGarantias() {
         solicitarApi<VentaResumen[]>("/api/ventas"),
         solicitarApi<EquipoInventario[]>("/api/logistica/inventario/equipos?estado=LISTO"),
         solicitarApi<CatalogoPaginado>("/api/catalogo?limite=200"),
-        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
       ]);
       setDevoluciones(respDev);
       setVentas(

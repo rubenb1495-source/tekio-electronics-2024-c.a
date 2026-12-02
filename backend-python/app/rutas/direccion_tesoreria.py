@@ -335,13 +335,19 @@ def obtener_resumen_direccion(
     tasa_bcv, tasa_usdt, recargo_pct = _obtener_tasas_vigentes(bd, hoy)
     tasa_conv_bs = tasa_usdt if tasa_usdt > 0 else tasa_bcv
 
-    # 1. Cajas y Bancos en vivo
-    instrumentos = (
-        bd.query(InstrumentoFinanciero)
-        .filter(InstrumentoFinanciero.activo.is_(True))
-        .order_by(InstrumentoFinanciero.id.asc())
-        .all()
-    )
+    # 1. Cajas y Bancos en vivo (solo instrumentos líquidos; excluye Cashea/CxC/parte de pago)
+    from app.utils.tesoreria import es_instrumento_no_liquido
+
+    instrumentos = [
+        i
+        for i in (
+            bd.query(InstrumentoFinanciero)
+            .filter(InstrumentoFinanciero.activo.is_(True))
+            .order_by(InstrumentoFinanciero.id.asc())
+            .all()
+        )
+        if not es_instrumento_no_liquido(i)
+    ]
     pagos_activos = (
         bd.query(Pago)
         .filter(Pago.anulado.is_(False))
@@ -653,20 +659,10 @@ def registrar_movimiento_tesoreria(
             detail="Instrumento financiero de origen o destino no encontrado.",
         )
 
-    no_liquidos = {
-        "cashea · financiado",
-        "equipo como parte de pago",
-        "cuenta por cobrar",
-    }
-    for etiqueta, inst_chk in (("origen", inst_orig), ("destino", inst_dest)):
-        if inst_chk.nombre.strip().lower() in no_liquidos:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    f"El instrumento de {etiqueta} '{inst_chk.nombre}' no es un instrumento líquido "
-                    "y no puede usarse en transferencias ni cambios de divisas."
-                ),
-            )
+    from app.utils.tesoreria import validar_instrumento_liquido
+
+    validar_instrumento_liquido(inst_orig, "transferencias o cambios de divisas (origen)")
+    validar_instrumento_liquido(inst_dest, "transferencias o cambios de divisas (destino)")
 
     fecha_op = datos.fecha or obtener_fecha_hoy()
     tasa_bcv, tasa_usdt, _ = _obtener_tasas_vigentes(bd, fecha_op)

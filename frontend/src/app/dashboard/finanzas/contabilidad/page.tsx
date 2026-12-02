@@ -101,7 +101,7 @@ export default function PaginaContabilidadPyL() {
   useEffect(() => {
     Promise.all([
       solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
-      solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos").catch(() => []),
+      solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true").catch(() => []),
     ]).then(([s, i]) => {
       setSucursales(s);
       setInstrumentos(i);

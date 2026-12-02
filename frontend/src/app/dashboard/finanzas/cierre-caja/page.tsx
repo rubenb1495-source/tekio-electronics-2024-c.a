@@ -596,10 +596,13 @@ export default function PaginaCierreCajaDiario() {
 
           <div className="bg-white/75 backdrop-blur-md p-4 rounded-2xl border border-white/60 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border-t-2 border-t-purple-600">
             <p className="text-[11px] font-bold uppercase text-neutral-500">
-              Cashea Financiado
+              Financiado Cashea (CxC)
             </p>
             <p className="text-xl font-black text-purple-700 mt-1 tabular-nums">
               {formatearUsd(preview.total_cashea_usd)}
+            </p>
+            <p className="text-[10px] font-semibold text-purple-600/90 mt-0.5">
+              Informativo · No suma a caja/bancos
             </p>
           </div>
 
@@ -656,34 +659,51 @@ export default function PaginaCierreCajaDiario() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100">
-                  {preview.desglose_instrumentos.map((d) => (
-                    <tr key={d.instrumento_id} className="hover:bg-white/60">
-                      <td className="px-4 py-2.5 font-semibold text-[#191818]">
-                        {d.instrumento}
-                        <span className="block text-[11px] font-normal text-neutral-400">
-                          {d.cantidad_movimientos} mov.
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-center text-xs font-bold text-neutral-600">
-                        {d.moneda}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700 font-semibold">
-                        {d.moneda === "BS"
-                          ? formatearBs(d.ingresos_origen)
-                          : formatearUsd(d.ingresos_origen)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-red-600 font-semibold">
-                        {d.moneda === "BS"
-                          ? formatearBs(d.egresos_origen)
-                          : formatearUsd(d.egresos_origen)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums font-black text-[#191818]">
-                        {formatearUsd(d.neto_usd)}
-                      </td>
-                    </tr>
-                  ))}
+                  {preview.desglose_instrumentos
+                    .filter((d) => d.es_liquido !== false)
+                    .map((d) => (
+                      <tr key={d.instrumento_id} className="hover:bg-white/60">
+                        <td className="px-4 py-2.5 font-semibold text-[#191818]">
+                          {d.instrumento}
+                          <span className="block text-[11px] font-normal text-neutral-400">
+                            {d.cantidad_movimientos} mov.
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-center text-xs font-bold text-neutral-600">
+                          {d.moneda}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700 font-semibold">
+                          {d.moneda === "BS"
+                            ? formatearBs(d.ingresos_origen)
+                            : formatearUsd(d.ingresos_origen)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-red-600 font-semibold">
+                          {d.moneda === "BS"
+                            ? formatearBs(d.egresos_origen)
+                            : formatearUsd(d.egresos_origen)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums font-black text-[#191818]">
+                          {formatearUsd(d.neto_usd)}
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
+              {preview.total_cashea_usd > 0 && (
+                <div className="px-4 py-3 bg-purple-50/70 border-t border-purple-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-black text-purple-900">
+                      Financiado Cashea (CxC)
+                    </span>
+                    <span className="block text-[11px] text-purple-700">
+                      Línea informativa · Cuenta por Cobrar (no suma a efectivo ni bancos recibidos hoy)
+                    </span>
+                  </div>
+                  <span className="text-sm font-black text-purple-800 tabular-nums">
+                    {formatearUsd(preview.total_cashea_usd)}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>

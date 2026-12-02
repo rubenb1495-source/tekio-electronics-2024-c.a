@@ -5,6 +5,7 @@ export interface InstrumentoFinanciero {
   tipo_precio: "PROMO" | "REGULAR";
   requiere_verificacion: boolean;
   liquida_en_bs: boolean;
+  es_liquido?: boolean;
   activo?: boolean;
 }
 
@@ -362,6 +363,7 @@ export interface DesgloseInstrumentoCaja {
   instrumento_id: number;
   instrumento: string;
   moneda: "USD" | "USDT" | "BS" | string;
+  es_liquido?: boolean;
   ingresos_origen: number;
   egresos_origen: number;
   neto_origen: number;

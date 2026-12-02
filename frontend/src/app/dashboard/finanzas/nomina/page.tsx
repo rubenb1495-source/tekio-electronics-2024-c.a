@@ -118,7 +118,7 @@ export default function PaginaNominaLaboral() {
         solicitarApi<EmpleadoNomina[]>("/api/finanzas/nomina/empleados"),
         solicitarApi<PeriodoNomina[]>("/api/finanzas/nomina/periodos"),
         solicitarApi<UsuarioOperativo[]>("/api/usuarios/operativos"),
-        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
       ]);
       setEmpleados(emps);
       setPeriodos(pers);

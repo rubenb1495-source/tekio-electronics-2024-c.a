@@ -653,6 +653,8 @@ def crear_compra(
                                 status_code=status.HTTP_404_NOT_FOUND,
                                 detail=f"El instrumento de pago ID {p_item.instrumento_id} no existe.",
                             )
+                        from app.utils.tesoreria import validar_instrumento_liquido
+                        validar_instrumento_liquido(inst, "el pago de compras a proveedores")
                         etiqueta_inst = inst.nombre
                         bd.add(
                             Pago(

@@ -95,7 +95,7 @@ export default function PaginaPrestamos() {
     try {
       const [respPrest, respInst] = await Promise.all([
         solicitarApi<PrestamoResumen[]>("/api/finanzas/prestamos"),
-        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
       ]);
       setPrestamos(respPrest);
       setInstrumentos(respInst);
