@@ -242,7 +242,10 @@ export default function PaginaNuevaVentaPOS() {
         ]);
       const activas = respSuc.filter((s) => s.estado === "ACTIVA");
       setSucursales(activas);
-      setInstrumentos(respInst);
+      const instPos = respInst.filter(
+        (i) => !i.nombre.toLowerCase().includes("cuenta por cobrar")
+      );
+      setInstrumentos(instPos);
       setCatalogo(respCat.elementos);
       setUsuariosOperativos(respOps);
       setClientes(respCli);
