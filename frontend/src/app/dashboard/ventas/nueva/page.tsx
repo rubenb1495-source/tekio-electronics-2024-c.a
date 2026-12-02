@@ -15,6 +15,7 @@ import {
   Printer,
   Search,
   ShoppingCart,
+  Smartphone,
   Trash2,
   UserPlus,
   Wrench,
@@ -2288,159 +2289,256 @@ export default function PaginaNuevaVentaPOS() {
             Permitir registrar como Cuenta por Cobrar (CON_SALDO)
           </label>
 
-          {/* Bloque opcional de Vuelto en Bs por Pago Móvil (USDT / BCV / Bs exacto) */}
-          <div className="rounded-2xl border border-neutral-200 bg-[#F6F6F6]/70 p-4 space-y-3">
-            <label className="flex items-center justify-between gap-2 cursor-pointer">
-              <div>
-                <p className="text-xs font-black text-[#191818]">
-                  ¿El cliente requiere Vuelto en Bs por Pago Móvil?
-                </p>
-                <p className="text-[11px] text-neutral-500">
-                  Por defecto a tasa USDT (puedes elegir BCV o monto exacto en Bs si el cliente pasó de más).
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={vueltoPmActivo}
-                onChange={(e) => setVueltoPmActivo(e.target.checked)}
-                className="w-4 h-4 accent-[#E85A28]"
-              />
-            </label>
-            {vueltoPmActivo && (
-              <div className="space-y-3 pt-2 border-t border-neutral-200">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-neutral-600 mr-1">
-                    Tasa:
-                  </span>
-                  {(
-                    [
-                      {
-                        id: "USDT" as const,
-                        label: `USDT${tasaHoy?.tasa_usdt ? ` (${Number(tasaHoy.tasa_usdt).toFixed(2)})` : ""}`,
-                      },
-                      {
-                        id: "BCV" as const,
-                        label: `BCV${tasaHoy?.tasa_bcv ? ` (${Number(tasaHoy.tasa_bcv).toFixed(2)})` : ""}`,
-                      },
-                      { id: "BS_EXACTO" as const, label: "Bs exacto" },
-                    ]
-                  ).map((op) => (
-                    <button
-                      key={op.id}
-                      type="button"
-                      onClick={() => setVueltoPmTipoTasa(op.id)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition ${
-                        vueltoPmTipoTasa === op.id
-                          ? "bg-[#E85A28] border-[#E85A28] text-white"
-                          : "bg-white border-neutral-300 text-[#191818] hover:border-[#E85A28]/60"
+          {/* Bloque dinámico de Vuelto en Bs por Pago Móvil (USDT / BCV / Bs exacto) */}
+          {(() => {
+            const tasaUsdtUi = Number(tasaHoy?.tasa_usdt || 0);
+            const tasaBcvUi = Number(tasaHoy?.tasa_bcv || 0);
+            const montoBsPreview =
+              vueltoPmTipoTasa === "BS_EXACTO"
+                ? Number(vueltoPmMontoBs || 0)
+                : vueltoPmTipoTasa === "BCV"
+                  ? Number(vueltoPmMontoUsd || 0) * tasaBcvUi
+                  : Number(vueltoPmMontoUsd || 0) * tasaUsdtUi;
+            const bancosRapidos = ["Banesco", "Mercantil", "BDV", "Provincial", "BNC", "Bancamiga"];
+
+            return (
+              <div
+                className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
+                  vueltoPmActivo
+                    ? "border-[#E85A28]/50 bg-gradient-to-br from-[#FDF0EB]/80 via-white to-[#FFF8F5] shadow-sm"
+                    : "border-neutral-200 bg-white hover:border-[#E85A28]/40"
+                }`}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setVueltoPmActivo((prev) => !prev)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setVueltoPmActivo((prev) => !prev);
+                    }
+                  }}
+                  className="p-4 flex items-center justify-between gap-3 cursor-pointer select-none"
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                        vueltoPmActivo
+                          ? "bg-[#E85A28] text-white shadow-xs"
+                          : "bg-[#FDF0EB] text-[#E85A28]"
                       }`}
                     >
-                      {op.label}
-                    </button>
-                  ))}
+                      <Smartphone className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-black text-[#191818]">
+                          Vuelto en Bs por Pago Móvil
+                        </p>
+                        {vueltoPmActivo && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E85A28] text-white">
+                            Activo
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        Calcula a tasa USDT, BCV o Bs exacto y envíalo directo a la cola de Tesorería.
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                      vueltoPmActivo ? "bg-[#E85A28]" : "bg-neutral-300"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                        vueltoPmActivo ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {vueltoPmTipoTasa === "BS_EXACTO" ? (
-                    <div>
-                      <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                        Monto exacto a devolver (Bs) *
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={vueltoPmMontoBs}
-                        onChange={(e) => setVueltoPmMontoBs(e.target.value)}
-                        placeholder="Ej. 450.00"
-                        className="w-full px-3 py-1.5 rounded-xl border border-[#E85A28]/50 bg-white text-xs font-mono tabular-nums"
-                      />
-                      {Number(vueltoPmMontoBs) > 0 && tasaHoy?.tasa_usdt && Number(tasaHoy.tasa_usdt) > 0 && (
-                        <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums">
-                          ≈ {formatearUsd(Number(vueltoPmMontoBs) / Number(tasaHoy.tasa_usdt))} (Bs exacto)
+                {vueltoPmActivo && (
+                  <div className="px-4 pb-4 pt-2 border-t border-[#E85A28]/15 space-y-3.5">
+                    {/* Selector de tasa */}
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            id: "USDT" as const,
+                            titulo: "Tasa USDT",
+                            sub: tasaUsdtUi > 0 ? `Bs ${tasaUsdtUi.toFixed(2)}` : "Auto",
+                          },
+                          {
+                            id: "BCV" as const,
+                            titulo: "Tasa BCV",
+                            sub: tasaBcvUi > 0 ? `Bs ${tasaBcvUi.toFixed(2)}` : "N/D",
+                          },
+                          {
+                            id: "BS_EXACTO" as const,
+                            titulo: "Bs Exacto",
+                            sub: "Monto manual",
+                          },
+                        ]
+                      ).map((op) => (
+                        <button
+                          key={op.id}
+                          type="button"
+                          onClick={() => setVueltoPmTipoTasa(op.id)}
+                          className={`px-3 py-2 rounded-xl border text-left cursor-pointer transition-all ${
+                            vueltoPmTipoTasa === op.id
+                              ? "bg-[#E85A28] border-[#E85A28] text-white shadow-xs"
+                              : "bg-white border-neutral-200 text-[#191818] hover:border-[#E85A28]/60"
+                          }`}
+                        >
+                          <span className="block text-[11px] font-black">{op.titulo}</span>
+                          <span
+                            className={`block text-[10px] tabular-nums ${
+                              vueltoPmTipoTasa === op.id ? "text-white/85" : "text-neutral-500"
+                            }`}
+                          >
+                            {op.sub}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Monto + Vista previa en vivo */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+                      <div className="rounded-xl bg-white border border-neutral-200 p-3">
+                        {vueltoPmTipoTasa === "BS_EXACTO" ? (
+                          <>
+                            <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                              Monto exacto a devolver (Bs) *
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              value={vueltoPmMontoBs}
+                              onChange={(e) => setVueltoPmMontoBs(e.target.value)}
+                              placeholder="Ej. 450.00"
+                              className="w-full px-3 py-2 rounded-lg border border-[#E85A28]/50 bg-[#FFFBF9] text-sm font-black font-mono tabular-nums focus:outline-none focus:border-[#E85A28]"
+                            />
+                          </>
+                        ) : (
+                          <>
+                            <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                              Monto vuelto (USD) *
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              value={vueltoPmMontoUsd}
+                              onChange={(e) => setVueltoPmMontoUsd(e.target.value)}
+                              placeholder="Ej. 10.00"
+                              className="w-full px-3 py-2 rounded-lg border border-neutral-300 bg-[#F6F6F6]/60 focus:bg-white text-sm font-black font-mono tabular-nums focus:outline-none focus:border-[#E85A28]"
+                            />
+                          </>
+                        )}
+                      </div>
+
+                      <div className="rounded-xl bg-[#FDF0EB] border border-[#E85A28]/30 p-3 flex flex-col justify-center">
+                        <p className="text-[10px] font-bold uppercase text-[#C9461A]">
+                          Total a transferir por Pago Móvil
                         </p>
-                      )}
+                        <p className="text-xl font-black text-[#E85A28] tabular-nums leading-tight mt-0.5">
+                          {montoBsPreview > 0 ? formatearBs(montoBsPreview) : "Bs 0,00"}
+                        </p>
+                        <p className="text-[10px] font-semibold text-neutral-600 tabular-nums mt-0.5">
+                          {vueltoPmTipoTasa === "BS_EXACTO"
+                            ? tasaUsdtUi > 0 && montoBsPreview > 0
+                              ? `≈ ${formatearUsd(montoBsPreview / tasaUsdtUi)} · Bs exacto`
+                              : "Monto exacto en bolívares"
+                            : `Plazo: siguiente día hábil · Tasa ${vueltoPmTipoTasa}`}
+                        </p>
+                      </div>
                     </div>
-                  ) : (
-                    <div>
-                      <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                        Monto vuelto (USD) *
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={vueltoPmMontoUsd}
-                        onChange={(e) => setVueltoPmMontoUsd(e.target.value)}
-                        placeholder="Ej. 10.00"
-                        className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-mono tabular-nums"
-                      />
-                      {Number(vueltoPmMontoUsd) > 0 && (() => {
-                        const tasaSel =
-                          vueltoPmTipoTasa === "BCV"
-                            ? Number(tasaHoy?.tasa_bcv || 0)
-                            : Number(tasaHoy?.tasa_usdt || 0);
-                        if (tasaSel <= 0) return null;
-                        return (
-                          <p className="text-[11px] font-bold text-[#E85A28] mt-1 tabular-nums">
-                            ≈ {formatearBs(Number(vueltoPmMontoUsd) * tasaSel)} ({vueltoPmTipoTasa} Bs {tasaSel.toFixed(2)})
-                          </p>
-                        );
-                      })()}
+
+                    {/* Chips rápidos de bancos */}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase text-neutral-500">
+                          Banco destino * (selección rápida)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {bancosRapidos.map((bco) => (
+                          <button
+                            key={bco}
+                            type="button"
+                            onClick={() => setVueltoPmBanco(bco)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                              vueltoPmBanco.toLowerCase() === bco.toLowerCase()
+                                ? "bg-[#191818] border-[#191818] text-white"
+                                : "bg-white border-neutral-200 text-neutral-700 hover:border-[#E85A28]/60"
+                            }`}
+                          >
+                            {bco}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  )}
-                <div>
-                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                    Banco destino *
-                  </label>
-                  <input
-                    type="text"
-                    value={vueltoPmBanco}
-                    onChange={(e) => setVueltoPmBanco(e.target.value)}
-                    placeholder="Ej. Banesco / Mercantil / Pago Móvil"
-                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                    Teléfono Pago Móvil *
-                  </label>
-                  <input
-                    type="text"
-                    value={vueltoPmTelefono}
-                    onChange={(e) => setVueltoPmTelefono(e.target.value)}
-                    placeholder="0414-1234567"
-                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                    Cédula / RIF *
-                  </label>
-                  <input
-                    type="text"
-                    value={vueltoPmCedula}
-                    onChange={(e) => setVueltoPmCedula(e.target.value)}
-                    placeholder="V-12345678"
-                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-mono"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                    Titular (opcional)
-                  </label>
-                  <input
-                    type="text"
-                    value={vueltoPmTitular}
-                    onChange={(e) => setVueltoPmTitular(e.target.value)}
-                    placeholder="Nombre del titular del Pago Móvil"
-                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs"
-                  />
-                </div>
-                </div>
+
+                    {/* Datos del Pago Móvil */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                          Banco destino *
+                        </label>
+                        <input
+                          type="text"
+                          value={vueltoPmBanco}
+                          onChange={(e) => setVueltoPmBanco(e.target.value)}
+                          placeholder="Banesco / Mercantil..."
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white focus:border-[#E85A28] focus:outline-none text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                          Teléfono Pago Móvil *
+                        </label>
+                        <input
+                          type="text"
+                          value={vueltoPmTelefono}
+                          onChange={(e) => setVueltoPmTelefono(e.target.value)}
+                          placeholder="0414-1234567"
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white focus:border-[#E85A28] focus:outline-none text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                          Cédula / RIF *
+                        </label>
+                        <input
+                          type="text"
+                          value={vueltoPmCedula}
+                          onChange={(e) => setVueltoPmCedula(e.target.value)}
+                          placeholder="V-12345678"
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white focus:border-[#E85A28] focus:outline-none text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                          Titular (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={vueltoPmTitular}
+                          onChange={(e) => setVueltoPmTitular(e.target.value)}
+                          placeholder="Nombre del titular"
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 bg-white focus:border-[#E85A28] focus:outline-none text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()}
 
           {/* Alerta obligatoria de cargador al vender equipos */}
           {faltaCargador && (
