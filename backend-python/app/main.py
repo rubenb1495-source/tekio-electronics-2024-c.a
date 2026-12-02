@@ -304,6 +304,8 @@ def asegurar_columnas_compatibles() -> None:
         columnas_ne = {col["name"] for col in inspector.get_columns("nomina_empleados")}
         for nombre_col, ddl_col in (
             ("categoria_laboral", "VARCHAR(40) NOT NULL DEFAULT 'ASESOR'"),
+            ("fecha_egreso", "DATE NULL"),
+            ("horas_jornada_diaria", "NUMERIC(4, 2) NOT NULL DEFAULT 8.00"),
             ("esquema_comision", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("porcentaje_comision", "NUMERIC(6, 2) NOT NULL DEFAULT 0"),
             ("notas_laborales", "TEXT NOT NULL DEFAULT ''"),
@@ -312,6 +314,28 @@ def asegurar_columnas_compatibles() -> None:
                 with motor.begin() as conexion:
                     conexion.execute(
                         text(f"ALTER TABLE nomina_empleados ADD COLUMN {nombre_col} {ddl_col}")
+                    )
+    if inspector.has_table("nomina_recibos"):
+        columnas_nr = {col["name"] for col in inspector.get_columns("nomina_recibos")}
+        for nombre_col, ddl_col in (
+            ("dias_base_quincena", "INTEGER NOT NULL DEFAULT 15"),
+            ("dias_laborados_prorrateo", "NUMERIC(5, 2) NOT NULL DEFAULT 15.00"),
+            ("dias_extras", "NUMERIC(5, 2) NOT NULL DEFAULT 0.00"),
+            ("factor_dia_extra", "NUMERIC(4, 2) NOT NULL DEFAULT 1.00"),
+            ("horas_extras", "NUMERIC(5, 2) NOT NULL DEFAULT 0.00"),
+            ("factor_hora_extra", "NUMERIC(4, 2) NOT NULL DEFAULT 1.50"),
+            ("dias_no_trabajados", "NUMERIC(5, 2) NOT NULL DEFAULT 0.00"),
+            ("monto_prorrateado_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0.00"),
+            ("monto_dias_extras_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0.00"),
+            ("monto_horas_extras_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0.00"),
+            ("monto_descuento_faltas_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0.00"),
+            ("sueldo_neto_quincena_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0.00"),
+            ("detalle_novedades", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if nombre_col not in columnas_nr:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE nomina_recibos ADD COLUMN {nombre_col} {ddl_col}")
                     )
     if inspector.has_table("gastos_operativos"):
         columnas_go = {col["name"] for col in inspector.get_columns("gastos_operativos")}

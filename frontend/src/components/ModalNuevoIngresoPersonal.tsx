@@ -31,6 +31,8 @@ export interface DatosInicialesIngreso {
   cargo?: string;
   categoria_laboral?: string;
   fecha_ingreso?: string | null;
+  fecha_egreso?: string | null;
+  horas_jornada_diaria?: number;
   salario_base_usd?: number;
   bono_cestaticket_usd?: number;
   esquema_comision?: string;
@@ -93,6 +95,8 @@ export default function ModalNuevoIngresoPersonal({
   const [cargo, setCargo] = useState("Asesora Comercial");
   const [categoriaLaboral, setCategoriaLaboral] = useState("ASESOR");
   const [fechaIngreso, setFechaIngreso] = useState(hoy);
+  const [fechaEgreso, setFechaEgreso] = useState("");
+  const [horasJornada, setHorasJornada] = useState("8");
   const [salarioBase, setSalarioBase] = useState("200");
   const [bono, setBono] = useState("0");
   const [esquemaComision, setEsquemaComision] = useState("Comisión Asesora por Ventas (2% sobre ventas)");
@@ -124,6 +128,8 @@ export default function ModalNuevoIngresoPersonal({
       setCargo(inicial.cargo || inicial.rol || "");
       setCategoriaLaboral(inicial.categoria_laboral || "ASESOR");
       setFechaIngreso(inicial.fecha_ingreso || hoy);
+      setFechaEgreso(inicial.fecha_egreso || "");
+      setHorasJornada(String(inicial.horas_jornada_diaria ?? 8));
       setSalarioBase(String(inicial.salario_base_usd ?? 0));
       setBono(String(inicial.bono_cestaticket_usd ?? 0));
       const sug = sugerirComisionPorRol(inicial.rol || "ASESORA");
@@ -147,6 +153,8 @@ export default function ModalNuevoIngresoPersonal({
       setCargo("Asesora Comercial");
       setCategoriaLaboral("ASESOR");
       setFechaIngreso(hoy);
+      setFechaEgreso("");
+      setHorasJornada("8");
       setSalarioBase("200");
       setBono("0");
       setEsquemaComision("Comisión Asesora por Ventas (2% sobre ventas)");
@@ -197,6 +205,8 @@ export default function ModalNuevoIngresoPersonal({
           cargo: cargo.trim() || rol,
           categoria_laboral: categoriaLaboral,
           fecha_ingreso: fechaIngreso || hoy,
+          fecha_egreso: fechaEgreso || null,
+          horas_jornada_diaria: Math.max(1, Number(horasJornada) || 8),
           salario_base_usd: salNum,
           bono_cestaticket_usd: bonoNum,
           esquema_comision: esquemaComision.trim(),
@@ -347,6 +357,27 @@ export default function ModalNuevoIngresoPersonal({
                   value={fechaIngreso}
                   onChange={(e) => setFechaIngreso(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Fecha de Egreso (opcional)</label>
+                <input
+                  type="date"
+                  value={fechaEgreso}
+                  onChange={(e) => setFechaEgreso(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Horas Jornada Diaria</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="1"
+                  max="24"
+                  value={horasJornada}
+                  onChange={(e) => setHorasJornada(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white tabular-nums"
                 />
               </div>
             </div>

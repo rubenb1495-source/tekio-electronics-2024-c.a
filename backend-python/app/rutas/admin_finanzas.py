@@ -57,6 +57,7 @@ from app.servicios.admin_finanzas_export import (
     previsualizar_importacion_admin,
 )
 from app.servicios.auditoria_service import registrar_auditoria
+from app.servicios.nomina_calculo import calcular_nomina_quincena
 
 
 enrutador = APIRouter(prefix="/api/finanzas", tags=["Administración, Contabilidad, Fiscal, Nómina y Auditoría"])
@@ -146,6 +147,8 @@ class NominaEmpleadoEntrada(BaseModel):
     )
     sucursal_id: int | None = None
     fecha_ingreso: date | None = None
+    fecha_egreso: date | None = None
+    horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=0, le=24)
     salario_base_usd: Decimal = Field(ge=0)
     bono_cestaticket_usd: Decimal = Field(default=Decimal("0"), ge=0)
     esquema_comision: str = Field(default="", max_length=120)
@@ -172,6 +175,8 @@ class NuevoIngresoPersonalEntrada(BaseModel):
         pattern="^(ASESOR|LIDER_ENCARGADO|ADMINISTRADORA|ACCIONISTA|CHOFER_MENSAJERO)$",
     )
     fecha_ingreso: date | None = None
+    fecha_egreso: date | None = None
+    horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=0, le=24)
     salario_base_usd: Decimal = Field(default=Decimal("0"), ge=0)
     bono_cestaticket_usd: Decimal = Field(default=Decimal("0"), ge=0)
     esquema_comision: str = Field(default="", max_length=120)
@@ -1001,6 +1006,8 @@ def listar_nomina_empleados(
                 "sucursal_id": e.sucursal_id,
                 "sucursal": e.sucursal.nombre if e.sucursal else "General",
                 "fecha_ingreso": e.fecha_ingreso.isoformat() if e.fecha_ingreso else None,
+                "fecha_egreso": e.fecha_egreso.isoformat() if getattr(e, "fecha_egreso", None) else None,
+                "horas_jornada_diaria": float(getattr(e, "horas_jornada_diaria", None) or Decimal("8.00")),
                 "salario_base_usd": redondear_usd(e.salario_base_usd),
                 "bono_cestaticket_usd": redondear_usd(e.bono_cestaticket_usd),
                 "datos_bancarios": e.datos_bancarios,
@@ -1039,6 +1046,8 @@ def guardar_ficha_laboral(
     emp.categoria_laboral = datos.categoria_laboral.strip().upper()
     emp.sucursal_id = datos.sucursal_id if datos.sucursal_id is not None else usr.sucursal_id
     emp.fecha_ingreso = datos.fecha_ingreso
+    emp.fecha_egreso = datos.fecha_egreso
+    emp.horas_jornada_diaria = datos.horas_jornada_diaria
     emp.salario_base_usd = datos.salario_base_usd
     emp.bono_cestaticket_usd = datos.bono_cestaticket_usd
     emp.esquema_comision = datos.esquema_comision.strip()
@@ -1164,6 +1173,8 @@ def registrar_nuevo_ingreso_unificado(
     emp.categoria_laboral = datos.categoria_laboral.strip().upper()
     emp.sucursal_id = datos.sucursal_id
     emp.fecha_ingreso = datos.fecha_ingreso or obtener_fecha_hoy()
+    emp.fecha_egreso = datos.fecha_egreso
+    emp.horas_jornada_diaria = datos.horas_jornada_diaria
     emp.salario_base_usd = datos.salario_base_usd
     emp.bono_cestaticket_usd = datos.bono_cestaticket_usd
     emp.esquema_comision = datos.esquema_comision.strip() or esq_def
@@ -1283,6 +1294,8 @@ def _construir_expediente_empleado(
             "tiene_acceso": bool(usr.tiene_acceso),
             "activo": bool(usr.activo),
             "fecha_ingreso": emp.fecha_ingreso.isoformat() if emp and emp.fecha_ingreso else None,
+            "fecha_egreso": emp.fecha_egreso.isoformat() if emp and getattr(emp, "fecha_egreso", None) else None,
+            "horas_jornada_diaria": float(getattr(emp, "horas_jornada_diaria", None) or Decimal("8.00")) if emp else 8.0,
             "ultimo_acceso_en": usr.ultimo_acceso_en.isoformat() if usr.ultimo_acceso_en else None,
         },
         "compensacion": {
@@ -1702,6 +1715,14 @@ def _calcular_estado_quincena_empleado(
     emp: NominaEmpleado,
     quincena: str | None = None,
     fecha_ref: date | None = None,
+    *,
+    dias_laborados_prorrateo: Decimal | None = None,
+    dias_extras: Decimal = Decimal("0.00"),
+    factor_dia_extra: Decimal = Decimal("1.00"),
+    horas_extras: Decimal = Decimal("0.00"),
+    factor_hora_extra: Decimal = Decimal("1.50"),
+    dias_no_trabajados: Decimal = Decimal("0.00"),
+    descuento_adelantos_usd: Decimal = Decimal("0.00"),
 ) -> dict[str, Any]:
     hoy = fecha_ref or obtener_fecha_hoy()
     q_cod, f_ini, f_fin, q_label = _parsear_quincena(quincena, hoy)
@@ -1709,9 +1730,7 @@ def _calcular_estado_quincena_empleado(
 
     sueldo_base_mensual = Decimal(str(emp.salario_base_usd or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     bono_mensual = Decimal(str(emp.bono_cestaticket_usd or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    sueldo_quincenal_asignado = ((sueldo_base_mensual + bono_mensual) / Decimal("2")).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    horas_jornada = Decimal(str(getattr(emp, "horas_jornada_diaria", None) or Decimal("8.00")))
 
     recibos_q = (
         bd.query(NominaRecibo)
@@ -1729,13 +1748,19 @@ def _calcular_estado_quincena_empleado(
 
     total_pagado = Decimal("0.00")
     pagos_previos: list[dict[str, Any]] = []
+    ultimo_recibo_con_novedades: NominaRecibo | None = None
     for r in recibos_q:
         bruto_r = (
             Decimal(str(r.salario_base_usd or 0))
             + Decimal(str(r.bonos_usd or 0))
             + Decimal(str(r.otros_ingresos_usd or 0))
+            - Decimal(str(r.otras_deducciones_usd or 0))
         ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if bruto_r < Decimal("0.00"):
+            bruto_r = Decimal("0.00")
         total_pagado += bruto_r
+        if Decimal(str(getattr(r, "sueldo_neto_quincena_usd", 0) or 0)) > Decimal("0.00"):
+            ultimo_recibo_con_novedades = r
         pagos_previos.append(
             {
                 "recibo_id": r.id,
@@ -1750,8 +1775,47 @@ def _calcular_estado_quincena_empleado(
         )
 
     total_pagado = total_pagado.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    faltante = max(Decimal("0.00"), (sueldo_quincenal_asignado - total_pagado).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-    quincena_pagada_completa = sueldo_quincenal_asignado > Decimal("0.00") and faltante <= Decimal("0.01")
+
+    # Si no se pasaron novedades en la consulta pero ya existe un recibo guardado con novedades en esta quincena,
+    # usar sus novedades para reflejar el tope real de esa quincena (prorrateo/extras/faltas).
+    hay_novedades_entrada = (
+        dias_laborados_prorrateo is not None
+        or dias_extras > Decimal("0")
+        or horas_extras > Decimal("0")
+        or dias_no_trabajados > Decimal("0")
+    )
+    if not hay_novedades_entrada and ultimo_recibo_con_novedades is not None:
+        dias_lab_eval = Decimal(str(getattr(ultimo_recibo_con_novedades, "dias_laborados_prorrateo", 15) or 15))
+        d_ext_eval = Decimal(str(getattr(ultimo_recibo_con_novedades, "dias_extras", 0) or 0))
+        f_d_ext_eval = Decimal(str(getattr(ultimo_recibo_con_novedades, "factor_dia_extra", 1) or 1))
+        h_ext_eval = Decimal(str(getattr(ultimo_recibo_con_novedades, "horas_extras", 0) or 0))
+        f_h_ext_eval = Decimal(str(getattr(ultimo_recibo_con_novedades, "factor_hora_extra", Decimal("1.50")) or Decimal("1.50")))
+        d_faltas_eval = Decimal(str(getattr(ultimo_recibo_con_novedades, "dias_no_trabajados", 0) or 0))
+    else:
+        dias_lab_eval = dias_laborados_prorrateo
+        d_ext_eval = dias_extras
+        f_d_ext_eval = factor_dia_extra
+        h_ext_eval = horas_extras
+        f_h_ext_eval = factor_hora_extra
+        d_faltas_eval = dias_no_trabajados
+
+    calc = calcular_nomina_quincena(
+        sueldo_base_mensual=sueldo_base_mensual,
+        bono_mensual=bono_mensual,
+        horas_jornada_diaria=horas_jornada,
+        fecha_inicio_q=f_ini,
+        fecha_fin_q=f_fin,
+        fecha_ingreso=emp.fecha_ingreso,
+        fecha_egreso=getattr(emp, "fecha_egreso", None),
+        dias_laborados_override=dias_lab_eval,
+        dias_extras=d_ext_eval,
+        factor_dia_extra=f_d_ext_eval,
+        horas_extras=h_ext_eval,
+        factor_hora_extra=f_h_ext_eval,
+        dias_no_trabajados=d_faltas_eval,
+        descuento_adelantos_usd=descuento_adelantos_usd,
+        total_pagado_quincena=total_pagado,
+    )
 
     deudas_emp = _obtener_deudas_empleado_cxc(bd, emp_nombre, emp.cedula or "")
     adelantos_pendientes = sum(
@@ -1763,17 +1827,37 @@ def _calcular_estado_quincena_empleado(
         "empleado_nombre": emp_nombre,
         "cedula": emp.cedula or "",
         "cargo": emp.cargo or "",
+        "fecha_ingreso": emp.fecha_ingreso.isoformat() if emp.fecha_ingreso else None,
+        "fecha_egreso": emp.fecha_egreso.isoformat() if getattr(emp, "fecha_egreso", None) else None,
+        "horas_jornada_diaria": float(calc["horas_jornada_diaria"]),
         "quincena": q_cod,
         "etiqueta_quincena": q_label,
         "fecha_inicio": f_ini.isoformat(),
         "fecha_fin": f_fin.isoformat(),
         "sueldo_base_mensual": redondear_usd(sueldo_base_mensual),
         "bono_mensual": redondear_usd(bono_mensual),
-        "sueldo_quincenal_asignado": redondear_usd(sueldo_quincenal_asignado),
+        "salario_diario_usd": redondear_usd(calc["salario_diario_usd"]),
+        "salario_hora_usd": redondear_usd(calc["salario_hora_usd"]),
+        "dias_base_quincena": calc["dias_base_quincena"],
+        "dias_laborados_prorrateo": float(calc["dias_laborados_prorrateo"]),
+        "es_prorrateado": calc["es_prorrateado"],
+        "motivo_prorrateo": calc["motivo_prorrateo"],
+        "dias_extras": float(calc["dias_extras"]),
+        "factor_dia_extra": float(calc["factor_dia_extra"]),
+        "horas_extras": float(calc["horas_extras"]),
+        "factor_hora_extra": float(calc["factor_hora_extra"]),
+        "dias_no_trabajados": float(calc["dias_no_trabajados"]),
+        "monto_prorrateado_usd": redondear_usd(calc["monto_prorrateado_usd"]),
+        "monto_dias_extras_usd": redondear_usd(calc["monto_dias_extras_usd"]),
+        "monto_horas_extras_usd": redondear_usd(calc["monto_horas_extras_usd"]),
+        "monto_descuento_faltas_usd": redondear_usd(calc["monto_descuento_faltas_usd"]),
+        "monto_descuento_adelantos_usd": redondear_usd(calc["monto_descuento_adelantos_usd"]),
+        "sueldo_quincenal_asignado": redondear_usd(calc["sueldo_bruto_ajustado_usd"]),
+        "sueldo_neto_quincena_usd": redondear_usd(calc["sueldo_neto_quincena_usd"]),
         "total_pagado_quincena": redondear_usd(total_pagado),
-        "faltante_sueldo": redondear_usd(faltante),
+        "faltante_sueldo": redondear_usd(calc["faltante_sueldo"]),
         "adelantos_pendientes": redondear_usd(adelantos_pendientes),
-        "quincena_pagada_completa": quincena_pagada_completa,
+        "quincena_pagada_completa": calc["quincena_pagada_completa"],
         "pagos_previos": pagos_previos,
     }
 
@@ -1782,6 +1866,13 @@ def _calcular_estado_quincena_empleado(
 def obtener_estado_quincena_empleado(
     empleado_id: int = Query(..., gt=0),
     quincena: str | None = Query(default=None),
+    dias_laborados_prorrateo: Decimal | None = Query(default=None, ge=0, le=30),
+    dias_extras: Decimal = Query(default=Decimal("0.00"), ge=0, le=30),
+    factor_dia_extra: Decimal = Query(default=Decimal("1.00"), gt=0, le=5),
+    horas_extras: Decimal = Query(default=Decimal("0.00"), ge=0, le=200),
+    factor_hora_extra: Decimal = Query(default=Decimal("1.50"), gt=0, le=5),
+    dias_no_trabajados: Decimal = Query(default=Decimal("0.00"), ge=0, le=30),
+    descuento_adelantos_usd: Decimal = Query(default=Decimal("0.00"), ge=0),
     _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
@@ -1793,7 +1884,18 @@ def obtener_estado_quincena_empleado(
     )
     if emp is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ficha de empleado no encontrada.")
-    return _calcular_estado_quincena_empleado(bd, emp, quincena=quincena)
+    return _calcular_estado_quincena_empleado(
+        bd,
+        emp,
+        quincena=quincena,
+        dias_laborados_prorrateo=dias_laborados_prorrateo,
+        dias_extras=dias_extras,
+        factor_dia_extra=factor_dia_extra,
+        horas_extras=horas_extras,
+        factor_hora_extra=factor_hora_extra,
+        dias_no_trabajados=dias_no_trabajados,
+        descuento_adelantos_usd=descuento_adelantos_usd,
+    )
 
 
 @enrutador.get("/nomina/deudas-empleados")
@@ -1907,6 +2009,13 @@ class NominaPagoRapidoEntrada(BaseModel):
     quincena: str | None = Field(default=None, max_length=20)
     monto_usd: Decimal | None = Field(default=None, gt=0)
     descuento_deuda_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    dias_laborados_prorrateo: Decimal | None = Field(default=None, ge=0, le=30)
+    dias_extras: Decimal = Field(default=Decimal("0.00"), ge=0, le=30)
+    factor_dia_extra: Decimal = Field(default=Decimal("1.00"), gt=0, le=5)
+    horas_extras: Decimal = Field(default=Decimal("0.00"), ge=0, le=200)
+    factor_hora_extra: Decimal = Field(default=Decimal("1.50"), gt=0, le=5)
+    dias_no_trabajados: Decimal = Field(default=Decimal("0.00"), ge=0, le=30)
+    detalle_novedades: str = Field(default="", max_length=1000)
     instrumento_id: int
     referencia_pago: str = Field(default="", max_length=120)
     fecha_pago: date | None = None
@@ -1914,6 +2023,7 @@ class NominaPagoRapidoEntrada(BaseModel):
 
 
 @enrutador.post("/nomina/pago-rapido", status_code=status.HTTP_201_CREATED)
+@enrutador.post("/nomina/pagos", status_code=status.HTTP_201_CREATED)
 def registrar_pago_rapido_nomina(
     datos: NominaPagoRapidoEntrada,
     usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
@@ -1968,7 +2078,19 @@ def registrar_pago_rapido_nomina(
     q_cod, f_ini_q, f_fin_q, q_label = _parsear_quincena(datos.quincena, fecha_op)
     emp_nombre = emp.usuario.nombre if emp.usuario else f"Empleado #{emp.id}"
 
-    estado_q = _calcular_estado_quincena_empleado(bd, emp, quincena=q_cod, fecha_ref=fecha_op)
+    estado_q = _calcular_estado_quincena_empleado(
+        bd,
+        emp,
+        quincena=q_cod,
+        fecha_ref=fecha_op,
+        dias_laborados_prorrateo=datos.dias_laborados_prorrateo,
+        dias_extras=datos.dias_extras,
+        factor_dia_extra=datos.factor_dia_extra,
+        horas_extras=datos.horas_extras,
+        factor_hora_extra=datos.factor_hora_extra,
+        dias_no_trabajados=datos.dias_no_trabajados,
+        descuento_adelantos_usd=datos.descuento_deuda_usd,
+    )
     faltante_q = Decimal(str(estado_q["faltante_sueldo"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     if tipo_pago_norm == "QUINCENA":
@@ -2134,26 +2256,60 @@ def registrar_pago_rapido_nomina(
         bd.add(periodo)
         bd.flush()
 
-        sal_q = (Decimal(str(emp.salario_base_usd or 0)) / Decimal("2")).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+        monto_prorr_dec = Decimal(str(estado_q["monto_prorrateado_usd"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        monto_d_ext_dec = Decimal(str(estado_q["monto_dias_extras_usd"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        monto_h_ext_dec = Decimal(str(estado_q["monto_horas_extras_usd"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        monto_faltas_dec = Decimal(str(estado_q["monto_descuento_faltas_usd"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        hay_novedades = (
+            bool(estado_q["es_prorrateado"])
+            or monto_d_ext_dec > Decimal("0")
+            or monto_h_ext_dec > Decimal("0")
+            or monto_faltas_dec > Decimal("0")
         )
-        bono_q = (Decimal(str(emp.bono_cestaticket_usd or 0)) / Decimal("2")).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        if hay_novedades and monto_bruto_usd == Decimal(str(estado_q["sueldo_quincenal_asignado"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP):
+            rec_salario_base = monto_prorr_dec
+            rec_bonos = Decimal("0.00")
+            rec_otros_ing = (monto_d_ext_dec + monto_h_ext_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            rec_otras_ded = monto_faltas_dec
+        else:
+            sal_q = (Decimal(str(emp.salario_base_usd or 0)) / Decimal("2")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            bono_q = (Decimal(str(emp.bono_cestaticket_usd or 0)) / Decimal("2")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            rec_salario_base = sal_q if (sal_q + bono_q) == monto_bruto_usd else monto_bruto_usd
+            rec_bonos = bono_q if (sal_q + bono_q) == monto_bruto_usd else Decimal("0.00")
+            rec_otros_ing = Decimal("0.00")
+            rec_otras_ded = Decimal("0.00")
+
         recibo = NominaRecibo(
             periodo_id=periodo.id,
             empleado_id=emp.id,
             usuario_id=emp.usuario_id,
-            salario_base_usd=sal_q if (sal_q + bono_q) == monto_bruto_usd else monto_bruto_usd,
-            bonos_usd=bono_q if (sal_q + bono_q) == monto_bruto_usd else Decimal("0.00"),
-            otros_ingresos_usd=Decimal("0.00"),
+            salario_base_usd=rec_salario_base,
+            bonos_usd=rec_bonos,
+            otros_ingresos_usd=rec_otros_ing,
             adelantos_usd=descuento_usd,
             deduccion_ivss_usd=Decimal("0.00"),
             deduccion_faov_usd=Decimal("0.00"),
             deduccion_rpe_usd=Decimal("0.00"),
-            otras_deducciones_usd=Decimal("0.00"),
+            otras_deducciones_usd=rec_otras_ded,
             neto_pagar_usd=neto_desembolsar_usd,
             comisiones_informativas_usd=Decimal("0.00"),
+            dias_base_quincena=int(estado_q["dias_base_quincena"]),
+            dias_laborados_prorrateo=Decimal(str(estado_q["dias_laborados_prorrateo"])),
+            dias_extras=Decimal(str(estado_q["dias_extras"])),
+            factor_dia_extra=Decimal(str(estado_q["factor_dia_extra"])),
+            horas_extras=Decimal(str(estado_q["horas_extras"])),
+            factor_hora_extra=Decimal(str(estado_q["factor_hora_extra"])),
+            dias_no_trabajados=Decimal(str(estado_q["dias_no_trabajados"])),
+            monto_prorrateado_usd=monto_prorr_dec,
+            monto_dias_extras_usd=monto_d_ext_dec,
+            monto_horas_extras_usd=monto_h_ext_dec,
+            monto_descuento_faltas_usd=monto_faltas_dec,
+            sueldo_neto_quincena_usd=Decimal(str(estado_q["sueldo_quincenal_asignado"])),
+            detalle_novedades=datos.detalle_novedades.strip(),
             notas=datos.notas.strip()
             or (
                 f"Pago quincenal ({ref}) · Descuento préstamo/adelanto ${float(descuento_usd):.2f}"
@@ -2302,6 +2458,12 @@ def registrar_pago_rapido_nomina(
         "recibo_id": recibo_id,
         "comprobante_id": pago_id or recibo_id,
         "cxc_id": cxc_id,
+        "dias_laborados_prorrateo": estado_q["dias_laborados_prorrateo"],
+        "monto_prorrateado_usd": estado_q["monto_prorrateado_usd"],
+        "monto_dias_extras_usd": estado_q["monto_dias_extras_usd"],
+        "monto_horas_extras_usd": estado_q["monto_horas_extras_usd"],
+        "monto_descuento_faltas_usd": estado_q["monto_descuento_faltas_usd"],
+        "sueldo_neto_quincena_usd": estado_q["sueldo_neto_quincena_usd"],
     }
 
 
@@ -2367,11 +2529,14 @@ def descargar_comprobante_pdf_pago_nomina(
             Decimal(str(recibo.salario_base_usd or 0))
             + Decimal(str(recibo.bonos_usd or 0))
             + Decimal(str(recibo.otros_ingresos_usd or 0))
+            - Decimal(str(recibo.otras_deducciones_usd or 0))
         ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         pagos_previos = max(
             Decimal("0.00"),
             Decimal(str(estado_q["total_pagado_quincena"])) - bruto_rec,
         )
+        rec_monto_prorr = Decimal(str(getattr(recibo, "monto_prorrateado_usd", 0) or 0))
+        rec_dias_lab = Decimal(str(getattr(recibo, "dias_laborados_prorrateo", 15) or 15))
         pdf_bytes = generar_pdf_comprobante_nomina(
             correlativo=per.codigo or f"NOM-{recibo.id:04d}",
             tipo_comprobante="PAGO DE NÓMINA",
@@ -2392,6 +2557,20 @@ def descargar_comprobante_pdf_pago_nomina(
             instrumento_nombre=(per.instrumento.nombre if per.instrumento else (pago.instrumento.nombre if pago and pago.instrumento else "Caja / Banco")),
             referencia_pago=per.referencia_pago or (pago.referencia if pago else ""),
             notas=recibo.notas or "",
+            sueldo_base_mensual=Decimal(str(emp.salario_base_usd or 0)),
+            dias_laborados_prorrateo=rec_dias_lab if rec_monto_prorr > Decimal("0") else None,
+            es_prorrateado=bool(estado_q.get("es_prorrateado")) or rec_dias_lab != Decimal("15.00"),
+            motivo_prorrateo=str(estado_q.get("motivo_prorrateo") or ""),
+            monto_prorrateado_usd=rec_monto_prorr if rec_monto_prorr > Decimal("0") else None,
+            dias_extras=Decimal(str(getattr(recibo, "dias_extras", 0) or 0)),
+            factor_dia_extra=Decimal(str(getattr(recibo, "factor_dia_extra", 1) or 1)),
+            monto_dias_extras_usd=Decimal(str(getattr(recibo, "monto_dias_extras_usd", 0) or 0)),
+            horas_extras=Decimal(str(getattr(recibo, "horas_extras", 0) or 0)),
+            factor_hora_extra=Decimal(str(getattr(recibo, "factor_hora_extra", Decimal("1.50")) or Decimal("1.50"))),
+            monto_horas_extras_usd=Decimal(str(getattr(recibo, "monto_horas_extras_usd", 0) or 0)),
+            dias_no_trabajados=Decimal(str(getattr(recibo, "dias_no_trabajados", 0) or 0)),
+            monto_descuento_faltas_usd=Decimal(str(getattr(recibo, "monto_descuento_faltas_usd", 0) or 0)),
+            detalle_novedades=str(getattr(recibo, "detalle_novedades", "") or ""),
         )
         return Response(
             content=pdf_bytes,

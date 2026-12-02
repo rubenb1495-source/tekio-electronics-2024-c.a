@@ -277,6 +277,20 @@ def generar_pdf_comprobante_nomina(
     instrumento_nombre: str,
     referencia_pago: str,
     notas: str = "",
+    sueldo_base_mensual: Decimal | None = None,
+    dias_laborados_prorrateo: Decimal | None = None,
+    es_prorrateado: bool = False,
+    motivo_prorrateo: str = "",
+    monto_prorrateado_usd: Decimal | None = None,
+    dias_extras: Decimal = Decimal("0.00"),
+    factor_dia_extra: Decimal = Decimal("1.00"),
+    monto_dias_extras_usd: Decimal = Decimal("0.00"),
+    horas_extras: Decimal = Decimal("0.00"),
+    factor_hora_extra: Decimal = Decimal("1.50"),
+    monto_horas_extras_usd: Decimal = Decimal("0.00"),
+    dias_no_trabajados: Decimal = Decimal("0.00"),
+    monto_descuento_faltas_usd: Decimal = Decimal("0.00"),
+    detalle_novedades: str = "",
 ) -> bytes:
     """Comprobante imprimible Tekio de Pago de Nómina o Adelanto de Sueldo con bloque de firmas."""
     buf = io.BytesIO()
@@ -292,7 +306,7 @@ def generar_pdf_comprobante_nomina(
 
     # Tarjeta datos del empleado (#F6F6F6)
     pdf.setFillColorRGB(0.965, 0.965, 0.965)
-    pdf.roundRect(0.50 * inch, y - 0.92 * inch, ancho - 1.0 * inch, 0.98 * inch, 6, fill=1, stroke=0)
+    pdf.roundRect(0.50 * inch, y - 0.96 * inch, ancho - 1.0 * inch, 1.02 * inch, 6, fill=1, stroke=0)
     pdf.setFillColorRGB(0.098, 0.094, 0.094)
     pdf.setFont("Helvetica-Bold", 9.2)
     pdf.drawString(0.62 * inch, y - 0.14 * inch, f"Empleado: {empleado_nombre}")
@@ -308,38 +322,56 @@ def generar_pdf_comprobante_nomina(
         y - 0.56 * inch,
         f"Instrumento de salida: {instrumento_nombre or 'Caja / Banco'}  ·  Referencia de pago: {referencia_pago or '—'}",
     )
+    extra_mensual = f"  ·  Sueldo mensual: ${sueldo_base_mensual:,.2f}" if sueldo_base_mensual is not None else ""
     pdf.drawString(
         0.62 * inch,
         y - 0.76 * inch,
-        f"Tipo de operación: {tipo_comprobante}  ·  Quincena: {quincena_etiqueta}",
+        f"Operación: {tipo_comprobante}  ·  Quincena: {quincena_etiqueta}{extra_mensual}",
     )
-    y -= 1.22 * inch
+    y -= 1.24 * inch
 
-    # Desglose financiero
+    # Desglose financiero línea por línea
     pdf.setFont("Helvetica-Bold", 9.2)
     pdf.setFillColorRGB(0.910, 0.353, 0.157)  # #E85A28
-    pdf.drawString(0.50 * inch, y, "DESGLOSE DEL PAGO (USD)")
+    pdf.drawString(0.50 * inch, y, "DESGLOSE DEL PAGO Y NOVEDADES (USD)")
     y -= 0.24 * inch
 
-    filas = [
-        ("Sueldo quincenal asignado", sueldo_quincenal_asignado),
-        ("Pagos previos registrados en esta quincena", pagos_previos_quincena),
-        ("Monto bruto de esta operación", monto_bruto_operacion),
-        ("(-) Adelantos / descuentos aplicados", -descuento_adelanto_aplicado),
-    ]
+    filas: list[tuple[str, Decimal]] = []
+    if monto_prorrateado_usd is not None and dias_laborados_prorrateo is not None:
+        et_prorr = f"Base quincena ({dias_laborados_prorrateo:g} días laborados"
+        if es_prorrateado:
+            et_prorr += f" · Prorrateado{': ' + motivo_prorrateo if motivo_prorrateo else ''}"
+        et_prorr += ")"
+        filas.append((et_prorr, monto_prorrateado_usd))
+    else:
+        filas.append(("Sueldo quincenal asignado", sueldo_quincenal_asignado))
+
+    if dias_extras > Decimal("0") or monto_dias_extras_usd > Decimal("0"):
+        filas.append((f"(+) Días extras ({dias_extras:g} días × {factor_dia_extra:g}x)", monto_dias_extras_usd))
+    if horas_extras > Decimal("0") or monto_horas_extras_usd > Decimal("0"):
+        filas.append((f"(+) Horas extras ({horas_extras:g} hrs × {factor_hora_extra:g}x)", monto_horas_extras_usd))
+    if dias_no_trabajados > Decimal("0") or monto_descuento_faltas_usd > Decimal("0"):
+        filas.append((f"(-) Descuento por días no trabajados ({dias_no_trabajados:g} días)", -monto_descuento_faltas_usd))
+
+    if pagos_previos_quincena > Decimal("0"):
+        filas.append(("Pagos previos registrados en esta quincena", pagos_previos_quincena))
+    filas.append(("Monto bruto de esta operación", monto_bruto_operacion))
+    if descuento_adelanto_aplicado > Decimal("0"):
+        filas.append(("(-) Descuento de adelantos / préstamos aplicado", -descuento_adelanto_aplicado))
+
     pdf.setFillColorRGB(0.098, 0.094, 0.094)
-    pdf.setFont("Helvetica", 9.0)
+    pdf.setFont("Helvetica", 8.8)
     for etiqueta, valor in filas:
-        pdf.drawString(0.62 * inch, y, etiqueta)
+        pdf.drawString(0.62 * inch, y, etiqueta[:78])
         pdf.drawRightString(ancho - 0.62 * inch, y, f"${valor:,.2f}")
-        y -= 0.24 * inch
+        y -= 0.21 * inch
 
     y -= 0.08 * inch
     pdf.setFillColorRGB(0.992, 0.941, 0.922)
     pdf.roundRect(0.50 * inch, y - 0.10 * inch, ancho - 1.0 * inch, 0.34 * inch, 5, fill=1, stroke=0)
     pdf.setFillColorRGB(0.098, 0.094, 0.094)
     pdf.setFont("Helvetica-Bold", 10.5)
-    pdf.drawString(0.62 * inch, y + 0.01 * inch, "MONTO NETO PAGADO (USD)")
+    pdf.drawString(0.62 * inch, y + 0.01 * inch, "MONTO NETO PAGADO / ENTREGADO (USD)")
     pdf.setFillColorRGB(0.910, 0.353, 0.157)
     pdf.drawRightString(ancho - 0.62 * inch, y + 0.01 * inch, f"${monto_neto_pagado:,.2f}")
     y -= 0.42 * inch
@@ -350,16 +382,22 @@ def generar_pdf_comprobante_nomina(
     pdf.drawString(0.62 * inch, y, f"Saldo faltante de sueldo en esta quincena: ${faltante_sueldo_restante:,.2f} USD")
     y -= 0.20 * inch
     pdf.drawString(0.62 * inch, y, f"Deuda / adelantos pendientes del empleado: ${deuda_pendiente_actual:,.2f} USD")
-    y -= 0.24 * inch
+    y -= 0.22 * inch
+
+    if detalle_novedades.strip():
+        pdf.setFont("Helvetica-Oblique", 8.2)
+        pdf.setFillColorRGB(0.25, 0.25, 0.25)
+        pdf.drawString(0.62 * inch, y, f"Detalle de novedades: {detalle_novedades.strip()[:112]}")
+        y -= 0.20 * inch
 
     if notas.strip():
         pdf.setFont("Helvetica-Oblique", 8.2)
         pdf.setFillColorRGB(0.35, 0.35, 0.35)
         pdf.drawString(0.62 * inch, y, f"Observaciones: {notas.strip()[:115]}")
-        y -= 0.28 * inch
+        y -= 0.24 * inch
 
     # Bloque de firmas obligatorio al pie
-    y_firma = max(1.55 * inch, y - 1.05 * inch)
+    y_firma = max(1.55 * inch, y - 0.95 * inch)
     pdf.setStrokeColorRGB(0.45, 0.45, 0.45)
     pdf.line(0.75 * inch, y_firma, 3.45 * inch, y_firma)
     pdf.line(ancho - 3.45 * inch, y_firma, ancho - 0.75 * inch, y_firma)

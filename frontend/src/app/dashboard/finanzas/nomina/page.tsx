@@ -38,6 +38,9 @@ interface EmpleadoNomina {
   cargo: string;
   categoria_laboral?: string;
   sucursal: string;
+  fecha_ingreso?: string | null;
+  fecha_egreso?: string | null;
+  horas_jornada_diaria?: number;
   salario_base_usd: number;
   bono_cestaticket_usd: number;
   datos_bancarios: string;
@@ -85,9 +88,23 @@ interface EstadoQuincenaEmpleado {
   empleado_nombre: string;
   quincena: string;
   etiqueta_quincena: string;
+  fecha_ingreso?: string | null;
+  fecha_egreso?: string | null;
+  horas_jornada_diaria?: number;
   sueldo_base_mensual: number;
   bono_mensual: number;
+  salario_diario_usd?: number;
+  salario_hora_usd?: number;
+  dias_base_quincena?: number;
+  dias_laborados_prorrateo?: number;
+  es_prorrateado?: boolean;
+  motivo_prorrateo?: string;
+  monto_prorrateado_usd?: number;
+  monto_dias_extras_usd?: number;
+  monto_horas_extras_usd?: number;
+  monto_descuento_faltas_usd?: number;
   sueldo_quincenal_asignado: number;
+  sueldo_neto_quincena_usd?: number;
   total_pagado_quincena: number;
   faltante_sueldo: number;
   adelantos_pendientes: number;
@@ -182,6 +199,13 @@ export default function PaginaNominaLaboral() {
   const [empRapidoSel, setEmpRapidoSel] = useState<EmpleadoNomina | null>(null);
   const [montoRapido, setMontoRapido] = useState("");
   const [descuentoDeuda, setDescuentoDeuda] = useState("0");
+  const [diasLabProrrateo, setDiasLabProrrateo] = useState("15");
+  const [diasExtras, setDiasExtras] = useState("0");
+  const [factorDiaExtra, setFactorDiaExtra] = useState("1.0");
+  const [horasExtras, setHorasExtras] = useState("0");
+  const [factorHoraExtra, setFactorHoraExtra] = useState("1.5");
+  const [diasNoTrabajados, setDiasNoTrabajados] = useState("0");
+  const [detalleNovedades, setDetalleNovedades] = useState("");
   const [instRapidoId, setInstRapidoId] = useState("");
   const [refRapida, setRefRapida] = useState("");
   const [notaRapida, setNotaRapida] = useState("");
@@ -227,6 +251,13 @@ export default function PaginaNominaLaboral() {
       .then((res) => {
         if (cancelado) return;
         setEstadoQuincena(res);
+        setDiasLabProrrateo(String(res.dias_laborados_prorrateo ?? 15));
+        setDiasExtras("0");
+        setFactorDiaExtra("1.0");
+        setHorasExtras("0");
+        setFactorHoraExtra("1.5");
+        setDiasNoTrabajados("0");
+        setDetalleNovedades("");
         if (modoRapido === "QUINCENA") {
           setMontoRapido(res.faltante_sueldo > 0 ? res.faltante_sueldo.toFixed(2) : "0.00");
         }
@@ -241,6 +272,38 @@ export default function PaginaNominaLaboral() {
       cancelado = true;
     };
   }, [empRapidoSel, quincenaSel, modoRapido]);
+
+  // Recálculo en vivo de la quincena al cambiar prorrateo, días/horas extras o faltas
+  useEffect(() => {
+    if (modoRapido !== "QUINCENA" || !estadoQuincena) return;
+    const baseMensual = (estadoQuincena.sueldo_base_mensual || 0) + (estadoQuincena.bono_mensual || 0);
+    const horasJ = estadoQuincena.horas_jornada_diaria || 8;
+    const salDiario = baseMensual / 30;
+    const salHora = salDiario / horasJ;
+    const dLab = Math.max(0, Number(diasLabProrrateo) || 0);
+    const dExt = Math.max(0, Number(diasExtras) || 0);
+    const fDExt = Math.max(0.5, Number(factorDiaExtra) || 1);
+    const hExt = Math.max(0, Number(horasExtras) || 0);
+    const fHExt = Math.max(0.5, Number(factorHoraExtra) || 1.5);
+    const dFal = Math.max(0, Number(diasNoTrabajados) || 0);
+
+    const mProrr = Math.round(salDiario * dLab * 100) / 100;
+    const mDExt = Math.round(dExt * salDiario * fDExt * 100) / 100;
+    const mHExt = Math.round(hExt * salHora * fHExt * 100) / 100;
+    const mFal = Math.round(dFal * salDiario * 100) / 100;
+    const brutoAj = Math.max(0, Math.round((mProrr + mDExt + mHExt - mFal) * 100) / 100);
+    const faltanteVivo = Math.max(0, Math.round((brutoAj - (estadoQuincena.total_pagado_quincena || 0)) * 100) / 100);
+    setMontoRapido(faltanteVivo.toFixed(2));
+  }, [
+    modoRapido,
+    estadoQuincena,
+    diasLabProrrateo,
+    diasExtras,
+    factorDiaExtra,
+    horasExtras,
+    factorHoraExtra,
+    diasNoTrabajados,
+  ]);
 
   useEffect(() => {
     void cargar();
@@ -371,6 +434,17 @@ export default function PaginaNominaLaboral() {
           quincena: quincenaSel,
           monto_usd: montoNum,
           descuento_deuda_usd: descNum,
+          ...(modoRapido === "QUINCENA"
+            ? {
+                dias_laborados_prorrateo: Math.max(0, Number(diasLabProrrateo) || 0),
+                dias_extras: Math.max(0, Number(diasExtras) || 0),
+                factor_dia_extra: Math.max(0.5, Number(factorDiaExtra) || 1.0),
+                horas_extras: Math.max(0, Number(horasExtras) || 0),
+                factor_hora_extra: Math.max(0.5, Number(factorHoraExtra) || 1.5),
+                dias_no_trabajados: Math.max(0, Number(diasNoTrabajados) || 0),
+                detalle_novedades: detalleNovedades.trim(),
+              }
+            : {}),
           instrumento_id: Number(instRapidoId),
           referencia_pago: refRapida.trim(),
           fecha_pago: hoy,
@@ -837,6 +911,169 @@ export default function PaginaNominaLaboral() {
                 </button>
               </div>
             )}
+
+            {/* Calculadora en Vivo de Quincena: Prorrateo, Días/Horas Extras y Faltas */}
+            {modoRapido === "QUINCENA" && estadoQuincena && !estadoQuincena.quincena_pagada_completa && (() => {
+              const baseMensual = (estadoQuincena.sueldo_base_mensual || 0) + (estadoQuincena.bono_mensual || 0);
+              const horasJ = estadoQuincena.horas_jornada_diaria || 8;
+              const salDiario = baseMensual / 30;
+              const salHora = salDiario / horasJ;
+              const dLab = Math.max(0, Number(diasLabProrrateo) || 0);
+              const dExt = Math.max(0, Number(diasExtras) || 0);
+              const fDExt = Math.max(0.5, Number(factorDiaExtra) || 1);
+              const hExt = Math.max(0, Number(horasExtras) || 0);
+              const fHExt = Math.max(0.5, Number(factorHoraExtra) || 1.5);
+              const dFal = Math.max(0, Number(diasNoTrabajados) || 0);
+              const descAdel = Math.max(0, Number(descuentoDeuda) || 0);
+
+              const mProrr = Math.round(salDiario * dLab * 100) / 100;
+              const mDExt = Math.round(dExt * salDiario * fDExt * 100) / 100;
+              const mHExt = Math.round(hExt * salHora * fHExt * 100) / 100;
+              const mFal = Math.round(dFal * salDiario * 100) / 100;
+              const brutoAj = Math.max(0, Math.round((mProrr + mDExt + mHExt - mFal) * 100) / 100);
+              const netoQ = Math.max(0, Math.round((brutoAj - descAdel) * 100) / 100);
+              const faltanteVivo = Math.max(0, Math.round((brutoAj - (estadoQuincena.total_pagado_quincena || 0)) * 100) / 100);
+
+              return (
+                <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-3 tabular-nums">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-black text-[#191818] uppercase">
+                        Calculadora de Quincena en Vivo
+                      </span>
+                      {estadoQuincena.es_prorrateado && (
+                        <span className="px-2 py-0.5 rounded-full bg-orange-100 text-[#E85A28] font-bold text-[10px]">
+                          Prorrateado por ingreso/salida{estadoQuincena.motivo_prorrateo ? ` (${estadoQuincena.motivo_prorrateo})` : ""}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-neutral-600 flex flex-wrap gap-3">
+                      <span>Mensual: <strong className="text-[#191818]">{formatearUsd(baseMensual)}</strong></span>
+                      <span>Diario: <strong className="text-[#191818]">{formatearUsd(salDiario)}</strong></span>
+                      <span>Hora ({horasJ}h): <strong className="text-[#191818]">{formatearUsd(salHora)}</strong></span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                    <div>
+                      <label className="block text-[10px] font-bold text-neutral-600 mb-0.5">
+                        Días Laborados (base 15)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="30"
+                        value={diasLabProrrateo}
+                        onChange={(e) => setDiasLabProrrateo(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white font-bold"
+                      />
+                      <span className="text-[10px] text-neutral-500">Base: {formatearUsd(mProrr)}</span>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-neutral-600 mb-0.5">
+                        (+) Días Extras / Multiplicador
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          max="30"
+                          value={diasExtras}
+                          onChange={(e) => setDiasExtras(e.target.value)}
+                          className="w-1/2 px-2 py-1.5 rounded-lg border border-neutral-300 bg-white font-bold"
+                        />
+                        <select
+                          value={factorDiaExtra}
+                          onChange={(e) => setFactorDiaExtra(e.target.value)}
+                          className="w-1/2 px-1.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-[11px] font-bold"
+                        >
+                          <option value="1.0">1.0x</option>
+                          <option value="1.5">1.5x</option>
+                          <option value="2.0">2.0x</option>
+                        </select>
+                      </div>
+                      <span className="text-[10px] text-emerald-700 font-semibold">+{formatearUsd(mDExt)}</span>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-neutral-600 mb-0.5">
+                        (+) Horas Extras / Multiplicador
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          max="200"
+                          value={horasExtras}
+                          onChange={(e) => setHorasExtras(e.target.value)}
+                          className="w-1/2 px-2 py-1.5 rounded-lg border border-neutral-300 bg-white font-bold"
+                        />
+                        <select
+                          value={factorHoraExtra}
+                          onChange={(e) => setFactorHoraExtra(e.target.value)}
+                          className="w-1/2 px-1.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-[11px] font-bold"
+                        >
+                          <option value="1.5">1.5x</option>
+                          <option value="2.0">2.0x</option>
+                        </select>
+                      </div>
+                      <span className="text-[10px] text-emerald-700 font-semibold">+{formatearUsd(mHExt)}</span>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-red-700 mb-0.5">
+                        (-) Días No Trabajados (Faltas)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="30"
+                        value={diasNoTrabajados}
+                        onChange={(e) => setDiasNoTrabajados(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-red-300 bg-white font-bold text-red-700"
+                      />
+                      <span className="text-[10px] text-red-700 font-bold">-{formatearUsd(mFal)}</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-neutral-600 mb-0.5">
+                      Detalle de Novedades (opcional · se imprime en el PDF)
+                    </label>
+                    <input
+                      type="text"
+                      value={detalleNovedades}
+                      onChange={(e) => setDetalleNovedades(e.target.value)}
+                      placeholder="Ej. Faltó 04/12, hizo 4 horas extras el 06/12"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs"
+                    />
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-white border border-neutral-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5 text-neutral-700">
+                      <span>Base <strong>{formatearUsd(mProrr)}</strong></span>
+                      <span>+ Días Ext <strong>{formatearUsd(mDExt)}</strong></span>
+                      <span>+ Hrs Ext <strong>{formatearUsd(mHExt)}</strong></span>
+                      <span className="text-red-700">- Faltas <strong>{formatearUsd(mFal)}</strong></span>
+                      {descAdel > 0 && <span className="text-amber-700">- Adelantos <strong>{formatearUsd(descAdel)}</strong></span>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="text-neutral-600">
+                        Neto Quincena: <strong className="text-[#191818]">{formatearUsd(netoQ)}</strong>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-[#FDF0EB] text-[#E85A28] font-black">
+                        Faltante a Pagar: {formatearUsd(faltanteVivo)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Bloque de descuento de préstamo/adelanto al pagar quincena */}
             {modoRapido === "QUINCENA" && (empRapidoSel.saldo_prestamos_adelantos_usd ?? 0) > 0 && (() => {
