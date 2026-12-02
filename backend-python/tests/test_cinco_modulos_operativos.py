@@ -249,6 +249,10 @@ def test_matematica_cashea_trackings_recepcion_pdf_nomina_y_utilidades(
     )
     assert r_gar_ok.status_code == 201, r_gar_ok.text
     assert r_gar_ok.json()["numero_nota_entrega"] == num_nota
+    gar_id = r_gar_ok.json()["id"]
+    r_gar_pdf = cliente.get(f"/api/taller/recepciones/{gar_id}/pdf", headers=cab_dir)
+    assert r_gar_pdf.status_code == 200
+    assert r_gar_pdf.content.startswith(b"%PDF")
 
     r_st = cliente.post(
         "/api/taller/recepciones",
