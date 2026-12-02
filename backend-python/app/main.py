@@ -394,6 +394,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=configuracion.lista_origenes_cors,
+    allow_origin_regex=r"^https://tekio-admin[a-z0-9-]*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
