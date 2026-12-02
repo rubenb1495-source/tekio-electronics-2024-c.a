@@ -99,6 +99,16 @@ export function puedeAccederRuta(
     return p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL";
   }
 
+  // 4 Módulos Independientes de Administración/Dirección (Fiscal, Laboral, Contable, Auditoría)
+  if (
+    ruta.startsWith("/dashboard/fiscal") ||
+    ruta.startsWith("/dashboard/laboral") ||
+    ruta.startsWith("/dashboard/contable") ||
+    ruta.startsWith("/dashboard/auditoria")
+  ) {
+    return p.puedeVerFinanzasGlobales;
+  }
+
   // Finanzas globales (bancos, pagos, CxC, Cashea, conciliación, tesorería, contabilidad, fiscal, nómina, auditoría)
   if (
     ruta.startsWith("/dashboard/finanzas/pagos") ||

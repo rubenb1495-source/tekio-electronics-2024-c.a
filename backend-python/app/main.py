@@ -308,6 +308,8 @@ def asegurar_columnas_compatibles() -> None:
             ("horas_jornada_diaria", "NUMERIC(4, 2) NOT NULL DEFAULT 8.00"),
             ("esquema_comision", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("porcentaje_comision", "NUMERIC(6, 2) NOT NULL DEFAULT 0"),
+            ("comision_pasillo_pct", "NUMERIC(5, 2) NOT NULL DEFAULT 0.00"),
+            ("comision_leads_pct", "NUMERIC(5, 2) NOT NULL DEFAULT 0.00"),
             ("notas_laborales", "TEXT NOT NULL DEFAULT ''"),
         ):
             if nombre_col not in columnas_ne:

@@ -265,6 +265,35 @@ export default function DisenoDashboard({
       ],
     },
     {
+      titulo: "Gestión Administrativa",
+      enlaces: [
+        {
+          href: "/dashboard/fiscal",
+          etiqueta: "Gestión Fiscal",
+          icono: <Receipt className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: esAdmin,
+        },
+        {
+          href: "/dashboard/laboral",
+          etiqueta: "Gestión Laboral",
+          icono: <Users className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: esAdmin,
+        },
+        {
+          href: "/dashboard/contable",
+          etiqueta: "Gestión Contable",
+          icono: <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: esAdmin,
+        },
+        {
+          href: "/dashboard/auditoria",
+          etiqueta: "Auditoría",
+          icono: <Shield className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: esAdmin,
+        },
+      ],
+    },
+    {
       titulo: "Finanzas",
       enlaces: [
         {

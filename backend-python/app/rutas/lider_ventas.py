@@ -271,12 +271,11 @@ def obtener_comisiones_lider(
 
     ventas = consulta.all()
 
-    # Mapear porcentajes configurados en NominaEmpleado (default 1.00%)
+    # Mapear fichas laborales para doble escala (Pasillo / Leads)
+    from app.servicios.nomina_calculo import resolver_porcentaje_comision_venta
+
     nominas = bd.query(NominaEmpleado).all()
-    pct_por_usuario: dict[int, Decimal] = {}
-    for n in nominas:
-        if n.porcentaje_comision and n.porcentaje_comision > 0:
-            pct_por_usuario[n.usuario_id] = n.porcentaje_comision
+    nomina_por_usuario: dict[int, NominaEmpleado] = {n.usuario_id: n for n in nominas}
 
     # Mapear equipos de venta
     equipos_map = {e.id: e.nombre for e in bd.query(EquipoVentas).all()}
@@ -337,7 +336,7 @@ def obtener_comisiones_lider(
         if base_promo <= 0:
             continue
 
-        pct = pct_por_usuario.get(v.asesor_id, Decimal("1.00"))
+        pct = resolver_porcentaje_comision_venta(nomina_por_usuario.get(v.asesor_id), origen_norm)
         comision = (base_promo * pct / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         liq_monto = liquidadas_map.get((v.id, v.asesor_id), Decimal("0"))
         es_liquidada = liq_monto > 0

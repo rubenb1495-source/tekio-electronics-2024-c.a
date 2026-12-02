@@ -149,10 +149,13 @@ class NominaEmpleadoEntrada(BaseModel):
     fecha_ingreso: date | None = None
     fecha_egreso: date | None = None
     horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=0, le=24)
-    salario_base_usd: Decimal = Field(ge=0)
+    salario_base_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    sueldo_base_usd: Decimal | None = Field(default=None, ge=0)
     bono_cestaticket_usd: Decimal = Field(default=Decimal("0"), ge=0)
     esquema_comision: str = Field(default="", max_length=120)
     porcentaje_comision: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    comision_pasillo_pct: Decimal = Field(default=Decimal("0.00"), ge=0, le=100)
+    comision_leads_pct: Decimal = Field(default=Decimal("0.00"), ge=0, le=100)
     datos_bancarios: str = Field(default="", max_length=255)
     notas_laborales: str = Field(default="", max_length=1000)
 
@@ -178,9 +181,12 @@ class NuevoIngresoPersonalEntrada(BaseModel):
     fecha_egreso: date | None = None
     horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=0, le=24)
     salario_base_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    sueldo_base_usd: Decimal | None = Field(default=None, ge=0)
     bono_cestaticket_usd: Decimal = Field(default=Decimal("0"), ge=0)
     esquema_comision: str = Field(default="", max_length=120)
     porcentaje_comision: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    comision_pasillo_pct: Decimal = Field(default=Decimal("0.00"), ge=0, le=100)
+    comision_leads_pct: Decimal = Field(default=Decimal("0.00"), ge=0, le=100)
     datos_bancarios: str = Field(default="", max_length=255)
     notas_laborales: str = Field(default="", max_length=1000)
 
@@ -1009,7 +1015,12 @@ def listar_nomina_empleados(
                 "fecha_egreso": e.fecha_egreso.isoformat() if getattr(e, "fecha_egreso", None) else None,
                 "horas_jornada_diaria": float(getattr(e, "horas_jornada_diaria", None) or Decimal("8.00")),
                 "salario_base_usd": redondear_usd(e.salario_base_usd),
+                "sueldo_base_usd": redondear_usd(e.salario_base_usd),
                 "bono_cestaticket_usd": redondear_usd(e.bono_cestaticket_usd),
+                "esquema_comision": getattr(e, "esquema_comision", "") or "",
+                "porcentaje_comision": float(getattr(e, "porcentaje_comision", 0) or 0),
+                "comision_pasillo_pct": float(getattr(e, "comision_pasillo_pct", 0) or 0),
+                "comision_leads_pct": float(getattr(e, "comision_leads_pct", 0) or 0),
                 "datos_bancarios": e.datos_bancarios,
                 "activo": e.activo,
                 "saldo_prestamos_adelantos_usd": redondear_usd(saldo_deudas),
@@ -1048,10 +1059,12 @@ def guardar_ficha_laboral(
     emp.fecha_ingreso = datos.fecha_ingreso
     emp.fecha_egreso = datos.fecha_egreso
     emp.horas_jornada_diaria = datos.horas_jornada_diaria
-    emp.salario_base_usd = datos.salario_base_usd
+    emp.salario_base_usd = datos.sueldo_base_usd if datos.sueldo_base_usd is not None else datos.salario_base_usd
     emp.bono_cestaticket_usd = datos.bono_cestaticket_usd
     emp.esquema_comision = datos.esquema_comision.strip()
     emp.porcentaje_comision = datos.porcentaje_comision
+    emp.comision_pasillo_pct = datos.comision_pasillo_pct
+    emp.comision_leads_pct = datos.comision_leads_pct
     emp.datos_bancarios = datos.datos_bancarios.strip()
     emp.notas_laborales = datos.notas_laborales.strip()
     emp.activo = True
@@ -1061,8 +1074,11 @@ def guardar_ficha_laboral(
         "usuario_id": emp.usuario_id,
         "categoria_laboral": emp.categoria_laboral,
         "salario_base_usd": redondear_usd(emp.salario_base_usd),
+        "sueldo_base_usd": redondear_usd(emp.salario_base_usd),
         "esquema_comision": emp.esquema_comision,
         "porcentaje_comision": float(emp.porcentaje_comision or 0),
+        "comision_pasillo_pct": float(emp.comision_pasillo_pct or 0),
+        "comision_leads_pct": float(emp.comision_leads_pct or 0),
     }
 
 
@@ -1175,10 +1191,19 @@ def registrar_nuevo_ingreso_unificado(
     emp.fecha_ingreso = datos.fecha_ingreso or obtener_fecha_hoy()
     emp.fecha_egreso = datos.fecha_egreso
     emp.horas_jornada_diaria = datos.horas_jornada_diaria
-    emp.salario_base_usd = datos.salario_base_usd
+    emp.salario_base_usd = datos.sueldo_base_usd if datos.sueldo_base_usd is not None else datos.salario_base_usd
     emp.bono_cestaticket_usd = datos.bono_cestaticket_usd
-    emp.esquema_comision = datos.esquema_comision.strip() or esq_def
-    emp.porcentaje_comision = datos.porcentaje_comision if datos.esquema_comision.strip() else pct_def
+    emp.comision_pasillo_pct = datos.comision_pasillo_pct
+    emp.comision_leads_pct = datos.comision_leads_pct
+    if datos.comision_pasillo_pct > Decimal("0") or datos.comision_leads_pct > Decimal("0"):
+        emp.esquema_comision = (
+            datos.esquema_comision.strip()
+            or f"Pasillo {float(datos.comision_pasillo_pct):g}% · Leads {float(datos.comision_leads_pct):g}%"
+        )
+        emp.porcentaje_comision = datos.comision_pasillo_pct
+    else:
+        emp.esquema_comision = datos.esquema_comision.strip() or esq_def
+        emp.porcentaje_comision = datos.porcentaje_comision if datos.esquema_comision.strip() else pct_def
     emp.datos_bancarios = datos.datos_bancarios.strip()
     emp.notas_laborales = datos.notas_laborales.strip()
     emp.activo = True
@@ -1302,6 +1327,7 @@ def _construir_expediente_empleado(
             "cargo": (emp.cargo if emp else usr.rol) or usr.rol,
             "categoria_laboral": (emp.categoria_laboral if emp else "ASESOR"),
             "salario_base_mensual_usd": redondear_usd(sal_m),
+            "sueldo_base_usd": redondear_usd(sal_m),
             "salario_quincenal_usd": redondear_usd(sal_q),
             "bono_mensual_usd": redondear_usd(bono_m),
             "bono_quincenal_usd": redondear_usd(bono_q),
@@ -1309,6 +1335,8 @@ def _construir_expediente_empleado(
             "total_quincenal_usd": redondear_usd(tot_q),
             "esquema_comision": esquema_com,
             "porcentaje_comision": pct_com,
+            "comision_pasillo_pct": float(getattr(emp, "comision_pasillo_pct", 0) or 0) if emp else 0.0,
+            "comision_leads_pct": float(getattr(emp, "comision_leads_pct", 0) or 0) if emp else 0.0,
             "datos_bancarios": emp.datos_bancarios if emp else "",
             "notas_laborales": emp.notas_laborales if emp else "",
         },

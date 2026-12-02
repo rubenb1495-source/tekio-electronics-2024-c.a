@@ -109,6 +109,8 @@ class NominaEmpleado(Base):
     bono_cestaticket_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
     esquema_comision: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     porcentaje_comision: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), nullable=False)
+    comision_pasillo_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    comision_leads_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
     datos_bancarios: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     notas_laborales: Mapped[str] = mapped_column(Text, default="", nullable=False)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

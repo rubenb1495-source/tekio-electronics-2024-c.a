@@ -37,6 +37,8 @@ export interface DatosInicialesIngreso {
   bono_cestaticket_usd?: number;
   esquema_comision?: string;
   porcentaje_comision?: number;
+  comision_pasillo_pct?: number;
+  comision_leads_pct?: number;
   datos_bancarios?: string;
   notas_laborales?: string;
 }
@@ -99,8 +101,10 @@ export default function ModalNuevoIngresoPersonal({
   const [horasJornada, setHorasJornada] = useState("8");
   const [salarioBase, setSalarioBase] = useState("200");
   const [bono, setBono] = useState("0");
-  const [esquemaComision, setEsquemaComision] = useState("Comisión Asesora por Ventas (2% sobre ventas)");
-  const [porcentajeComision, setPorcentajeComision] = useState("2");
+  const [esquemaComision, setEsquemaComision] = useState("Pasillo 1% · Leads 8%");
+  const [porcentajeComision, setPorcentajeComision] = useState("1");
+  const [comisionPasilloPct, setComisionPasilloPct] = useState("1");
+  const [comisionLeadsPct, setComisionLeadsPct] = useState("8");
   const [datosBancarios, setDatosBancarios] = useState("");
   const [notasLaborales, setNotasLaborales] = useState("");
 
@@ -137,6 +141,8 @@ export default function ModalNuevoIngresoPersonal({
       setPorcentajeComision(
         inicial.porcentaje_comision !== undefined ? String(inicial.porcentaje_comision) : sug.pct
       );
+      setComisionPasilloPct(String(inicial.comision_pasillo_pct ?? 0));
+      setComisionLeadsPct(String(inicial.comision_leads_pct ?? 0));
       setDatosBancarios(inicial.datos_bancarios || "");
       setNotasLaborales(inicial.notas_laborales || "");
       setTieneAcceso(Boolean(inicial.tiene_acceso));
@@ -157,8 +163,10 @@ export default function ModalNuevoIngresoPersonal({
       setHorasJornada("8");
       setSalarioBase("200");
       setBono("0");
-      setEsquemaComision("Comisión Asesora por Ventas (2% sobre ventas)");
-      setPorcentajeComision("2");
+      setEsquemaComision("Pasillo 1% · Leads 8%");
+      setPorcentajeComision("1");
+      setComisionPasilloPct("1");
+      setComisionLeadsPct("8");
       setDatosBancarios("");
       setNotasLaborales("");
       setTieneAcceso(false);
@@ -208,9 +216,12 @@ export default function ModalNuevoIngresoPersonal({
           fecha_egreso: fechaEgreso || null,
           horas_jornada_diaria: Math.max(1, Number(horasJornada) || 8),
           salario_base_usd: salNum,
+          sueldo_base_usd: salNum,
           bono_cestaticket_usd: bonoNum,
           esquema_comision: esquemaComision.trim(),
           porcentaje_comision: Math.max(0, Number(porcentajeComision) || 0),
+          comision_pasillo_pct: Math.max(0, Number(comisionPasilloPct) || 0),
+          comision_leads_pct: Math.max(0, Number(comisionLeadsPct) || 0),
           datos_bancarios: datosBancarios.trim(),
           notas_laborales: notasLaborales.trim(),
         }),
@@ -383,22 +394,22 @@ export default function ModalNuevoIngresoPersonal({
             </div>
           </div>
 
-          {/* 2. Compensación: Sueldo, Bonos, Comisiones y Banco */}
+          {/* 2. Esquema de Remuneración: Sueldo + Doble Escala (Pasillo y Leads) */}
           <div className="p-4 rounded-2xl bg-[#F6F6F6] border border-neutral-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-[11px] font-black uppercase tracking-wider text-[#E85A28] flex items-center gap-1.5">
                 <Banknote className="w-3.5 h-3.5" />
-                2. Sueldo, Bonos, Comisiones y Datos Bancarios
+                2. Esquema de Remuneración (Sueldo, Pasillo, Leads y Banco)
               </h4>
               <span className="px-2.5 py-1 rounded-full bg-white border border-[#E85A28]/30 text-[11px] font-black text-[#191818] tabular-nums">
-                Total Quincenal: <strong className="text-[#E85A28]">{formatearUsd(totalQuincenal)}</strong> · Mensual:{" "}
-                <strong>{formatearUsd(salNum + bonoNum)}</strong>
+                Quincena: <strong className="text-[#E85A28]">{formatearUsd(totalQuincenal)}</strong> · Diario:{" "}
+                <strong>{formatearUsd((salNum + bonoNum) / 30)}</strong>
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block font-bold mb-1">Sueldo Base Mensual (USD) *</label>
+                <label className="block font-bold mb-1">Sueldo Mensual (USD) *</label>
                 <input
                   type="number"
                   step="0.01"
@@ -410,7 +421,7 @@ export default function ModalNuevoIngresoPersonal({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">Bono / Cestaticket Mensual (USD)</label>
+                <label className="block font-bold mb-1">Bono / Cestaticket (USD)</label>
                 <input
                   type="number"
                   step="0.01"
@@ -421,15 +432,33 @@ export default function ModalNuevoIngresoPersonal({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">% Comisión</label>
+                <label className="block font-bold mb-1 text-amber-800">
+                  % Comisión Pasillo {["ASESORA", "ENCARGADO", "LIDER_VENTAS", "LIDER"].includes(rol) ? "*" : "(opc.)"}
+                </label>
                 <input
                   type="number"
                   step="0.1"
                   min="0"
                   max="100"
-                  value={porcentajeComision}
-                  onChange={(e) => setPorcentajeComision(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white font-mono font-bold tabular-nums"
+                  required={["ASESORA", "ENCARGADO", "LIDER_VENTAS", "LIDER"].includes(rol)}
+                  value={comisionPasilloPct}
+                  onChange={(e) => setComisionPasilloPct(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-mono font-bold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1 text-sky-800">
+                  % Comisión Leads {["ASESORA", "ENCARGADO", "LIDER_VENTAS", "LIDER"].includes(rol) ? "*" : "(opc.)"}
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="100"
+                  required={["ASESORA", "ENCARGADO", "LIDER_VENTAS", "LIDER"].includes(rol)}
+                  value={comisionLeadsPct}
+                  onChange={(e) => setComisionLeadsPct(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-sky-300 bg-white font-mono font-bold tabular-nums"
                 />
               </div>
               <div className="sm:col-span-2">

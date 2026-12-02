@@ -878,8 +878,13 @@ def calcular_reporte_comisiones_rango(
     usuario_id: int | None = None,
     estado: str = "TODAS",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    from app.modelos_admin_finanzas import NominaEmpleado
+    from app.rutas.ventas import normalizar_origen_venta
+    from app.servicios.nomina_calculo import ORIGENES_VENTA_LEADS, resolver_porcentaje_comision_venta
+
     usuarios = bd.query(Usuario).filter(Usuario.activo.is_(True)).all()
     usuarios_map = {u.id: u for u in usuarios}
+    nomina_emp_map = {n.usuario_id: n for n in bd.query(NominaEmpleado).all()}
 
     consulta_ventas_globales = (
         bd.query(Venta)
@@ -909,6 +914,9 @@ def calcular_reporte_comisiones_rango(
     # - Asesor Líder (multi-tienda) -> 1% propio + 0.5% de todos los demás asesores en TODAS las sucursales (excluyendo ST).
     # - Servicio Técnico / Mano de Obra (TipoArticulo.SERVICIO) -> 50% al tecnico_id (excluido de 1% asesor y 0.5% líder).
     ventas_por_asesor: dict[int, Decimal] = {}
+    comision_ventas_por_asesor: dict[int, Decimal] = {}
+    ventas_pasillo_por_asesor: dict[int, Decimal] = {}
+    ventas_leads_por_asesor: dict[int, Decimal] = {}
     ventas_globales_por_asesor: dict[int, Decimal] = {}
     cantidad_ventas_asesor: dict[int, int] = {}
     cantidad_ops_usuario: dict[int, int] = {}
@@ -943,18 +951,25 @@ def calcular_reporte_comisiones_rango(
     for v in ventas:
         cliente_nom = v.cliente.nombre if v.cliente else "Cliente general"
         suc_nom = v.sucursal.nombre if v.sucursal else ""
+        origen_norm = normalizar_origen_venta(getattr(v, "origen_venta", "") or v.canal_visita)
 
         if not v.detalles:
             if v.asesor_id is not None and v.total_promo_usd > 0:
                 ventas_por_asesor[v.asesor_id] = (
                     ventas_por_asesor.get(v.asesor_id, Decimal("0")) + v.total_promo_usd
                 )
+                if origen_norm in ORIGENES_VENTA_LEADS:
+                    ventas_leads_por_asesor[v.asesor_id] = ventas_leads_por_asesor.get(v.asesor_id, Decimal("0")) + v.total_promo_usd
+                else:
+                    ventas_pasillo_por_asesor[v.asesor_id] = ventas_pasillo_por_asesor.get(v.asesor_id, Decimal("0")) + v.total_promo_usd
                 cantidad_ventas_asesor[v.asesor_id] = cantidad_ventas_asesor.get(v.asesor_id, 0) + 1
                 cantidad_ops_usuario[v.asesor_id] = cantidad_ops_usuario.get(v.asesor_id, 0) + 1
                 _registrar_nota(v.asesor_id, v.numero_venta)
-                com_v = (v.total_promo_usd * Decimal("0.01")).quantize(
+                pct_aplicado = resolver_porcentaje_comision_venta(nomina_emp_map.get(v.asesor_id), origen_norm)
+                com_v = (v.total_promo_usd * pct_aplicado / Decimal("100")).quantize(
                     Decimal("0.01"), rounding=ROUND_HALF_UP
                 )
+                comision_ventas_por_asesor[v.asesor_id] = comision_ventas_por_asesor.get(v.asesor_id, Decimal("0")) + com_v
                 u_as = usuarios_map.get(v.asesor_id)
                 operaciones_detalle.append(
                     {
@@ -967,6 +982,8 @@ def calcular_reporte_comisiones_rango(
                         "usuario_nombre": u_as.nombre if u_as else (v.asesor.nombre if v.asesor else "Asesor"),
                         "rol": u_as.rol if u_as else "",
                         "tipo": "VENTA_1%",
+                        "origen_venta": origen_norm,
+                        "porcentaje_aplicado": float(pct_aplicado),
                         "base_promo_usd": redondear_usd(v.total_promo_usd),
                         "comision_usd": redondear_usd(com_v),
                     }
@@ -987,12 +1004,18 @@ def calcular_reporte_comisiones_rango(
             ventas_por_asesor[v.asesor_id] = (
                 ventas_por_asesor.get(v.asesor_id, Decimal("0")) + base_prod_venta
             )
+            if origen_norm in ORIGENES_VENTA_LEADS:
+                ventas_leads_por_asesor[v.asesor_id] = ventas_leads_por_asesor.get(v.asesor_id, Decimal("0")) + base_prod_venta
+            else:
+                ventas_pasillo_por_asesor[v.asesor_id] = ventas_pasillo_por_asesor.get(v.asesor_id, Decimal("0")) + base_prod_venta
             cantidad_ventas_asesor[v.asesor_id] = cantidad_ventas_asesor.get(v.asesor_id, 0) + 1
             cantidad_ops_usuario[v.asesor_id] = cantidad_ops_usuario.get(v.asesor_id, 0) + 1
             _registrar_nota(v.asesor_id, v.numero_venta)
-            com_v = (base_prod_venta * Decimal("0.01")).quantize(
+            pct_aplicado = resolver_porcentaje_comision_venta(nomina_emp_map.get(v.asesor_id), origen_norm)
+            com_v = (base_prod_venta * pct_aplicado / Decimal("100")).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
+            comision_ventas_por_asesor[v.asesor_id] = comision_ventas_por_asesor.get(v.asesor_id, Decimal("0")) + com_v
             u_as = usuarios_map.get(v.asesor_id)
             operaciones_detalle.append(
                 {
@@ -1005,6 +1028,8 @@ def calcular_reporte_comisiones_rango(
                     "usuario_nombre": u_as.nombre if u_as else (v.asesor.nombre if v.asesor else "Asesor"),
                     "rol": u_as.rol if u_as else "",
                     "tipo": "VENTA_1%",
+                    "origen_venta": origen_norm,
+                    "porcentaje_aplicado": float(pct_aplicado),
                     "base_promo_usd": redondear_usd(base_prod_venta),
                     "comision_usd": redondear_usd(com_v),
                 }
@@ -1259,7 +1284,10 @@ def calcular_reporte_comisiones_rango(
         if usuario_id is not None and uid != usuario_id:
             continue
         ventas_propias = ventas_por_asesor.get(uid, Decimal("0"))
-        com_ventas_1 = (ventas_propias * Decimal("0.01")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        com_ventas_1 = comision_ventas_por_asesor.get(
+            uid, (ventas_propias * Decimal("0.01")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        )
+        emp_n = nomina_emp_map.get(uid)
 
         com_lider_05 = Decimal("0")
         ventas_equipo_resto = Decimal("0")
@@ -1301,6 +1329,10 @@ def calcular_reporte_comisiones_rango(
                     "cantidad_ventas": cantidad_ventas_asesor.get(uid, 0),
                     "cantidad_operaciones": cantidad_ops_usuario.get(uid, 0),
                     "ventas_promo_usd": redondear_usd(ventas_propias),
+                    "ventas_pasillo_usd": redondear_usd(ventas_pasillo_por_asesor.get(uid, Decimal("0"))),
+                    "ventas_leads_usd": redondear_usd(ventas_leads_por_asesor.get(uid, Decimal("0"))),
+                    "comision_pasillo_pct": float(getattr(emp_n, "comision_pasillo_pct", 0) or 0) if emp_n else 0.0,
+                    "comision_leads_pct": float(getattr(emp_n, "comision_leads_pct", 0) or 0) if emp_n else 0.0,
                     "ventas_equipo_lider_usd": redondear_usd(ventas_equipo_resto),
                     "comision_ventas_1_usd": redondear_usd(com_ventas_1),
                     "comision_lider_05_usd": redondear_usd(com_lider_05),

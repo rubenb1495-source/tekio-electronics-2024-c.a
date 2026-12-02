@@ -9,6 +9,33 @@ def _d2(valor: Decimal | float | int | None) -> Decimal:
     return Decimal(str(valor or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+ORIGENES_VENTA_LEADS: frozenset[str] = frozenset({"LEAD", "WHATSAPP", "INSTAGRAM"})
+
+
+def resolver_porcentaje_comision_venta(
+    emp: Any | None,
+    origen_venta_norm: str,
+    default_pct: Decimal = Decimal("1.00"),
+) -> Decimal:
+    """
+    Resuelve dinámicamente el % de comisión desde la ficha del empleado (`NominaEmpleado`):
+    - Si tiene configurada la doble escala (`comision_pasillo_pct > 0` o `comision_leads_pct > 0`):
+      - Usa `comision_leads_pct` cuando `origen_venta_norm` corresponde a Leads / canales digitales.
+      - Usa `comision_pasillo_pct` cuando `origen_venta_norm` es Pasillo / Tienda u otro.
+    - Si no tiene doble escala aún, usa `porcentaje_comision` si es > 0, o `default_pct` (1%).
+    """
+    if emp is None:
+        return _d2(default_pct)
+    pasillo = _d2(getattr(emp, "comision_pasillo_pct", 0) or 0)
+    leads = _d2(getattr(emp, "comision_leads_pct", 0) or 0)
+    if pasillo > Decimal("0") or leads > Decimal("0"):
+        return leads if origen_venta_norm.upper() in ORIGENES_VENTA_LEADS else pasillo
+    pct_unico = _d2(getattr(emp, "porcentaje_comision", 0) or 0)
+    if pct_unico > Decimal("0"):
+        return pct_unico
+    return _d2(default_pct)
+
+
 def calcular_dias_prorrateo_quincena(
     fecha_inicio_q: date,
     fecha_fin_q: date,
