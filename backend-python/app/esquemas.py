@@ -135,6 +135,8 @@ class UsuarioSalida(BaseModel):
     creado_en: datetime
     sucursal: SucursalSalida | None = None
     acceso_compartir: AccesoTemporalSalida | None = None
+    permisos_efectivos: list[str] = Field(default_factory=list)
+    es_permisos_personalizados: bool = False
 
 
 class LoginSalida(BaseModel):

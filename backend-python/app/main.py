@@ -137,6 +137,7 @@ def asegurar_columnas_compatibles() -> None:
             ("google_sub", "VARCHAR(255) NULL"),
             ("ultimo_acceso_en", f"{tipo_ts_usr} NULL"),
             ("equipo_venta_id", "INTEGER NULL"),
+            ("permisos_personalizados", "JSONB NULL" if motor.dialect.name == "postgresql" else "TEXT NULL"),
         ]
         for nombre_col, ddl_col in nuevas_usuarios:
             if nombre_col not in columnas_usr:

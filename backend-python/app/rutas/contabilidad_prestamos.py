@@ -1156,10 +1156,13 @@ def exportar_pl_escalonado(
     )
 
 
+from app.utils.permisos import require_permission
+
+
 @enrutador.get("/estados/balance-general")
 def obtener_balance_general(
     fecha_corte: date | None = Query(default=None),
-    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    _usuario: Usuario = Depends(require_permission("gestion_contable")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     corte = fecha_corte or obtener_fecha_hoy()

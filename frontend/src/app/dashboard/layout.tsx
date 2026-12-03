@@ -40,7 +40,7 @@ import ModalCambiarPassword from "@/components/ModalCambiarPassword";
 import InstaladorPwa from "@/components/InstaladorPwa";
 import CampanaAlertas from "@/components/CampanaAlertas";
 import { usarSesion } from "@/contexto/SesionContexto";
-import { puedeAccederRuta, usePermisos } from "@/lib/permisos";
+import { puedeAccederRuta, tienePermisoModulo, usePermisos } from "@/lib/permisos";
 import {
   formatearBs,
   formatearPorcentaje,
@@ -85,14 +85,9 @@ export default function DisenoDashboard({
     }
   }, [usuario, cargandoSesion, router]);
 
-  const rutaAutorizada = usuario ? puedeAccederRuta(rutaActual, usuario.rol) : true;
-
-  useEffect(() => {
-    if (!cargandoSesion && usuario && !rutaAutorizada) {
-      setAvisoPermiso("No tienes permisos para acceder a esta sección.");
-      router.replace("/dashboard");
-    }
-  }, [cargandoSesion, usuario, rutaAutorizada, router]);
+  const rutaAutorizada = usuario
+    ? puedeAccederRuta(rutaActual, usuario.rol, usuario.permisos_efectivos)
+    : true;
 
   useEffect(() => {
     if (!avisoPermiso) return;
@@ -116,6 +111,8 @@ export default function DisenoDashboard({
   const esAdmin = permisos.esAdmin;
   const esLogistica = permisos.puedeGestionarCompras;
   const esTallerOAdmin = permisos.puedeTaller;
+  const tieneMod = (clave: string, fallback: boolean) =>
+    tienePermisoModulo(usuario.permisos_efectivos, clave, fallback);
 
   const grupos: GrupoNav[] = [
     {
@@ -271,25 +268,25 @@ export default function DisenoDashboard({
           href: "/dashboard/fiscal",
           etiqueta: "Gestión Fiscal",
           icono: <Receipt className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: esAdmin,
+          visible: tieneMod("gestion_fiscal", esAdmin),
         },
         {
           href: "/dashboard/laboral",
           etiqueta: "Gestión Laboral",
           icono: <Users className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: esAdmin,
+          visible: tieneMod("gestion_laboral", esAdmin),
         },
         {
           href: "/dashboard/contable",
           etiqueta: "Gestión Contable",
           icono: <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: esAdmin,
+          visible: tieneMod("gestion_contable", esAdmin),
         },
         {
           href: "/dashboard/auditoria",
           etiqueta: "Auditoría",
           icono: <Shield className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: esAdmin,
+          visible: tieneMod("auditoria", esAdmin),
         },
       ],
     },
@@ -407,7 +404,13 @@ export default function DisenoDashboard({
           href: "/dashboard/usuarios",
           etiqueta: "Personal y Usuarios",
           icono: <Users className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("usuarios_permisos", esAdmin),
+        },
+        {
+          href: "/dashboard/usuarios/permisos",
+          etiqueta: "Control de Accesos",
+          icono: <Shield className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: usuario.rol === "DIRECCION",
         },
       ],
     },
@@ -726,8 +729,27 @@ export default function DisenoDashboard({
           {rutaAutorizada ? (
             children
           ) : (
-            <div className="p-8 text-center text-sm text-gray-500">
-              Redirigiendo...
+            <div className="max-w-lg mx-auto my-12 bg-white rounded-2xl border border-red-200 p-8 text-center shadow-sm space-y-4">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 flex items-center justify-center text-red-600">
+                <Shield className="w-7 h-7" />
+              </div>
+              <div>
+                <p className="text-xs font-black uppercase tracking-widest text-red-600">
+                  Error 403 · Acceso Restringido
+                </p>
+                <h2 className="text-xl font-black text-[#191818] mt-1">
+                  No tienes permiso para acceder a este módulo
+                </h2>
+                <p className="text-sm text-neutral-500 mt-1">
+                  Si necesitas acceso a esta sección, solicítalo a Dirección desde el Panel de Control de Accesos.
+                </p>
+              </div>
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#d14e20] text-white text-xs font-bold shadow-sm"
+              >
+                Volver al Inicio
+              </Link>
             </div>
           )}
         </main>

@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+_DIR_TESTS = str(Path(__file__).resolve().parent)
+if _DIR_TESTS not in sys.path:
+    sys.path.insert(0, _DIR_TESTS)
+
+from app.base_datos import obtener_bd  # noqa: E402
+from app.main import app  # noqa: E402
+from app.modelos import RolUsuario, Sucursal, Usuario  # noqa: E402
+from app.seguridad import crear_token_acceso, generar_hash_clave  # noqa: E402
+from test_fase5 import _preparar_escenario_base, cliente  # noqa: E402, F401
+
+
+def _sesion():
+    return next(app.dependency_overrides[obtener_bd]())
+
+
+def test_control_accesos_permisos_personalizados_restauracion_y_rbac(
+    cliente: TestClient,  # noqa: F811
+) -> None:
+    esc = _preparar_escenario_base(cliente)
+    h_dir = esc["headers_dir"]
+
+    bd = _sesion()
+    try:
+        suc = bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
+        u_enc = Usuario(
+            nombre="Encargado Permisos Test",
+            correo="encargado.perm@tekio.test",
+            clave_hash=generar_hash_clave("Clave1234!"),
+            rol=RolUsuario.ENCARGADO.value,
+            sucursal_id=suc.id,
+            activo=True,
+            tiene_acceso=True,
+        )
+        bd.add(u_enc)
+        bd.commit()
+        bd.refresh(u_enc)
+        enc_id = u_enc.id
+        h_enc = {"Authorization": f"Bearer {crear_token_acceso(u_enc)}"}
+    finally:
+        bd.close()
+
+    # Catálogo y listado de usuarios con acceso
+    r_cat = cliente.get("/api/usuarios/permisos/catalogo", headers=h_dir)
+    assert r_cat.status_code == 200
+    assert len(r_cat.json()["grupos"]) == 5
+
+    r_list = cliente.get("/api/usuarios/permisos", headers=h_dir)
+    assert r_list.status_code == 200
+    assert any(u["id"] == enc_id and u["es_personalizado"] is False for u in r_list.json())
+
+    # Por defecto ENCARGADO recibe 403 en gastos y 403 en balance-general
+    assert cliente.get("/api/finanzas/gastos", headers=h_enc).status_code == 403
+    assert cliente.get("/api/finanzas/estados/balance-general", headers=h_enc).status_code == 403
+
+    # 1. DIRECCION habilita 'gastos' para ENCARGADO pero NO 'gestion_contable'
+    r_put = cliente.put(
+        f"/api/usuarios/{enc_id}/permisos",
+        headers=h_dir,
+        json={"permisos": ["ventas_pos", "gastos"], "restaurar_defecto": False},
+    )
+    assert r_put.status_code == 200, r_put.text
+    assert r_put.json()["es_personalizado"] is True
+    assert "gastos" in r_put.json()["permisos_efectivos"]
+    assert "gestion_contable" not in r_put.json()["permisos_efectivos"]
+
+    # 2. Verificar 200 OK en módulo marcado (/api/finanzas/gastos) y 403 en desmarcado (/api/finanzas/estados/balance-general)
+    assert cliente.get("/api/finanzas/gastos", headers=h_enc).status_code == 200
+    assert cliente.get("/api/finanzas/estados/balance-general", headers=h_enc).status_code == 403
+
+    # Verificar que GET /api/auth/me incluye permisos_efectivos
+    r_me = cliente.get("/api/auth/me", headers=h_enc)
+    assert r_me.status_code == 200
+    assert "gastos" in r_me.json()["permisos_efectivos"]
+
+    # 3. Restaurar permisos por defecto del rol -> vuelve a 403 en gastos
+    r_reset = cliente.put(
+        f"/api/usuarios/{enc_id}/permisos",
+        headers=h_dir,
+        json={"permisos": None, "restaurar_defecto": True},
+    )
+    assert r_reset.status_code == 200
+    assert r_reset.json()["es_personalizado"] is False
+    assert cliente.get("/api/finanzas/gastos", headers=h_enc).status_code == 403
+
+    # 4. Usuario no-DIRECCION recibe 403 al intentar modificar permisos
+    r_forb = cliente.put(
+        f"/api/usuarios/{enc_id}/permisos",
+        headers=h_enc,
+        json={"permisos": ["gastos"], "restaurar_defecto": False},
+    )
+    assert r_forb.status_code == 403

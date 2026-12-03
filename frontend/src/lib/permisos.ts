@@ -56,20 +56,39 @@ export function obtenerPermisos(
   };
 }
 
+export function tienePermisoModulo(
+  permisosEfectivos: string[] | undefined | null,
+  clave: string,
+  fallback: boolean
+): boolean {
+  if (Array.isArray(permisosEfectivos)) {
+    return permisosEfectivos.includes(clave);
+  }
+  return fallback;
+}
+
 /**
  * Guardia centralizada de rutas del dashboard.
- * Retorna false si el rol autenticado no tiene permiso para visitar la ruta.
+ * Retorna false si el rol/permisos del usuario autenticado no autorizan la ruta.
  */
 export function puedeAccederRuta(
   ruta: string,
-  rol: RolUsuario | null | undefined
+  rol: RolUsuario | null | undefined,
+  permisosEfectivos?: string[] | null
 ): boolean {
   if (!rol) return false;
   const p = obtenerPermisos(rol);
+  const tiene = (clave: string, fb: boolean) =>
+    tienePermisoModulo(permisosEfectivos, clave, fb);
+
+  // Control de Accesos y Permisos (exclusivo DIRECCION)
+  if (ruta.startsWith("/dashboard/usuarios/permisos")) {
+    return rol === "DIRECCION";
+  }
 
   // Administración y usuarios
   if (ruta.startsWith("/dashboard/usuarios")) {
-    return p.puedeGestionarUsuarios;
+    return tiene("usuarios_permisos", p.puedeGestionarUsuarios);
   }
 
   // Panel Ejecutivo de Dirección
@@ -77,52 +96,56 @@ export function puedeAccederRuta(
     return p.esAdmin;
   }
 
-  // Ventas en Vivo (exclusivo Dirección, Administración y Líder de Ventas)
+  // Ventas en Vivo
   if (ruta.startsWith("/dashboard/ventas-en-vivo")) {
-    return p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL";
+    return tiene("ventas_en_vivo", p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL");
   }
 
-  // Demanda Insatisfecha (equipo comercial completo + Dirección/Admin)
+  // Demanda Insatisfecha
   if (ruta.startsWith("/dashboard/lider/demanda")) {
-    return (
-      p.esAdmin ||
-      rol === "LIDER_VENTAS" ||
-      (rol as string) === "LIDER_COMERCIAL" ||
-      rol === "LIDER" ||
-      rol === "ENCARGADO" ||
-      rol === "ASESORA"
+    return tiene(
+      "demanda_sin_stock",
+      p.esAdmin || rol === "LIDER_VENTAS" || rol === "LIDER" || rol === "ENCARGADO" || rol === "ASESORA"
     );
   }
 
   // Panel del Líder y Cierre Diario Comercial
   if (ruta.startsWith("/dashboard/lider")) {
-    return p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL";
+    return tiene("panel_lider", p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL");
   }
 
-  // 4 Módulos Independientes de Administración/Dirección (Fiscal, Laboral, Contable, Auditoría)
+  // 4 Módulos Independientes de Administración/Dirección
+  if (ruta.startsWith("/dashboard/fiscal") || ruta.startsWith("/dashboard/finanzas/fiscal")) {
+    return tiene("gestion_fiscal", p.puedeVerFinanzasGlobales);
+  }
+  if (ruta.startsWith("/dashboard/laboral") || ruta.startsWith("/dashboard/finanzas/nomina")) {
+    return tiene("gestion_laboral", p.puedeVerFinanzasGlobales);
+  }
   if (
-    ruta.startsWith("/dashboard/fiscal") ||
-    ruta.startsWith("/dashboard/laboral") ||
     ruta.startsWith("/dashboard/contable") ||
-    ruta.startsWith("/dashboard/auditoria")
+    ruta.startsWith("/dashboard/finanzas/estados-financieros") ||
+    ruta.startsWith("/dashboard/finanzas/activos-fijos")
   ) {
-    return p.puedeVerFinanzasGlobales;
+    return tiene("gestion_contable", p.puedeVerFinanzasGlobales);
+  }
+  if (ruta.startsWith("/dashboard/auditoria") || ruta.startsWith("/dashboard/finanzas/auditoria")) {
+    return tiene("auditoria", p.puedeVerFinanzasGlobales);
+  }
+  if (ruta.startsWith("/dashboard/finanzas/cashea")) {
+    return tiene("cashea", p.puedeVerFinanzasGlobales);
+  }
+  if (ruta.startsWith("/dashboard/finanzas/tesoreria") || ruta.startsWith("/dashboard/finanzas/conciliacion")) {
+    return tiene("tesoreria", p.puedeVerFinanzasGlobales);
+  }
+  if (ruta.startsWith("/dashboard/finanzas/contabilidad")) {
+    return tiene("gastos", p.puedeVerFinanzasGlobales) || tiene("gestion_contable", p.puedeVerFinanzasGlobales);
   }
 
-  // Finanzas globales (bancos, pagos, CxC, Cashea, conciliación, tesorería, contabilidad, fiscal, nómina, auditoría)
+  // Otras rutas de finanzas globales
   if (
     ruta.startsWith("/dashboard/finanzas/pagos") ||
-    ruta.startsWith("/dashboard/finanzas/cashea") ||
-    ruta.startsWith("/dashboard/finanzas/conciliacion") ||
-    ruta.startsWith("/dashboard/finanzas/tesoreria") ||
-    ruta.startsWith("/dashboard/finanzas/contabilidad") ||
-    ruta.startsWith("/dashboard/finanzas/estados-financieros") ||
     ruta.startsWith("/dashboard/finanzas/prestamos") ||
-    ruta.startsWith("/dashboard/finanzas/utilidades") ||
-    ruta.startsWith("/dashboard/finanzas/fiscal") ||
-    ruta.startsWith("/dashboard/finanzas/nomina") ||
-    ruta.startsWith("/dashboard/finanzas/activos-fijos") ||
-    ruta.startsWith("/dashboard/finanzas/auditoria")
+    ruta.startsWith("/dashboard/finanzas/utilidades")
   ) {
     return p.puedeVerFinanzasGlobales;
   }

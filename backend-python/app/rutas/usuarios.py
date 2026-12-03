@@ -481,3 +481,137 @@ def generar_acceso_temporal(
         password_temporal=password_temporal,
         url_app=configuracion.url_frontend_efectiva,
     )
+
+
+# =====================================================================
+# CONTROL GRANULAR DE ACCESOS Y PERMISOS POR USUARIO (SOLO DIRECCION)
+# =====================================================================
+
+
+from pydantic import BaseModel as _BaseModelPerm  # noqa: E402
+import json as _json_perm  # noqa: E402
+from typing import Any as _AnyPerm  # noqa: E402
+from app.utils.permisos import (  # noqa: E402
+    CATALOGO_GRUPOS_PERMISOS,
+    CONJUNTO_CLAVES_VALIDAS,
+    PERMISOS_POR_ROL,
+    es_cuenta_protegida_direccion,
+    obtener_permisos_efectivos,
+    obtener_permisos_por_defecto_rol,
+    parsear_permisos_personalizados,
+)
+
+
+class UsuarioPermisosActualizarEntrada(_BaseModelPerm):
+    permisos: list[str] | None = None
+    restaurar_defecto: bool = False
+
+
+@enrutador.get("/usuarios/permisos/catalogo")
+def obtener_catalogo_permisos(
+    _usuario: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value, RolUsuario.ADMINISTRACION.value)),
+) -> dict[str, _AnyPerm]:
+    return {
+        "grupos": CATALOGO_GRUPOS_PERMISOS,
+        "plantillas_por_rol": PERMISOS_POR_ROL,
+    }
+
+
+@enrutador.get("/usuarios/permisos")
+def listar_permisos_usuarios(
+    _usuario: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, _AnyPerm]]:
+    usuarios = (
+        bd.query(Usuario)
+        .options(joinedload(Usuario.sucursal))
+        .filter(Usuario.activo.is_(True), Usuario.tiene_acceso.is_(True))
+        .order_by(Usuario.nombre.asc())
+        .all()
+    )
+    salida = []
+    for u in usuarios:
+        pers = parsear_permisos_personalizados(getattr(u, "permisos_personalizados", None))
+        salida.append(
+            {
+                "id": u.id,
+                "nombre": u.nombre,
+                "username": u.username,
+                "correo": u.correo,
+                "rol": u.rol,
+                "sucursal": u.sucursal.nombre if u.sucursal else "Multi-tienda",
+                "tiene_acceso_sistema": bool(u.tiene_acceso),
+                "es_personalizado": pers is not None,
+                "es_cuenta_protegida": es_cuenta_protegida_direccion(u),
+                "permisos_rol_defecto": obtener_permisos_por_defecto_rol(u.rol),
+                "permisos_efectivos": obtener_permisos_efectivos(u),
+            }
+        )
+    return salida
+
+
+@enrutador.put("/usuarios/{usuario_id}/permisos")
+def actualizar_permisos_usuario(
+    usuario_id: int,
+    datos: UsuarioPermisosActualizarEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, _AnyPerm]:
+    usuario = (
+        bd.query(Usuario)
+        .options(joinedload(Usuario.sucursal))
+        .filter(Usuario.id == usuario_id)
+        .first()
+    )
+    if usuario is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Usuario no encontrado.",
+        )
+
+    anteriores = obtener_permisos_efectivos(usuario)
+
+    if datos.restaurar_defecto or datos.permisos is None:
+        usuario.permisos_personalizados = None
+        es_personalizado = False
+    else:
+        invalidas = [c for c in datos.permisos if c not in CONJUNTO_CLAVES_VALIDAS]
+        if invalidas:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Claves de permiso inválidas: {', '.join(invalidas)}",
+            )
+        limpias = list(dict.fromkeys(datos.permisos))
+        if es_cuenta_protegida_direccion(usuario) and "usuarios_permisos" not in limpias:
+            limpias.append("usuarios_permisos")
+        usuario.permisos_personalizados = _json_perm.dumps(limpias, ensure_ascii=False)
+        es_personalizado = True
+
+    nuevos = obtener_permisos_efectivos(usuario)
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="SEGURIDAD",
+        accion="ACTUALIZAR_PERMISOS_USUARIO",
+        entidad_id=usuario.username or usuario.correo or str(usuario.id),
+        detalle_anterior={"permisos": anteriores},
+        detalle_nuevo={
+            "es_personalizado": es_personalizado,
+            "permisos": nuevos,
+        },
+    )
+    bd.commit()
+    bd.refresh(usuario)
+
+    return {
+        "id": usuario.id,
+        "nombre": usuario.nombre,
+        "rol": usuario.rol,
+        "es_personalizado": es_personalizado,
+        "permisos_efectivos": nuevos,
+        "mensaje": (
+            f"Permisos de {usuario.nombre} restaurados al rol {usuario.rol}."
+            if not es_personalizado
+            else f"Permisos personalizados de {usuario.nombre} guardados ({len(nuevos)} activos)."
+        ),
+    }

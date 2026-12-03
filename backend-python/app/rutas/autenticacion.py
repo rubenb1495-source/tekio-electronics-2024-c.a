@@ -309,6 +309,7 @@ def cambiar_password_propio(
 
 
 @enrutador.get("/perfil", response_model=UsuarioSalida)
+@enrutador.get("/me", response_model=UsuarioSalida)
 def obtener_perfil(usuario_actual: Usuario = Depends(obtener_usuario_actual)) -> UsuarioSalida:
     return UsuarioSalida.model_validate(usuario_actual)
 

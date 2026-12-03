@@ -43,6 +43,8 @@ export interface Usuario {
   correo: string | null;
   rol: RolUsuario;
   modalidad?: "PRESENCIAL" | "ONLINE";
+  permisos_efectivos?: string[];
+  es_permisos_personalizados?: boolean;
   telefono?: string;
   cedula?: string;
   tiene_acceso?: boolean;

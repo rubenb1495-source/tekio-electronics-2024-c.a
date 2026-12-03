@@ -58,6 +58,7 @@ from app.servicios.admin_finanzas_export import (
 )
 from app.servicios.auditoria_service import registrar_auditoria
 from app.servicios.nomina_calculo import calcular_nomina_quincena
+from app.utils.permisos import require_permission
 
 
 enrutador = APIRouter(prefix="/api/finanzas", tags=["Administración, Contabilidad, Fiscal, Nómina y Auditoría"])
@@ -250,7 +251,7 @@ def listar_gastos_operativos(
     categoria: str | None = Query(default=None),
     subcategoria_servicio: str | None = Query(default=None),
     sucursal_id: int | None = Query(default=None),
-    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    _usuario: Usuario = Depends(require_permission("gastos")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     q = (
@@ -301,7 +302,7 @@ def listar_gastos_operativos(
 @enrutador.post("/gastos", status_code=status.HTTP_201_CREATED)
 def crear_gasto_operativo(
     datos: GastoCrearEntrada,
-    usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    usuario_actual: Usuario = Depends(require_permission("gastos")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_id).first()
@@ -744,7 +745,7 @@ def listar_documentos_fiscales(
     tipo_libro: str | None = Query(default=None),
     fecha_inicio: date | None = Query(default=None),
     fecha_fin: date | None = Query(default=None),
-    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    _usuario: Usuario = Depends(require_permission("gestion_fiscal")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     q = bd.query(DocumentoFiscal).order_by(DocumentoFiscal.fecha.desc(), DocumentoFiscal.id.desc())
@@ -983,7 +984,7 @@ def _obtener_deudas_empleado_cxc(
 
 @enrutador.get("/nomina/empleados")
 def listar_nomina_empleados(
-    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    _usuario: Usuario = Depends(require_permission("gestion_laboral")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     filas = (
@@ -2816,7 +2817,7 @@ def listar_auditoria(
     modulo: str | None = Query(default=None),
     accion: str | None = Query(default=None),
     usuario_id: int | None = Query(default=None),
-    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    _usuario: Usuario = Depends(require_permission("auditoria")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     q = bd.query(AuditoriaSistema).order_by(AuditoriaSistema.id.desc())
