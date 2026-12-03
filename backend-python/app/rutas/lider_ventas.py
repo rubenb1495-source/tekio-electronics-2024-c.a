@@ -331,7 +331,7 @@ def obtener_comisiones_lider(
                 elif det.descripcion:
                     equipos_desc.append(det.descripcion)
                 elif det.articulo is not None:
-                    equipos_desc.append(det.articulo.nombre)
+                    equipos_desc.append(det.articulo.descripcion or det.articulo.sku)
 
         if base_promo <= 0:
             continue
@@ -571,7 +571,7 @@ def _construir_cierre_diario_data(
                     cfg = det.equipo.configuracion or ""
                     serial = det.equipo.serial or ""
                 elif det.articulo is not None:
-                    prod_nom = det.articulo.nombre or det.descripcion or "Artículo"
+                    prod_nom = det.articulo.descripcion or det.descripcion or det.articulo.sku or "Artículo"
                     cfg = det.articulo.sku or ""
                     serial = ""
                 else:
@@ -963,7 +963,7 @@ def _construir_mas_vendidos_data(
             art_id = None
         elif det.articulo is not None:
             sku_txt = (det.articulo.sku or "").strip()
-            nom_txt = (det.articulo.nombre or det.descripcion or "Artículo").strip()
+            nom_txt = (det.articulo.descripcion or det.descripcion or sku_txt or "Artículo").strip()
             clave = f"ART::{det.articulo.id}"
             etiqueta = nom_txt
             cfg_txt = sku_txt
