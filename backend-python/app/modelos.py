@@ -5,6 +5,7 @@ from decimal import Decimal
 from enum import Enum
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Date,
     DateTime,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     Text,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.base_datos import Base
@@ -88,7 +90,10 @@ class Usuario(Base):
     equipo_venta_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     motivo_estado: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    permisos_personalizados: Mapped[str | None] = mapped_column(Text, nullable=True)
+    permisos_personalizados: Mapped[list[str] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+    )
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     sucursal: Mapped[Sucursal | None] = relationship("Sucursal", back_populates="usuarios")

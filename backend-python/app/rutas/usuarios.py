@@ -584,7 +584,7 @@ def actualizar_permisos_usuario(
         limpias = list(dict.fromkeys(datos.permisos))
         if es_cuenta_protegida_direccion(usuario) and "usuarios_permisos" not in limpias:
             limpias.append("usuarios_permisos")
-        usuario.permisos_personalizados = _json_perm.dumps(limpias, ensure_ascii=False)
+        usuario.permisos_personalizados = limpias
         es_personalizado = True
 
     nuevos = obtener_permisos_efectivos(usuario)
