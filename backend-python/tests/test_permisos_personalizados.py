@@ -49,7 +49,9 @@ def test_control_accesos_permisos_personalizados_restauracion_y_rbac(
     # Catálogo y listado de usuarios con acceso
     r_cat = cliente.get("/api/usuarios/permisos/catalogo", headers=h_dir)
     assert r_cat.status_code == 200
-    assert len(r_cat.json()["grupos"]) == 5
+    grupos_cat = r_cat.json()["grupos"]
+    assert len(grupos_cat) == 6
+    assert sum(len(g["permisos"]) for g in grupos_cat) >= 40
 
     r_list = cliente.get("/api/usuarios/permisos", headers=h_dir)
     assert r_list.status_code == 200
@@ -59,16 +61,18 @@ def test_control_accesos_permisos_personalizados_restauracion_y_rbac(
     assert cliente.get("/api/finanzas/gastos", headers=h_enc).status_code == 403
     assert cliente.get("/api/finanzas/estados/balance-general", headers=h_enc).status_code == 403
 
-    # 1. DIRECCION habilita 'gastos' para ENCARGADO pero NO 'gestion_contable'
+    # 1. DIRECCION habilita 'gastos' (Solo Ver) y 'ventas_pos:editar' (Ver y Editar)
     r_put = cliente.put(
         f"/api/usuarios/{enc_id}/permisos",
         headers=h_dir,
-        json={"permisos": ["ventas_pos", "gastos"], "restaurar_defecto": False},
+        json={"permisos": ["ventas_pos:editar", "gastos"], "restaurar_defecto": False},
     )
     assert r_put.status_code == 200, r_put.text
     assert r_put.json()["es_personalizado"] is True
-    assert "gastos" in r_put.json()["permisos_efectivos"]
-    assert "gestion_contable" not in r_put.json()["permisos_efectivos"]
+    efectivos = r_put.json()["permisos_efectivos"]
+    assert "ventas_pos" in efectivos and "ventas_pos:editar" in efectivos
+    assert "gastos" in efectivos and "gastos:editar" not in efectivos
+    assert "gestion_contable" not in efectivos
 
     # 2. Verificar 200 OK en módulo marcado (/api/finanzas/gastos) y 403 en desmarcado (/api/finanzas/estados/balance-general)
     assert cliente.get("/api/finanzas/gastos", headers=h_enc).status_code == 200

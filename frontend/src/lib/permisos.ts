@@ -24,6 +24,10 @@ export interface PermisosUsuario {
   sucursalRestringidaId: number | null;
 }
 
+export function claveEditar(clave: string): string {
+  return `${clave}:editar`;
+}
+
 export function obtenerPermisos(
   rol: RolUsuario | null | undefined,
   sucursalId?: number | null
@@ -62,14 +66,94 @@ export function tienePermisoModulo(
   fallback: boolean
 ): boolean {
   if (Array.isArray(permisosEfectivos)) {
-    return permisosEfectivos.includes(clave);
+    return (
+      permisosEfectivos.includes(clave) ||
+      permisosEfectivos.includes(claveEditar(clave))
+    );
   }
   return fallback;
 }
 
+export function puedeEditarModulo(
+  permisosEfectivos: string[] | undefined | null,
+  clave: string,
+  fallback: boolean
+): boolean {
+  if (Array.isArray(permisosEfectivos)) {
+    return permisosEfectivos.includes(claveEditar(clave));
+  }
+  return fallback;
+}
+
+const RUTAS_A_PERMISO: ReadonlyArray<{ prefijo: string; clave: string }> = [
+  // Operaciones y Comercial (prefijos más específicos primero)
+  { prefijo: "/dashboard/ventas/nueva", clave: "ventas_pos" },
+  { prefijo: "/dashboard/ventas/devoluciones", clave: "garantias" },
+  { prefijo: "/dashboard/devoluciones", clave: "garantias" },
+  { prefijo: "/dashboard/ventas-en-vivo", clave: "ventas_en_vivo" },
+  { prefijo: "/dashboard/ventas", clave: "historial_ventas" },
+  { prefijo: "/dashboard/lider/cierre-diario", clave: "cierre_diario_comercial" },
+  { prefijo: "/dashboard/lider/demanda", clave: "demanda_sin_stock" },
+  { prefijo: "/dashboard/lider", clave: "panel_lider" },
+  { prefijo: "/dashboard/cotizaciones", clave: "cotizaciones" },
+  { prefijo: "/dashboard/tasas", clave: "tasas_diarias" },
+  { prefijo: "/dashboard/catalogo", clave: "catalogo_precios" },
+
+  // Logística e Inventario
+  { prefijo: "/dashboard/logistica/compras", clave: "compras_logistica" },
+  { prefijo: "/dashboard/logistica/importaciones", clave: "compras_logistica" },
+  { prefijo: "/dashboard/logistica/guias", clave: "guias_casillero" },
+  { prefijo: "/dashboard/logistica/recepcion", clave: "recepcion_serial" },
+  { prefijo: "/dashboard/logistica/traslados", clave: "traslados" },
+  { prefijo: "/dashboard/logistica/inventario", clave: "inventario_equipos" },
+  { prefijo: "/dashboard/logistica/trazabilidad", clave: "trazabilidad_serial" },
+
+  // Taller y Servicio Técnico
+  { prefijo: "/dashboard/taller/recepcion", clave: "taller_recepcion" },
+  { prefijo: "/dashboard/taller/preparaciones", clave: "taller_preparaciones" },
+  { prefijo: "/dashboard/taller/casos", clave: "taller_servicio" },
+  { prefijo: "/dashboard/taller/repuestos", clave: "taller_repuestos" },
+  { prefijo: "/dashboard/taller/mi-resumen", clave: "taller_resumen" },
+
+  // Gestión Administrativa
+  { prefijo: "/dashboard/fiscal", clave: "gestion_fiscal" },
+  { prefijo: "/dashboard/finanzas/fiscal", clave: "gestion_fiscal" },
+  { prefijo: "/dashboard/laboral", clave: "gestion_laboral" },
+  { prefijo: "/dashboard/finanzas/nomina", clave: "gestion_laboral" },
+  { prefijo: "/dashboard/contable", clave: "gestion_contable" },
+  { prefijo: "/dashboard/auditoria", clave: "auditoria" },
+  { prefijo: "/dashboard/finanzas/auditoria", clave: "auditoria" },
+  { prefijo: "/dashboard/usuarios", clave: "usuarios_permisos" },
+
+  // Finanzas y Tesorería
+  { prefijo: "/dashboard/direccion", clave: "panel_direccion" },
+  { prefijo: "/dashboard/finanzas/tesoreria", clave: "tesoreria" },
+  { prefijo: "/dashboard/finanzas/vueltos", clave: "vueltos_pago_movil" },
+  { prefijo: "/dashboard/finanzas/apertura", clave: "apertura_saldos" },
+  { prefijo: "/dashboard/finanzas/contabilidad", clave: "gastos" },
+  { prefijo: "/dashboard/finanzas/estados-financieros", clave: "estados_financieros" },
+  { prefijo: "/dashboard/finanzas/prestamos", clave: "prestamos" },
+  { prefijo: "/dashboard/finanzas/utilidades", clave: "reparto_utilidades" },
+  { prefijo: "/dashboard/finanzas/activos-fijos", clave: "activos_fijos" },
+  { prefijo: "/dashboard/finanzas/pagos", clave: "clientes" },
+  { prefijo: "/dashboard/finanzas/cashea", clave: "cashea" },
+  { prefijo: "/dashboard/finanzas/conciliacion", clave: "conciliacion_bancaria" },
+  { prefijo: "/dashboard/finanzas/comisiones", clave: "comisiones" },
+  { prefijo: "/dashboard/finanzas/cierre-caja", clave: "cierre_diario" },
+];
+
+export function obtenerClaveModuloDeRuta(ruta: string): string | null {
+  for (const item of RUTAS_A_PERMISO) {
+    if (ruta === item.prefijo || ruta.startsWith(`${item.prefijo}/`)) {
+      return item.clave;
+    }
+  }
+  return null;
+}
+
 /**
  * Guardia centralizada de rutas del dashboard.
- * Retorna false si el rol/permisos del usuario autenticado no autorizan la ruta.
+ * Retorna false si el rol/permisos del usuario autenticado no autorizan VER la ruta.
  */
 export function puedeAccederRuta(
   ruta: string,
@@ -77,90 +161,39 @@ export function puedeAccederRuta(
   permisosEfectivos?: string[] | null
 ): boolean {
   if (!rol) return false;
-  const p = obtenerPermisos(rol);
-  const tiene = (clave: string, fb: boolean) =>
-    tienePermisoModulo(permisosEfectivos, clave, fb);
+  if (ruta === "/dashboard") return true;
 
   // Control de Accesos y Permisos (exclusivo DIRECCION)
   if (ruta.startsWith("/dashboard/usuarios/permisos")) {
     return rol === "DIRECCION";
   }
 
-  // Administración y usuarios
-  if (ruta.startsWith("/dashboard/usuarios")) {
-    return tiene("usuarios_permisos", p.puedeGestionarUsuarios);
+  const clave = obtenerClaveModuloDeRuta(ruta);
+  if (clave && Array.isArray(permisosEfectivos)) {
+    return tienePermisoModulo(permisosEfectivos, clave, false);
   }
 
-  // Panel Ejecutivo de Dirección
-  if (ruta.startsWith("/dashboard/direccion")) {
-    return p.esAdmin;
-  }
-
-  // Ventas en Vivo
-  if (ruta.startsWith("/dashboard/ventas-en-vivo")) {
-    return tiene("ventas_en_vivo", p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL");
-  }
-
-  // Demanda Insatisfecha
-  if (ruta.startsWith("/dashboard/lider/demanda")) {
-    return tiene(
-      "demanda_sin_stock",
-      p.esAdmin || rol === "LIDER_VENTAS" || rol === "LIDER" || rol === "ENCARGADO" || rol === "ASESORA"
-    );
-  }
-
-  // Panel del Líder y Cierre Diario Comercial
-  if (ruta.startsWith("/dashboard/lider")) {
-    return tiene("panel_lider", p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL");
-  }
-
-  // 4 Módulos Independientes de Administración/Dirección
-  if (ruta.startsWith("/dashboard/fiscal") || ruta.startsWith("/dashboard/finanzas/fiscal")) {
-    return tiene("gestion_fiscal", p.puedeVerFinanzasGlobales);
-  }
-  if (ruta.startsWith("/dashboard/laboral") || ruta.startsWith("/dashboard/finanzas/nomina")) {
-    return tiene("gestion_laboral", p.puedeVerFinanzasGlobales);
+  // Fallback por rol si permisos_efectivos aún no viene en sesión antigua
+  const p = obtenerPermisos(rol);
+  if (ruta.startsWith("/dashboard/usuarios")) return p.puedeGestionarUsuarios;
+  if (ruta.startsWith("/dashboard/direccion")) return p.esAdmin;
+  if (ruta.startsWith("/dashboard/ventas-en-vivo") || ruta.startsWith("/dashboard/lider")) {
+    return p.esAdmin || rol === "LIDER_VENTAS" || (rol as string) === "LIDER_COMERCIAL";
   }
   if (
+    ruta.startsWith("/dashboard/fiscal") ||
+    ruta.startsWith("/dashboard/laboral") ||
     ruta.startsWith("/dashboard/contable") ||
-    ruta.startsWith("/dashboard/finanzas/estados-financieros") ||
-    ruta.startsWith("/dashboard/finanzas/activos-fijos")
-  ) {
-    return tiene("gestion_contable", p.puedeVerFinanzasGlobales);
-  }
-  if (ruta.startsWith("/dashboard/auditoria") || ruta.startsWith("/dashboard/finanzas/auditoria")) {
-    return tiene("auditoria", p.puedeVerFinanzasGlobales);
-  }
-  if (ruta.startsWith("/dashboard/finanzas/cashea")) {
-    return tiene("cashea", p.puedeVerFinanzasGlobales);
-  }
-  if (ruta.startsWith("/dashboard/finanzas/tesoreria") || ruta.startsWith("/dashboard/finanzas/conciliacion")) {
-    return tiene("tesoreria", p.puedeVerFinanzasGlobales);
-  }
-  if (ruta.startsWith("/dashboard/finanzas/contabilidad")) {
-    return tiene("gastos", p.puedeVerFinanzasGlobales) || tiene("gestion_contable", p.puedeVerFinanzasGlobales);
-  }
-
-  // Otras rutas de finanzas globales
-  if (
-    ruta.startsWith("/dashboard/finanzas/pagos") ||
-    ruta.startsWith("/dashboard/finanzas/prestamos") ||
-    ruta.startsWith("/dashboard/finanzas/utilidades")
+    ruta.startsWith("/dashboard/auditoria")
   ) {
     return p.puedeVerFinanzasGlobales;
   }
-
-  // Comisiones (Admin: total + liquidar; Encargado/Líder Ventas: lectura de su sucursal/propias)
-  if (ruta.startsWith("/dashboard/finanzas/comisiones")) {
-    return p.puedeVerComisiones;
-  }
-
-  // Vueltos en Bs por Pago Móvil
+  if (ruta.startsWith("/dashboard/finanzas/cierre-caja")) return true;
+  if (ruta.startsWith("/dashboard/finanzas/comisiones")) return p.puedeVerComisiones;
   if (ruta.startsWith("/dashboard/finanzas/vueltos")) {
     return p.esAdmin || rol === "ENCARGADO" || rol === "LIDER" || rol === "LIDER_VENTAS";
   }
-
-  // Compras, guías y recepción por serial (exclusivo logística/admin, bloqueado para ENCARGADO)
+  if (ruta.startsWith("/dashboard/finanzas")) return p.puedeVerFinanzasGlobales;
   if (
     ruta.startsWith("/dashboard/logistica/compras") ||
     ruta.startsWith("/dashboard/logistica/guias") ||
@@ -168,8 +201,6 @@ export function puedeAccederRuta(
   ) {
     return p.puedeGestionarCompras;
   }
-
-  // Taller técnico especializado
   if (
     ruta.startsWith("/dashboard/taller/preparaciones") ||
     ruta.startsWith("/dashboard/taller/repuestos") ||
@@ -177,7 +208,25 @@ export function puedeAccederRuta(
   ) {
     return p.puedeTaller;
   }
+  return true;
+}
 
+/**
+ * Indica si el usuario autenticado tiene permiso de EDICIÓN en la ruta actual.
+ */
+export function puedeEditarRuta(
+  ruta: string,
+  rol: RolUsuario | null | undefined,
+  permisosEfectivos?: string[] | null
+): boolean {
+  if (!rol) return false;
+  if (rol === "DIRECCION") return true;
+  if (ruta === "/dashboard") return true;
+  const clave = obtenerClaveModuloDeRuta(ruta);
+  if (!clave) return true;
+  if (Array.isArray(permisosEfectivos)) {
+    return puedeEditarModulo(permisosEfectivos, clave, false);
+  }
   return true;
 }
 

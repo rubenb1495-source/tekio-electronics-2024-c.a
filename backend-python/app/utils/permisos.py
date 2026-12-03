@@ -11,148 +11,350 @@ from app.modelos import RolUsuario, Usuario
 from app.seguridad import obtener_usuario_actual
 
 
+SUFIJO_EDITAR = ":editar"
+
+
+def clave_editar(clave: str) -> str:
+    return f"{clave}{SUFIJO_EDITAR}"
+
+
+def _panel(
+    clave: str,
+    nombre: str,
+    ruta: str,
+    descripcion: str,
+    soporta_edicion: bool = True,
+) -> dict[str, Any]:
+    return {
+        "clave": clave,
+        "nombre": nombre,
+        "ruta": ruta,
+        "descripcion": descripcion,
+        "soporta_edicion": soporta_edicion,
+    }
+
+
 CATALOGO_GRUPOS_PERMISOS: list[dict[str, Any]] = [
     {
-        "grupo": "comercial",
-        "titulo": "Comercial",
+        "grupo": "operaciones",
+        "titulo": "Operaciones y Comercial",
         "permisos": [
-            {"clave": "ventas_pos", "nombre": "Ventas / POS", "descripcion": "Registrar ventas, emitir notas de entrega y consultar historial."},
-            {"clave": "ventas_en_vivo", "nombre": "Panel Ventas en Vivo", "descripcion": "Tablero de metas, avance comercial y modo TV en vivo."},
-            {"clave": "panel_lider", "nombre": "Panel Líder de Ventas y Cierre Comercial", "descripcion": "Seguimiento global, comisiones por origen, cierre diario comercial y más vendidos."},
-            {"clave": "demanda_sin_stock", "nombre": "Productos Más Pedidos (Sin Stock)", "descripcion": "Registrar demanda insatisfecha y consultar reporte de compras futuras."},
-            {"clave": "clientes", "nombre": "Clientes y CxC", "descripcion": "Gestión de clientes, apartados y cuentas por cobrar."},
+            _panel("ventas_pos", "POS · Nueva Venta", "/dashboard/ventas/nueva", "Registrar ventas nuevas, seleccionar pagos y emitir notas de entrega."),
+            _panel("historial_ventas", "Historial de Ventas", "/dashboard/ventas", "Consultar notas emitidas, comprobantes, reimpresiones y estado de ventas."),
+            _panel("ventas_en_vivo", "Ventas en Vivo", "/dashboard/ventas-en-vivo", "Tablero en tiempo real de metas, avance comercial y modo TV."),
+            _panel("panel_lider", "Panel Líder Comercial", "/dashboard/lider", "Seguimiento global multi-sede, comisiones por origen y ranking más vendidos."),
+            _panel("cierre_diario_comercial", "Cierre Diario Comercial", "/dashboard/lider/cierre-diario", "Resumen diario de ventas para gerencia, WhatsApp, PDF y Excel."),
+            _panel("demanda_sin_stock", "Demanda sin Stock", "/dashboard/lider/demanda", "Registrar equipos/productos solicitados sin stock y reporte de compras."),
+            _panel("cotizaciones", "Cotizaciones", "/dashboard/cotizaciones", "Crear, consultar, imprimir y convertir cotizaciones a ventas."),
+            _panel("garantias", "Devoluciones y Garantías", "/dashboard/ventas/devoluciones", "Gestionar devoluciones, cambios de equipos y garantías comerciales."),
+            _panel("tasas_diarias", "Tasas Diarias (BCV / USDT)", "/dashboard/tasas", "Consultar tasa oficial BCV, USDT, recargo diario e historial de tasas."),
+            _panel("catalogo_precios", "Catálogo y Precios", "/dashboard/catalogo", "Consultar y editar catálogo de equipos, componentes, precios y promociones."),
         ],
     },
     {
-        "grupo": "operaciones",
-        "titulo": "Operaciones y Logística",
+        "grupo": "logistica",
+        "titulo": "Logística e Inventario",
         "permisos": [
-            {"clave": "inventario_equipos", "nombre": "Inventario Laptops / Equipos", "descripcion": "Consultar stock de equipos por sede, seriales y trazabilidad."},
-            {"clave": "inventario_componentes", "nombre": "Componentes y Accesorios", "descripcion": "Consultar catálogo de componentes, accesorios y ajustes de inventario."},
-            {"clave": "compras_logistica", "nombre": "Compras, Importaciones y Traslados", "descripcion": "Registrar compras, guías de casillero, recepción por serial y traslados."},
-            {"clave": "taller_servicio", "nombre": "Servicio Técnico (Taller)", "descripcion": "Recepción, diagnóstico, preparaciones y entrega de casos de servicio técnico."},
-            {"clave": "garantias", "nombre": "Garantías y Devoluciones", "descripcion": "Seguimiento y gestión de garantías, cambios y devoluciones."},
+            _panel("compras_logistica", "Compras e Importación", "/dashboard/logistica/compras", "Registrar compras, facturas de proveedores y lotes de importación."),
+            _panel("guias_casillero", "Guías de Casillero", "/dashboard/logistica/guias", "Control de guías aéreas/marítimas, tracking y arribo de mercancía."),
+            _panel("recepcion_serial", "Recepción por Serial", "/dashboard/logistica/recepcion", "Ingresar equipos y seriales al almacén desde compras o guías."),
+            _panel("traslados", "Traslados (2 Pasos)", "/dashboard/logistica/traslados", "Enviar y confirmar recepción de inventario entre almacén y sedes."),
+            _panel("inventario_equipos", "Inventario y Ajustes", "/dashboard/logistica/inventario", "Stock de equipos y componentes por sede, filtros y ajustes de inventario."),
+            _panel("trazabilidad_serial", "Trazabilidad por Serial", "/dashboard/logistica/trazabilidad", "Historial completo de cada serial desde compra hasta venta o garantía."),
+        ],
+    },
+    {
+        "grupo": "taller",
+        "titulo": "Taller y Servicio Técnico",
+        "permisos": [
+            _panel("taller_recepcion", "Recepción GT / ST", "/dashboard/taller/recepcion", "Recibir equipos de garantía o servicio técnico y generar ticket."),
+            _panel("taller_preparaciones", "Preparaciones", "/dashboard/taller/preparaciones", "Alistamiento, formateo, upgrades y control de calidad de equipos."),
+            _panel("taller_servicio", "Casos GT / ST", "/dashboard/taller/casos", "Seguimiento, diagnóstico, avances y entrega de casos de taller."),
+            _panel("taller_repuestos", "Repuestos Solicitados", "/dashboard/taller/repuestos", "Solicitar, aprobar y descontar repuestos utilizados en reparaciones."),
+            _panel("taller_resumen", "Mi Resumen Técnico", "/dashboard/taller/mi-resumen", "Productividad, casos atendidos y métricas del técnico."),
         ],
     },
     {
         "grupo": "finanzas",
         "titulo": "Finanzas y Tesorería",
         "permisos": [
-            {"clave": "tesoreria", "nombre": "Cajas, Bancos y Cambios", "descripcion": "Saldos de cajas/bancos, transferencias, cambios de divisa y conciliación."},
-            {"clave": "gastos", "nombre": "Gastos y Proveedores", "descripcion": "Registrar y consultar gastos operativos y pagos a proveedores."},
-            {"clave": "cashea", "nombre": "Conciliación Cashea", "descripcion": "Control 1:1 de órdenes Cashea, deducciones fiscales y liquidación de lotes."},
-            {"clave": "cierre_diario", "nombre": "Cierre Diario de Caja", "descripcion": "Arqueo diario de caja, ingresos, egresos y diferencias."},
+            _panel("panel_direccion", "Panel Dirección", "/dashboard/direccion", "KPIs ejecutivos consolidados, ventas, márgenes y caja global."),
+            _panel("tesoreria", "Tesorería y Divisas", "/dashboard/finanzas/tesoreria", "Saldos de cajas/bancos, transferencias y cambios de divisa."),
+            _panel("vueltos_pago_movil", "Vueltos Pago Móvil", "/dashboard/finanzas/vueltos", "Solicitud, aprobación y liquidación de vueltos por Pago Móvil."),
+            _panel("apertura_saldos", "Apertura y Saldos Iniciales", "/dashboard/finanzas/apertura", "Carga y ajuste de saldos iniciales de cajas, bancos e inventario."),
+            _panel("gastos", "Contabilidad, Gastos y P&L", "/dashboard/finanzas/contabilidad", "Registro de gastos operativos, pagos a proveedores y resultados."),
+            _panel("estados_financieros", "Estados Financieros", "/dashboard/finanzas/estados-financieros", "Balance General cuadrado y Estado de Resultados (P&L)."),
+            _panel("prestamos", "Préstamos", "/dashboard/finanzas/prestamos", "Control de préstamos, cuotas, intereses y abonos."),
+            _panel("reparto_utilidades", "Reparto de Utilidades", "/dashboard/finanzas/utilidades", "Cálculo y distribución de utilidades por período."),
+            _panel("activos_fijos", "Activos Fijos", "/dashboard/finanzas/activos-fijos", "Inventario de mobiliario, equipos internos y depreciación por sede."),
+            _panel("clientes", "Pagos y CxC (Clientes)", "/dashboard/finanzas/pagos", "Gestión de cuentas por cobrar, abonos y pagos pendientes."),
+            _panel("cashea", "Conciliación Cashea", "/dashboard/finanzas/cashea", "Control 1:1 de órdenes Cashea, deducciones fiscales y liquidaciones."),
+            _panel("conciliacion_bancaria", "Conciliación Bancaria", "/dashboard/finanzas/conciliacion", "Cotejo de movimientos bancarios contra ingresos y egresos del sistema."),
+            _panel("comisiones", "Comisiones y Cierre", "/dashboard/finanzas/comisiones", "Cálculo, revisión y liquidación de comisiones (Pasillo y Leads)."),
+            _panel("cierre_diario", "Cierre de Caja", "/dashboard/finanzas/cierre-caja", "Arqueo diario de caja, efectivo, punto de venta y cuadre por sede."),
         ],
     },
     {
         "grupo": "gestion",
-        "titulo": "Gestión y Administración",
+        "titulo": "Gestión Administrativa",
         "permisos": [
-            {"clave": "gestion_fiscal", "nombre": "Gestión Fiscal", "descripcion": "Libros de IVA/ISLR/IGTF, tasas BCV/USDT y obligaciones fiscales."},
-            {"clave": "gestion_laboral", "nombre": "Gestión Laboral / Nómina / Comisiones", "descripcion": "Fichas de empleados, nómina quincenal, prorrateos, adelantos y liquidación de comisiones."},
-            {"clave": "gestion_contable", "nombre": "Gestión Contable / Balance / P&L / Activos Fijos", "descripcion": "Plan de cuentas, libro diario, Balance General, Estado de Resultados y Activos Fijos."},
-            {"clave": "auditoria", "nombre": "Auditoría y Respaldos", "descripcion": "Bitácora inmutable de seguridad/operaciones y descarga de respaldos BD."},
-            {"clave": "usuarios_permisos", "nombre": "Gestión de Usuarios y Permisos", "descripcion": "Crear usuarios, gestionar accesos, desbloqueos y control granular de permisos."},
+            _panel("gestion_fiscal", "Gestión Fiscal / SENIAT", "/dashboard/fiscal", "Libros IVA/ISLR/IGTF, configuración fiscal, tasas y reportes SENIAT."),
+            _panel("gestion_laboral", "Gestión Laboral / Nómina", "/dashboard/laboral", "Fichas de empleados, sueldos, comisiones, nómina quincenal y adelantos."),
+            _panel("gestion_contable", "Gestión Contable", "/dashboard/contable", "Plan de cuentas, libro diario, Balance General, P&L y Activos Fijos."),
+            _panel("auditoria", "Auditoría y Respaldos", "/dashboard/auditoria", "Bitácora inmutable de seguridad/operaciones y descarga de respaldos BD."),
+            _panel("usuarios_permisos", "Personal, Usuarios y Permisos", "/dashboard/usuarios", "Alta de usuarios, accesos, desbloqueos y panel de Control de Accesos."),
         ],
     },
     {
         "grupo": "sensibles",
         "titulo": "Acciones Sensibles",
         "permisos": [
-            {"clave": "ver_costos_margenes", "nombre": "Ver Costos de Compra y Márgenes", "descripcion": "Visualizar costos unitarios, márgenes netos y proveedores."},
-            {"clave": "editar_precios", "nombre": "Modificar Precios de Venta", "descripcion": "Editar catálogo de precios, promociones y tasas manuales."},
-            {"clave": "anular_operaciones", "nombre": "Anular Ventas o Movimientos", "descripcion": "Anular notas de venta, liquidaciones o movimientos financieros."},
-            {"clave": "exportar_reportes", "nombre": "Exportar PDF / Excel", "descripcion": "Descargar reportes gerenciales en formato PDF y Excel."},
+            _panel("ver_costos_margenes", "Ver Costos de Compra y Márgenes", "", "Visualizar costos unitarios, márgenes netos y precios de proveedor.", soporta_edicion=False),
+            _panel("editar_precios", "Modificar Precios de Venta", "", "Editar precios de catálogo, descuentos especiales y tasas manuales.", soporta_edicion=False),
+            _panel("anular_operaciones", "Anular Ventas o Movimientos", "", "Anular notas de venta, liquidaciones o movimientos financieros.", soporta_edicion=False),
+            _panel("exportar_reportes", "Exportar PDF / Excel", "", "Descargar reportes gerenciales, cierres y libros en PDF y Excel.", soporta_edicion=False),
         ],
     },
 ]
 
-TODAS_CLAVES_PERMISOS: list[str] = [
+# Clave legacy compatible con configuraciones previas
+_CLAVES_LEGACY_ALIAS: dict[str, str] = {
+    "inventario_componentes": "inventario_equipos",
+}
+
+CLAVES_CON_EDICION: frozenset[str] = frozenset(
+    p["clave"]
+    for grupo in CATALOGO_GRUPOS_PERMISOS
+    for p in grupo["permisos"]
+    if p.get("soporta_edicion", True)
+)
+
+TODAS_CLAVES_BASE: list[str] = [
     p["clave"]
     for grupo in CATALOGO_GRUPOS_PERMISOS
     for p in grupo["permisos"]
 ]
-CONJUNTO_CLAVES_VALIDAS: frozenset[str] = frozenset(TODAS_CLAVES_PERMISOS)
+
+TODAS_CLAVES_PERMISOS: list[str] = []
+for _g in CATALOGO_GRUPOS_PERMISOS:
+    for _p in _g["permisos"]:
+        TODAS_CLAVES_PERMISOS.append(_p["clave"])
+        if _p.get("soporta_edicion", True):
+            TODAS_CLAVES_PERMISOS.append(clave_editar(_p["clave"]))
+
+CONJUNTO_CLAVES_VALIDAS: frozenset[str] = frozenset(
+    TODAS_CLAVES_PERMISOS
+    + list(_CLAVES_LEGACY_ALIAS.keys())
+    + [clave_editar(k) for k in _CLAVES_LEGACY_ALIAS.keys()]
+)
+
+
+def _con_edicion(claves_editar: list[str], solo_ver: list[str] | None = None) -> list[str]:
+    """Construye una lista de permisos con Ver+Editar para `claves_editar` y Solo Ver para `solo_ver`."""
+    res: list[str] = []
+    for c in claves_editar:
+        if c not in res:
+            res.append(c)
+        if c in CLAVES_CON_EDICION:
+            ce = clave_editar(c)
+            if ce not in res:
+                res.append(ce)
+    for c in solo_ver or []:
+        if c not in res:
+            res.append(c)
+    return res
+
 
 PERMISOS_POR_ROL: dict[str, list[str]] = {
     RolUsuario.DIRECCION.value: list(TODAS_CLAVES_PERMISOS),
-    RolUsuario.ADMINISTRACION.value: [
-        c for c in TODAS_CLAVES_PERMISOS if c != "usuarios_permisos"
-    ] + ["usuarios_permisos"],
-    RolUsuario.LOGISTICA.value: [
-        "ventas_pos",
-        "clientes",
-        "inventario_equipos",
-        "inventario_componentes",
-        "compras_logistica",
-        "taller_servicio",
-        "garantias",
-        "ver_costos_margenes",
-        "editar_precios",
-        "exportar_reportes",
-    ],
-    RolUsuario.LIDER_VENTAS.value: [
-        "ventas_pos",
-        "ventas_en_vivo",
-        "panel_lider",
-        "demanda_sin_stock",
-        "clientes",
-        "inventario_equipos",
-        "inventario_componentes",
-        "taller_servicio",
-        "garantias",
-        "cierre_diario",
-        "exportar_reportes",
-    ],
-    "LIDER_COMERCIAL": [
-        "ventas_pos",
-        "ventas_en_vivo",
-        "panel_lider",
-        "demanda_sin_stock",
-        "clientes",
-        "inventario_equipos",
-        "inventario_componentes",
-        "taller_servicio",
-        "garantias",
-        "cierre_diario",
-        "exportar_reportes",
-    ],
-    RolUsuario.LIDER.value: [
-        "ventas_pos",
-        "demanda_sin_stock",
-        "clientes",
-        "inventario_equipos",
-        "inventario_componentes",
-        "taller_servicio",
-        "garantias",
-        "cierre_diario",
-    ],
-    RolUsuario.ENCARGADO.value: [
-        "ventas_pos",
-        "demanda_sin_stock",
-        "clientes",
-        "inventario_equipos",
-        "inventario_componentes",
-        "taller_servicio",
-        "garantias",
-        "cierre_diario",
-    ],
-    RolUsuario.ASESORA.value: [
-        "ventas_pos",
-        "demanda_sin_stock",
-        "clientes",
-        "inventario_equipos",
-        "inventario_componentes",
-        "garantias",
-        "cierre_diario",
-    ],
-    RolUsuario.TECNICO.value: [
-        "inventario_equipos",
-        "inventario_componentes",
-        "taller_servicio",
-        "garantias",
-    ],
+    RolUsuario.ADMINISTRACION.value: list(TODAS_CLAVES_PERMISOS),
+    RolUsuario.LOGISTICA.value: _con_edicion(
+        claves_editar=[
+            "ventas_pos",
+            "catalogo_precios",
+            "compras_logistica",
+            "guias_casillero",
+            "recepcion_serial",
+            "traslados",
+            "inventario_equipos",
+            "taller_recepcion",
+            "taller_preparaciones",
+            "taller_servicio",
+            "taller_repuestos",
+            "garantias",
+            "ver_costos_margenes",
+            "editar_precios",
+            "exportar_reportes",
+        ],
+        solo_ver=[
+            "historial_ventas",
+            "cotizaciones",
+            "tasas_diarias",
+            "trazabilidad_serial",
+            "taller_resumen",
+            "clientes",
+        ],
+    ),
+    RolUsuario.LIDER_VENTAS.value: _con_edicion(
+        claves_editar=[
+            "ventas_pos",
+            "panel_lider",
+            "cierre_diario_comercial",
+            "demanda_sin_stock",
+            "cotizaciones",
+            "garantias",
+            "traslados",
+            "taller_recepcion",
+            "vueltos_pago_movil",
+            "cierre_diario",
+            "exportar_reportes",
+        ],
+        solo_ver=[
+            "historial_ventas",
+            "ventas_en_vivo",
+            "tasas_diarias",
+            "catalogo_precios",
+            "inventario_equipos",
+            "trazabilidad_serial",
+            "taller_servicio",
+            "clientes",
+            "comisiones",
+        ],
+    ),
+    "LIDER_COMERCIAL": _con_edicion(
+        claves_editar=[
+            "ventas_pos",
+            "panel_lider",
+            "cierre_diario_comercial",
+            "demanda_sin_stock",
+            "cotizaciones",
+            "garantias",
+            "traslados",
+            "taller_recepcion",
+            "vueltos_pago_movil",
+            "cierre_diario",
+            "exportar_reportes",
+        ],
+        solo_ver=[
+            "historial_ventas",
+            "ventas_en_vivo",
+            "tasas_diarias",
+            "catalogo_precios",
+            "inventario_equipos",
+            "trazabilidad_serial",
+            "taller_servicio",
+            "clientes",
+            "comisiones",
+        ],
+    ),
+    RolUsuario.LIDER.value: _con_edicion(
+        claves_editar=[
+            "ventas_pos",
+            "demanda_sin_stock",
+            "cotizaciones",
+            "garantias",
+            "traslados",
+            "taller_recepcion",
+            "vueltos_pago_movil",
+            "cierre_diario",
+        ],
+        solo_ver=[
+            "historial_ventas",
+            "tasas_diarias",
+            "catalogo_precios",
+            "inventario_equipos",
+            "trazabilidad_serial",
+            "taller_servicio",
+            "clientes",
+        ],
+    ),
+    RolUsuario.ENCARGADO.value: _con_edicion(
+        claves_editar=[
+            "ventas_pos",
+            "demanda_sin_stock",
+            "cotizaciones",
+            "garantias",
+            "traslados",
+            "taller_recepcion",
+            "vueltos_pago_movil",
+            "cierre_diario",
+        ],
+        solo_ver=[
+            "historial_ventas",
+            "tasas_diarias",
+            "catalogo_precios",
+            "inventario_equipos",
+            "trazabilidad_serial",
+            "taller_servicio",
+            "clientes",
+            "comisiones",
+        ],
+    ),
+    RolUsuario.ASESORA.value: _con_edicion(
+        claves_editar=[
+            "ventas_pos",
+            "demanda_sin_stock",
+            "cotizaciones",
+            "garantias",
+            "taller_recepcion",
+            "cierre_diario",
+        ],
+        solo_ver=[
+            "historial_ventas",
+            "tasas_diarias",
+            "catalogo_precios",
+            "traslados",
+            "inventario_equipos",
+            "trazabilidad_serial",
+            "taller_servicio",
+            "clientes",
+        ],
+    ),
+    RolUsuario.TECNICO.value: _con_edicion(
+        claves_editar=[
+            "taller_recepcion",
+            "taller_preparaciones",
+            "taller_servicio",
+            "taller_repuestos",
+            "garantias",
+        ],
+        solo_ver=[
+            "taller_resumen",
+            "inventario_equipos",
+            "trazabilidad_serial",
+            "tasas_diarias",
+            "catalogo_precios",
+        ],
+    ),
 }
+
+
+def normalizar_lista_permisos(claves: list[str]) -> list[str]:
+    """
+    Normaliza claves de permisos:
+    - Mapea claves legacy (ej. inventario_componentes -> inventario_equipos).
+    - Si incluye `<clave>:editar`, garantiza que también incluya `<clave>` (Ver).
+    - Filtra claves inválidas y elimina duplicados preservando orden.
+    """
+    normalizadas: list[str] = []
+    for raw in claves:
+        c = str(raw).strip()
+        if not c or c not in CONJUNTO_CLAVES_VALIDAS:
+            continue
+        if c.endswith(SUFIJO_EDITAR):
+            base = c[: -len(SUFIJO_EDITAR)]
+            base = _CLAVES_LEGACY_ALIAS.get(base, base)
+            if base in CLAVES_CON_EDICION:
+                if base not in normalizadas:
+                    normalizadas.append(base)
+                ce = clave_editar(base)
+                if ce not in normalizadas:
+                    normalizadas.append(ce)
+        else:
+            base = _CLAVES_LEGACY_ALIAS.get(c, c)
+            if base in TODAS_CLAVES_BASE and base not in normalizadas:
+                normalizadas.append(base)
+    return normalizadas
 
 
 def es_cuenta_protegida_direccion(usuario: Usuario) -> bool:
@@ -170,7 +372,7 @@ def parsear_permisos_personalizados(valor: Any) -> list[str] | None:
     if valor is None:
         return None
     if isinstance(valor, list):
-        return [str(c) for c in valor if str(c) in CONJUNTO_CLAVES_VALIDAS]
+        return normalizar_lista_permisos([str(c) for c in valor])
     if isinstance(valor, str):
         txt = valor.strip()
         if not txt:
@@ -178,7 +380,7 @@ def parsear_permisos_personalizados(valor: Any) -> list[str] | None:
         try:
             parsed = json.loads(txt)
             if isinstance(parsed, list):
-                return [str(c) for c in parsed if str(c) in CONJUNTO_CLAVES_VALIDAS]
+                return normalizar_lista_permisos([str(c) for c in parsed])
         except Exception:
             return None
     return None
@@ -192,8 +394,8 @@ def obtener_permisos_efectivos(usuario: Usuario) -> list[str]:
     """
     Calcula la lista efectiva de claves de permisos de un usuario:
     - Si `permisos_personalizados` es None -> hereda la plantilla de su `rol`.
-    - Si está configurado -> aplica exactamente las claves guardadas.
-    - Anti-bloqueo: DIRECCION y CREATOR_EMAIL siempre incluyen `usuarios_permisos`.
+    - Si está configurado -> aplica exactamente las claves guardadas (Ver y/o Editar).
+    - Anti-bloqueo: DIRECCION y CREATOR_EMAIL siempre incluyen `usuarios_permisos` y `usuarios_permisos:editar`.
     """
     personalizados = parsear_permisos_personalizados(
         getattr(usuario, "permisos_personalizados", None)
@@ -203,25 +405,37 @@ def obtener_permisos_efectivos(usuario: Usuario) -> list[str]:
     else:
         resultado = list(dict.fromkeys(personalizados))
 
-    if es_cuenta_protegida_direccion(usuario) and "usuarios_permisos" not in resultado:
-        resultado.append("usuarios_permisos")
+    if es_cuenta_protegida_direccion(usuario):
+        if "usuarios_permisos" not in resultado:
+            resultado.append("usuarios_permisos")
+        if clave_editar("usuarios_permisos") not in resultado:
+            resultado.append(clave_editar("usuarios_permisos"))
 
     return resultado
 
 
-def usuario_tiene_permiso(usuario: Usuario, clave: str) -> bool:
-    return clave in obtener_permisos_efectivos(usuario)
+def usuario_tiene_permiso(usuario: Usuario, clave: str, modo: str = "ver") -> bool:
+    efectivos = obtener_permisos_efectivos(usuario)
+    if modo == "editar":
+        return clave_editar(clave) in efectivos
+    return clave in efectivos or clave_editar(clave) in efectivos
 
 
 def require_permission(
     clave: str,
     mensaje: str | None = None,
+    modo: str = "ver",
 ) -> Callable[[Usuario], Usuario]:
-    """Dependencia reutilizable de FastAPI que valida un permiso granular por usuario."""
-    detalle = mensaje or f"Acceso restringido: no tienes permiso habilitado para '{clave}'."
+    """
+    Dependencia reutilizable de FastAPI que valida un permiso granular por usuario.
+    - modo='ver': permite leer/ver el módulo (`clave` o `clave:editar`).
+    - modo='editar': exige permiso explícito de edición (`clave:editar`).
+    """
+    accion_txt = "editar en" if modo == "editar" else "acceder a"
+    detalle = mensaje or f"Acceso restringido: no tienes permiso para {accion_txt} '{clave}'."
 
     def _validador(usuario_actual: Usuario = Depends(obtener_usuario_actual)) -> Usuario:
-        if not usuario_tiene_permiso(usuario_actual, clave):
+        if not usuario_tiene_permiso(usuario_actual, clave, modo=modo):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=detalle,

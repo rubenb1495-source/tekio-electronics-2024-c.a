@@ -14,6 +14,7 @@ import {
   ClipboardList,
   Cpu,
   CreditCard,
+  Eye,
   FileSpreadsheet,
   LogOut,
   Menu,
@@ -40,7 +41,7 @@ import ModalCambiarPassword from "@/components/ModalCambiarPassword";
 import InstaladorPwa from "@/components/InstaladorPwa";
 import CampanaAlertas from "@/components/CampanaAlertas";
 import { usarSesion } from "@/contexto/SesionContexto";
-import { puedeAccederRuta, tienePermisoModulo, usePermisos } from "@/lib/permisos";
+import { puedeAccederRuta, puedeEditarRuta, tienePermisoModulo, usePermisos } from "@/lib/permisos";
 import {
   formatearBs,
   formatearPorcentaje,
@@ -88,6 +89,9 @@ export default function DisenoDashboard({
   const rutaAutorizada = usuario
     ? puedeAccederRuta(rutaActual, usuario.rol, usuario.permisos_efectivos)
     : true;
+  const puedeEditarActual = usuario
+    ? puedeEditarRuta(rutaActual, usuario.rol, usuario.permisos_efectivos)
+    : true;
 
   useEffect(() => {
     if (!avisoPermiso) return;
@@ -122,66 +126,68 @@ export default function DisenoDashboard({
           href: "/dashboard/ventas/nueva",
           etiqueta: "POS · Nueva Venta",
           icono: <ShoppingCart className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("ventas_pos", true),
         },
         {
           href: "/dashboard/ventas",
           etiqueta: "Historial de Ventas",
           icono: <Receipt className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("historial_ventas", true),
         },
         {
           href: "/dashboard/ventas-en-vivo",
           etiqueta: "Ventas en Vivo",
           icono: <BarChart3 className="w-4 h-4 shrink-0" />,
-          visible: esAdmin || usuario.rol === "LIDER_VENTAS",
+          visible: tieneMod("ventas_en_vivo", esAdmin || usuario.rol === "LIDER_VENTAS"),
         },
         {
           href: "/dashboard/lider",
           etiqueta: "Panel Líder Comercial",
           icono: <Award className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: esAdmin || usuario.rol === "LIDER_VENTAS",
+          visible: tieneMod("panel_lider", esAdmin || usuario.rol === "LIDER_VENTAS"),
         },
         {
           href: "/dashboard/lider/cierre-diario",
           etiqueta: "Cierre Diario Comercial",
           icono: <FileSpreadsheet className="w-4 h-4 shrink-0" />,
-          visible: esAdmin || usuario.rol === "LIDER_VENTAS",
+          visible: tieneMod("cierre_diario_comercial", esAdmin || usuario.rol === "LIDER_VENTAS"),
         },
         {
           href: "/dashboard/lider/demanda",
           etiqueta: "Demanda sin Stock",
           icono: <AlertTriangle className="w-4 h-4 shrink-0" />,
-          visible:
+          visible: tieneMod(
+            "demanda_sin_stock",
             esAdmin ||
-            usuario.rol === "LIDER_VENTAS" ||
-            usuario.rol === "ASESORA" ||
-            usuario.rol === "LIDER" ||
-            usuario.rol === "ENCARGADO",
+              usuario.rol === "LIDER_VENTAS" ||
+              usuario.rol === "ASESORA" ||
+              usuario.rol === "LIDER" ||
+              usuario.rol === "ENCARGADO"
+          ),
         },
         {
           href: "/dashboard/cotizaciones",
           etiqueta: "Cotizaciones",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("cotizaciones", true),
         },
         {
           href: "/dashboard/ventas/devoluciones",
           etiqueta: "Devoluciones y Garantías",
           icono: <RotateCcw className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("garantias", true),
         },
         {
           href: "/dashboard/tasas",
           etiqueta: "Tasas Diarias",
           icono: <ArrowLeftRight className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("tasas_diarias", true),
         },
         {
           href: "/dashboard/catalogo",
           etiqueta: "Catálogo y Precios",
           icono: <Package className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("catalogo_precios", true),
         },
       ],
     },
@@ -192,37 +198,37 @@ export default function DisenoDashboard({
           href: "/dashboard/logistica/compras",
           etiqueta: "Compras e Importación",
           icono: <ShoppingBag className="w-4 h-4 shrink-0" />,
-          visible: esLogistica,
+          visible: tieneMod("compras_logistica", esLogistica),
         },
         {
           href: "/dashboard/logistica/guias",
           etiqueta: "Guías de Casillero",
           icono: <Plane className="w-4 h-4 shrink-0" />,
-          visible: esLogistica,
+          visible: tieneMod("guias_casillero", esLogistica),
         },
         {
           href: "/dashboard/logistica/recepcion",
           etiqueta: "Recepción por Serial",
           icono: <ScanBarcode className="w-4 h-4 shrink-0" />,
-          visible: esLogistica,
+          visible: tieneMod("recepcion_serial", esLogistica),
         },
         {
           href: "/dashboard/logistica/traslados",
           etiqueta: "Traslados (2 Pasos)",
           icono: <Truck className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("traslados", true),
         },
         {
           href: "/dashboard/logistica/inventario",
           etiqueta: "Inventario y Ajustes",
           icono: <Boxes className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("inventario_equipos", true),
         },
         {
           href: "/dashboard/logistica/trazabilidad",
           etiqueta: "Trazabilidad por Serial",
           icono: <ScanBarcode className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: true,
+          visible: tieneMod("trazabilidad_serial", true),
         },
       ],
     },
@@ -233,31 +239,31 @@ export default function DisenoDashboard({
           href: "/dashboard/taller/recepcion",
           etiqueta: "Recepción GT / ST",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("taller_recepcion", true),
         },
         {
           href: "/dashboard/taller/preparaciones",
           etiqueta: "Preparaciones",
           icono: <Wrench className="w-4 h-4 shrink-0" />,
-          visible: esTallerOAdmin,
+          visible: tieneMod("taller_preparaciones", esTallerOAdmin),
         },
         {
           href: "/dashboard/taller/casos",
           etiqueta: "Casos GT / ST",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("taller_servicio", true),
         },
         {
           href: "/dashboard/taller/repuestos",
           etiqueta: "Repuestos Solicitados",
           icono: <Cpu className="w-4 h-4 shrink-0" />,
-          visible: esTallerOAdmin,
+          visible: tieneMod("taller_repuestos", esTallerOAdmin),
         },
         {
           href: "/dashboard/taller/mi-resumen",
           etiqueta: "Mi Resumen Técnico",
           icono: <Award className="w-4 h-4 shrink-0" />,
-          visible: esTallerOAdmin,
+          visible: tieneMod("taller_resumen", esTallerOAdmin),
         },
       ],
     },
@@ -297,103 +303,106 @@ export default function DisenoDashboard({
           href: "/dashboard/direccion",
           etiqueta: "Panel Dirección",
           icono: <BarChart3 className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("panel_direccion", esAdmin),
         },
         {
           href: "/dashboard/finanzas/tesoreria",
           etiqueta: "Tesorería y Divisas",
           icono: <ArrowLeftRight className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("tesoreria", esAdmin),
         },
         {
           href: "/dashboard/finanzas/vueltos",
           etiqueta: "Vueltos Pago Móvil",
           icono: <Wallet className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: esAdmin || ["ENCARGADO", "LIDER", "LIDER_VENTAS"].includes(usuario.rol),
+          visible: tieneMod(
+            "vueltos_pago_movil",
+            esAdmin || ["ENCARGADO", "LIDER", "LIDER_VENTAS"].includes(usuario.rol)
+          ),
         },
         {
           href: "/dashboard/finanzas/apertura",
           etiqueta: "Apertura 01/12/2026",
           icono: <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: esAdmin,
+          visible: tieneMod("apertura_saldos", esAdmin),
         },
         {
           href: "/dashboard/finanzas/contabilidad",
           etiqueta: "Contabilidad y P&L",
           icono: <FileSpreadsheet className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("gastos", esAdmin),
         },
         {
           href: "/dashboard/finanzas/estados-financieros",
           etiqueta: "Estados Financieros",
           icono: <BarChart3 className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("estados_financieros", esAdmin),
         },
         {
           href: "/dashboard/finanzas/prestamos",
           etiqueta: "Préstamos",
           icono: <CreditCard className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("prestamos", esAdmin),
         },
         {
           href: "/dashboard/finanzas/utilidades",
           etiqueta: "Reparto Utilidades",
           icono: <Award className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("reparto_utilidades", esAdmin),
         },
         {
           href: "/dashboard/finanzas/fiscal",
           etiqueta: "Fiscal · SENIAT",
           icono: <Receipt className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("gestion_fiscal", esAdmin),
         },
         {
           href: "/dashboard/finanzas/nomina",
           etiqueta: "Nómina y Laboral",
           icono: <Users className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("gestion_laboral", esAdmin),
         },
         {
           href: "/dashboard/finanzas/activos-fijos",
           etiqueta: "Activos Fijos",
           icono: <Building2 className="w-4 h-4 shrink-0 text-[#E85A28]" />,
-          visible: esAdmin,
+          visible: tieneMod("activos_fijos", esAdmin),
         },
         {
           href: "/dashboard/finanzas/auditoria",
           etiqueta: "Auditoría Interna",
           icono: <Shield className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("auditoria", esAdmin),
         },
         {
           href: "/dashboard/finanzas/pagos",
           etiqueta: "Pagos y CxC",
           icono: <CheckSquare className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("clientes", esAdmin),
         },
         {
           href: "/dashboard/finanzas/cashea",
           etiqueta: "Cashea",
           icono: <CreditCard className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("cashea", esAdmin),
         },
         {
           href: "/dashboard/finanzas/conciliacion",
           etiqueta: "Conciliación",
           icono: <FileSpreadsheet className="w-4 h-4 shrink-0" />,
-          visible: esAdmin,
+          visible: tieneMod("conciliacion_bancaria", esAdmin),
         },
         {
           href: "/dashboard/finanzas/comisiones",
           etiqueta: permisos.puedeLiquidar ? "Comisiones y Cierre" : "Mis Comisiones",
           icono: <BarChart3 className="w-4 h-4 shrink-0" />,
-          visible: permisos.puedeVerComisiones,
+          visible: tieneMod("comisiones", permisos.puedeVerComisiones),
         },
         {
           href: "/dashboard/finanzas/cierre-caja",
           etiqueta: "Cierre de Caja",
           icono: <Receipt className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: tieneMod("cierre_diario", true),
         },
       ],
     },
@@ -727,7 +736,17 @@ export default function DisenoDashboard({
             </div>
           )}
           {rutaAutorizada ? (
-            children
+            <>
+              {!puedeEditarActual && (
+                <div className="mb-4 px-4 py-2.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-medium flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-sky-600 shrink-0" />
+                  <span>
+                    <strong>Modo Solo Lectura:</strong> tienes permiso para <strong>VER</strong> este panel, pero la edición está deshabilitada por Dirección.
+                  </span>
+                </div>
+              )}
+              {children}
+            </>
           ) : (
             <div className="max-w-lg mx-auto my-12 bg-white rounded-2xl border border-red-200 p-8 text-center shadow-sm space-y-4">
               <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 flex items-center justify-center text-red-600">

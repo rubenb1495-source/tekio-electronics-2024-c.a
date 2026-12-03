@@ -497,6 +497,8 @@ from app.utils.permisos import (  # noqa: E402
     PERMISOS_POR_ROL,
     es_cuenta_protegida_direccion,
     obtener_permisos_efectivos,
+    clave_editar,
+    normalizar_lista_permisos,
     obtener_permisos_por_defecto_rol,
     parsear_permisos_personalizados,
 )
@@ -581,9 +583,12 @@ def actualizar_permisos_usuario(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Claves de permiso inválidas: {', '.join(invalidas)}",
             )
-        limpias = list(dict.fromkeys(datos.permisos))
-        if es_cuenta_protegida_direccion(usuario) and "usuarios_permisos" not in limpias:
-            limpias.append("usuarios_permisos")
+        limpias = normalizar_lista_permisos(datos.permisos)
+        if es_cuenta_protegida_direccion(usuario):
+            if "usuarios_permisos" not in limpias:
+                limpias.append("usuarios_permisos")
+            if clave_editar("usuarios_permisos") not in limpias:
+                limpias.append(clave_editar("usuarios_permisos"))
         usuario.permisos_personalizados = limpias
         es_personalizado = True
 
