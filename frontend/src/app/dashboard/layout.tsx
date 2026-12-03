@@ -675,10 +675,9 @@ export default function DisenoDashboard({
               </button>
             </div>
 
-            {/* Derecha: PWA + Alertas + Sucursal activa + Perfil de usuario */}
-            <div className="flex items-center gap-2 text-xs">
+            {/* Derecha: PWA + Sucursal activa + Perfil de usuario + Campanita de Alertas al extremo derecho */}
+            <div className="flex items-center gap-2 text-xs ml-auto">
               <InstaladorPwa />
-              <CampanaAlertas />
               {usuario.sucursal && (
                 <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/80 border border-gray-200/80 text-[#191818] font-semibold">
                   <Building2 className="w-3.5 h-3.5 text-[#E85A28]" />
@@ -702,6 +701,7 @@ export default function DisenoDashboard({
                   Cambiar contraseña
                 </button>
               </div>
+              <CampanaAlertas />
             </div>
           </div>
         </header>

@@ -98,7 +98,7 @@ export default function CampanaAlertas() {
             className="fixed inset-0 z-40"
             onClick={() => setAbierto(false)}
           />
-          <div className="absolute right-0 mt-2 w-80 sm:w-96 z-50 bg-white/95 backdrop-blur-xl border border-gray-200/90 rounded-2xl shadow-2xl overflow-hidden">
+          <div className="fixed sm:absolute right-4 sm:right-0 top-16 sm:top-auto sm:mt-2 w-[calc(100vw-2rem)] sm:w-96 max-w-[92vw] z-50 bg-white/95 backdrop-blur-xl border border-gray-200/90 rounded-2xl shadow-2xl overflow-hidden">
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-[#FDF0EB]/60">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-[#E85A28]" />
