@@ -175,8 +175,20 @@ export default function PaginaCierreCajaDiario() {
     ? declaradoNum - esperadoUsd
     : 0;
 
+  const cierreExistenteParaFecha = useMemo(() => {
+    const sucObj = sucursalId ? Number(sucursalId) : null;
+    return (
+      cierres.find(
+        (c) =>
+          c.fecha === fecha &&
+          (sucObj === null ? c.sucursal_id === null : c.sucursal_id === sucObj)
+      ) ?? null
+    );
+  }, [cierres, fecha, sucursalId]);
+
   const guardarCierre = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (guardando || cierreExistenteParaFecha) return;
     setError(null);
     setGuardando(true);
     try {
@@ -767,17 +779,28 @@ export default function PaginaCierreCajaDiario() {
             />
           </div>
 
+          {cierreExistenteParaFecha && (
+            <div className="rounded-xl p-3 border bg-emerald-50 border-emerald-200 text-emerald-800 text-xs font-semibold">
+              ✅ Ya existe un cierre registrado para esta sucursal en {fecha} (Cierre #
+              {cierreExistenteParaFecha.id} por {cierreExistenteParaFecha.usuario || "usuario"}). No se permite generar un cierre duplicado.
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={guardando}
-            className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] disabled:opacity-60 text-white text-sm font-black cursor-pointer transition-colors"
+            disabled={guardando || Boolean(cierreExistenteParaFecha)}
+            className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-black cursor-pointer transition-colors"
           >
             {guardando ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Save className="w-4 h-4" />
             )}
-            {guardando ? "Guardando cierre..." : "Guardar Cierre de Caja"}
+            {cierreExistenteParaFecha
+              ? "Cierre ya registrado para esta fecha"
+              : guardando
+                ? "Guardando cierre..."
+                : "Guardar Cierre de Caja"}
           </button>
         </form>
       </div>

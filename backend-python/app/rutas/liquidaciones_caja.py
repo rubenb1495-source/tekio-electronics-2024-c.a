@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -859,6 +860,22 @@ def guardar_cierre_caja(
         datos.sucursal_id,
         contexto="guardar el cierre de caja",
     )
+
+    consulta_dup = bd.query(CierreCaja).filter(CierreCaja.fecha == fecha_op)
+    if sucursal_efectiva is None:
+        consulta_dup = consulta_dup.filter(CierreCaja.sucursal_id.is_(None))
+    else:
+        consulta_dup = consulta_dup.filter(CierreCaja.sucursal_id == sucursal_efectiva)
+    existente = consulta_dup.first()
+    if existente is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Ya existe un cierre de caja registrado para esta sucursal en la fecha "
+                f"{fecha_op.isoformat()} (Cierre #{existente.id}). No se permite generar cierres duplicados."
+            ),
+        )
+
     preview = _calcular_preview_cierre_caja(bd, fecha_op=fecha_op, sucursal_id=sucursal_efectiva)
 
     esperado = Decimal(str(preview["efectivo_esperado_usd"]))
@@ -896,7 +913,17 @@ def guardar_cierre_caja(
         observaciones=datos.observaciones.strip(),
     )
     bd.add(cierre)
-    bd.commit()
+    try:
+        bd.commit()
+    except IntegrityError:
+        bd.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Ya existe un cierre de caja registrado para esta sucursal en la fecha "
+                f"{fecha_op.isoformat()}. No se permite generar cierres duplicados."
+            ),
+        )
 
     cierre_completo = (
         bd.query(CierreCaja)
@@ -905,6 +932,62 @@ def guardar_cierre_caja(
         .first()
     )
     return _serializar_cierre_caja(cierre_completo)
+
+
+@enrutador.delete("/cierre-caja/{cierre_id}")
+def eliminar_cierre_caja(
+    cierre_id: int,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    cierre = (
+        bd.query(CierreCaja)
+        .options(joinedload(CierreCaja.sucursal), joinedload(CierreCaja.usuario))
+        .filter(CierreCaja.id == cierre_id)
+        .first()
+    )
+    if cierre is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cierre de caja no encontrado.",
+        )
+
+    try:
+        resumen_op = json.loads(getattr(cierre, "resumen_operativo_json", "{}") or "{}")
+    except Exception:
+        resumen_op = {}
+    if (resumen_op.get("recepcion_administracion") or {}).get("recibido"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se puede eliminar un cierre cuya caja ya fue recibida en Administración.",
+        )
+
+    ref = f"REC-CIERRE-{cierre.id}"
+    tiene_traslado = bd.query(Pago).filter(Pago.referencia == ref).first()
+    if tiene_traslado is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se puede eliminar un cierre que tiene traslados de tesorería asociados.",
+        )
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "CIERRE_CAJA",
+        "ELIMINAR_CIERRE_CAJA",
+        f"CIERRE-{cierre.id}",
+        {
+            "id": cierre.id,
+            "fecha": cierre.fecha.isoformat(),
+            "sucursal_id": cierre.sucursal_id,
+            "usuario": cierre.usuario.nombre if cierre.usuario else "",
+            "efectivo_declarado_usd": float(cierre.efectivo_declarado_usd or 0),
+        },
+        {"eliminado": True},
+    )
+    bd.delete(cierre)
+    bd.commit()
+    return {"ok": True, "id": cierre_id, "mensaje": f"Cierre #{cierre_id} eliminado correctamente."}
 
 
 class RecibirCajaCierreEntrada(BaseModel):
