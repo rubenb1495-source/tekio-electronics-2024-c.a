@@ -504,13 +504,13 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             )
             bd.flush()
 
-        # Alta idempotente solicitada por Dirección: iPad 5th serial DMPVNAMJHLF9 en Tekio Central
+        # Alta/corrección idempotente solicitada por Dirección: iPad 5th Gen 32GB serial DMPVNAMJHLF9 en Tekio Central
         try:
             from datetime import date as _date
             from decimal import Decimal as _Dec
             from sqlalchemy import func as _func, or_ as _or
             from sqlalchemy.orm import joinedload as _joinedload
-            from app.modelos import CatalogoArticulo as _CatArt, Sucursal as _Suc
+            from app.modelos import CatalogoArticulo as _CatArt, Sucursal as _Suc, TipoArticulo as _TipoArt
             from app.modelos_logistica import (
                 Equipo as _Eq,
                 EstadoEquipo as _EstEq,
@@ -519,81 +519,101 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             )
 
             serial_obj = "DMPVNAMJHLF9"
-            ya_existe = (
-                bd.query(_Eq)
-                .filter(_func.upper(_Eq.serial) == serial_obj)
+            palabras_excluir = ("cargador", "cable", "funda", "estuche", "protector", "vidrio", "mica", "adaptador", "audifono", "teclado", "lapiz", "pencil")
+
+            def _es_accesorio_texto(txt: str) -> bool:
+                t = (txt or "").lower()
+                return any(w in t for w in palabras_excluir)
+
+            suc_central = (
+                bd.query(_Suc)
+                .filter(_Suc.nombre.ilike("%central%"))
+                .order_by(_Suc.id.asc())
                 .first()
             )
-            if ya_existe is None:
-                suc_central = (
-                    bd.query(_Suc)
-                    .filter(_Suc.nombre.ilike("%central%"))
-                    .order_by(_Suc.id.asc())
-                    .first()
+            candidatos_ipad = (
+                bd.query(_CatArt)
+                .options(_joinedload(_CatArt.precios))
+                .filter(
+                    _CatArt.tipo == _TipoArt.EQUIPO.value,
+                    _or(
+                        _CatArt.descripcion.ilike("%ipad%"),
+                        _CatArt.sku.ilike("%ipad%"),
+                    ),
                 )
-                art_ipad = (
-                    bd.query(_CatArt)
-                    .options(_joinedload(_CatArt.precios))
+                .order_by(_CatArt.id.asc())
+                .all()
+            )
+            candidatos_limpios = [
+                a for a in candidatos_ipad if not _es_accesorio_texto(f"{a.sku} {a.descripcion}")
+            ]
+            # Priorizar coincidencia exacta: iPad + 5th/5 + 32GB -> iPad + 5 -> cualquier iPad EQUIPO
+            art_ipad = next(
+                (
+                    a
+                    for a in candidatos_limpios
+                    if ("5" in f"{a.sku} {a.descripcion}".lower())
+                    and ("32" in f"{a.sku} {a.descripcion}".lower())
+                ),
+                None,
+            )
+            if art_ipad is None:
+                art_ipad = next(
+                    (a for a in candidatos_limpios if "5" in f"{a.sku} {a.descripcion}".lower()),
+                    candidatos_limpios[0] if candidatos_limpios else None,
+                )
+
+            if suc_central is not None and art_ipad is not None:
+                eq_ref = (
+                    bd.query(_Eq)
                     .filter(
-                        _or(
-                            _CatArt.descripcion.ilike("%ipad%5%"),
-                            _CatArt.sku.ilike("%ipad%5%"),
-                        )
+                        _Eq.articulo_id == art_ipad.id,
+                        _func.upper(_Eq.serial) != serial_obj,
                     )
-                    .order_by(_CatArt.id.asc())
+                    .order_by(_Eq.id.desc())
                     .first()
                 )
-                if art_ipad is None:
-                    art_ipad = (
-                        bd.query(_CatArt)
-                        .options(_joinedload(_CatArt.precios))
-                        .filter(
-                            _or(
-                                _CatArt.descripcion.ilike("%ipad%"),
-                                _CatArt.sku.ilike("%ipad%"),
-                            )
-                        )
-                        .order_by(_CatArt.id.asc())
-                        .first()
+                precio_vig = art_ipad.precios[0] if art_ipad.precios else None
+                costo_ref = (
+                    eq_ref.costo_compra_usd
+                    if eq_ref is not None and (eq_ref.costo_compra_usd or _Dec("0")) > 0
+                    else (
+                        precio_vig.costo_referencia_usd
+                        if precio_vig and precio_vig.costo_referencia_usd is not None
+                        else _Dec("0")
                     )
-                if suc_central is not None and art_ipad is not None:
-                    eq_ref = (
-                        bd.query(_Eq)
-                        .filter(_Eq.articulo_id == art_ipad.id)
-                        .order_by(_Eq.id.desc())
-                        .first()
-                    )
-                    precio_vig = art_ipad.precios[0] if art_ipad.precios else None
-                    costo_ref = (
-                        eq_ref.costo_compra_usd
-                        if eq_ref is not None and (eq_ref.costo_compra_usd or _Dec("0")) > 0
-                        else (
-                            precio_vig.costo_referencia_usd
-                            if precio_vig and precio_vig.costo_referencia_usd is not None
-                            else _Dec("0")
-                        )
-                    )
-                    primer_costo = (
-                        eq_ref.primer_costo_usd
-                        if eq_ref is not None and (eq_ref.primer_costo_usd or _Dec("0")) > 0
-                        else costo_ref
-                    )
-                    costo_final = (
-                        eq_ref.costo_final_usd
-                        if eq_ref is not None and (eq_ref.costo_final_usd or _Dec("0")) > 0
-                        else costo_ref
-                    )
-                    precio_promo = (
-                        eq_ref.precio_promo_usd
-                        if eq_ref is not None and (eq_ref.precio_promo_usd or _Dec("0")) > 0
-                        else (precio_vig.precio_promo_usd if precio_vig else _Dec("0"))
-                    )
+                )
+                primer_costo = (
+                    eq_ref.primer_costo_usd
+                    if eq_ref is not None and (eq_ref.primer_costo_usd or _Dec("0")) > 0
+                    else costo_ref
+                )
+                costo_final = (
+                    eq_ref.costo_final_usd
+                    if eq_ref is not None and (eq_ref.costo_final_usd or _Dec("0")) > 0
+                    else costo_ref
+                )
+                precio_promo = (
+                    eq_ref.precio_promo_usd
+                    if eq_ref is not None and (eq_ref.precio_promo_usd or _Dec("0")) > 0
+                    else (precio_vig.precio_promo_usd if precio_vig else _Dec("0"))
+                )
+                modelo_ok = eq_ref.modelo if eq_ref and eq_ref.modelo else art_ipad.descripcion
+                config_ok = eq_ref.configuracion if eq_ref and eq_ref.configuracion else "5th Gen 32GB"
+                cat_ok = eq_ref.categoria if eq_ref and eq_ref.categoria else (art_ipad.categoria or "Tablet")
+
+                ya_existe = (
+                    bd.query(_Eq)
+                    .filter(_func.upper(_Eq.serial) == serial_obj)
+                    .first()
+                )
+                if ya_existe is None:
                     nuevo_ipad = _Eq(
                         serial=serial_obj,
                         articulo_id=art_ipad.id,
-                        modelo=eq_ref.modelo if eq_ref and eq_ref.modelo else art_ipad.descripcion,
-                        configuracion=eq_ref.configuracion if eq_ref else "",
-                        categoria=eq_ref.categoria if eq_ref and eq_ref.categoria else (art_ipad.categoria or "Tablet"),
+                        modelo=modelo_ok,
+                        configuracion=config_ok,
+                        categoria=cat_ok,
                         ubicacion_id=suc_central.id,
                         estado=_EstEq.LISTO.value,
                         costo_compra_usd=costo_ref,
@@ -601,7 +621,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         costo_final_usd=costo_final,
                         precio_promo_usd=precio_promo,
                         fecha_recepcion=_date.today(),
-                        nota="Ingreso directo en Tekio Central (iPad 5th solicitado por Dirección)",
+                        nota="Ingreso directo en Tekio Central (iPad 5th Gen 32GB solicitado por Dirección)",
                     )
                     bd.add(nuevo_ipad)
                     bd.flush()
@@ -614,9 +634,29 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                             cantidad=1,
                             costo_unitario_usd=costo_final,
                             documento_ref=f"ING-{serial_obj}",
-                            motivo="Ingreso directo iPad 5th en Tekio Central",
+                            motivo="Ingreso directo iPad 5th Gen 32GB en Tekio Central",
                         )
                     )
+                elif ya_existe.articulo_id != art_ipad.id or _es_accesorio_texto(ya_existe.modelo):
+                    ya_existe.articulo_id = art_ipad.id
+                    ya_existe.modelo = modelo_ok
+                    ya_existe.configuracion = config_ok
+                    ya_existe.categoria = cat_ok
+                    ya_existe.ubicacion_id = suc_central.id
+                    ya_existe.costo_compra_usd = costo_ref
+                    ya_existe.primer_costo_usd = primer_costo
+                    ya_existe.costo_final_usd = costo_final
+                    ya_existe.precio_promo_usd = precio_promo
+                    ya_existe.nota = "Ingreso directo en Tekio Central (iPad 5th Gen 32GB solicitado por Dirección)"
+                    mov_ing = (
+                        bd.query(_MovInv)
+                        .filter(_MovInv.equipo_id == ya_existe.id, _MovInv.documento_ref == f"ING-{serial_obj}")
+                        .first()
+                    )
+                    if mov_ing is not None:
+                        mov_ing.articulo_id = art_ipad.id
+                        mov_ing.costo_unitario_usd = costo_final
+                        mov_ing.motivo = "Ingreso directo iPad 5th Gen 32GB en Tekio Central"
         except Exception:
             bd.rollback()
 
