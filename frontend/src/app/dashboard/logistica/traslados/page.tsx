@@ -23,7 +23,12 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
-import type { EquipoInventario, TrasladoResumen } from "@/tipos/logistica";
+import type {
+  EquipoInventario,
+  KardexRespuesta,
+  SaldoComponente,
+  TrasladoResumen,
+} from "@/tipos/logistica";
 
 export default function PaginaTraslados() {
   const { usuario } = usarSesion();
@@ -39,17 +44,25 @@ export default function PaginaTraslados() {
   const [equiposDisponibles, setEquiposDisponibles] = useState<
     EquipoInventario[]
   >([]);
+  const [componentesDisponibles, setComponentesDisponibles] = useState<
+    SaldoComponente[]
+  >([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
 
   // Modal nuevo traslado
   const [modalCrear, setModalCrear] = useState(false);
+  const [tabModal, setTabModal] = useState<"equipos" | "componentes">("equipos");
+  const [busquedaModal, setBusquedaModal] = useState("");
   const [origenId, setOrigenId] = useState("");
   const [destinoId, setDestinoId] = useState("");
   const [equiposSeleccionados, setEquiposSeleccionados] = useState<number[]>(
     []
   );
+  const [componentesCantidades, setComponentesCantidades] = useState<
+    Record<number, number>
+  >({});
   const [nota, setNota] = useState("");
   const [procesando, setProcesando] = useState(false);
 
@@ -87,34 +100,80 @@ export default function PaginaTraslados() {
   useEffect(() => {
     if (!origenId) {
       setEquiposDisponibles([]);
+      setComponentesDisponibles([]);
       return;
     }
-    const cargarEquipos = async () => {
+    const cargarDisponibles = async () => {
       try {
-        const lista = await solicitarApi<EquipoInventario[]>(
-          `/api/logistica/inventario/equipos?sucursal_id=${origenId}`
-        );
+        const [listaEq, respKardex] = await Promise.all([
+          solicitarApi<EquipoInventario[]>(
+            `/api/logistica/inventario/equipos?sucursal_id=${origenId}`
+          ),
+          solicitarApi<KardexRespuesta>(
+            `/api/logistica/inventario/kardex?sucursal_id=${origenId}`
+          ),
+        ]);
         setEquiposDisponibles(
-          lista.filter(
+          listaEq.filter(
             (e) =>
               e.estado !== "EN_TRANSITO" &&
               e.estado !== "VENDIDO" &&
               e.estado !== "CEMENTERIO"
           )
         );
+        setComponentesDisponibles(
+          (respKardex.saldos || []).filter((s) => s.stock_actual > 0)
+        );
       } catch {
         setEquiposDisponibles([]);
+        setComponentesDisponibles([]);
       }
     };
-    void cargarEquipos();
+    void cargarDisponibles();
   }, [origenId]);
+
+  const componentesSeleccionadosLista = useMemo(
+    () =>
+      Object.entries(componentesCantidades)
+        .filter(([, cant]) => Number(cant) > 0)
+        .map(([artId, cant]) => ({
+          articulo_id: Number(artId),
+          cantidad: Number(cant),
+        })),
+    [componentesCantidades]
+  );
+
+  const equiposModalFiltrados = useMemo(() => {
+    const q = busquedaModal.trim().toLowerCase();
+    if (!q) return equiposDisponibles;
+    return equiposDisponibles.filter((eq) =>
+      `${eq.serial} ${eq.modelo} ${eq.configuracion || ""} ${eq.estado}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [equiposDisponibles, busquedaModal]);
+
+  const componentesModalFiltrados = useMemo(() => {
+    const q = busquedaModal.trim().toLowerCase();
+    if (!q) return componentesDisponibles;
+    return componentesDisponibles.filter((c) =>
+      `${c.sku} ${c.descripcion} ${c.tipo || ""} ${c.categoria || ""}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [componentesDisponibles, busquedaModal]);
 
   const manejarCrearTraslado = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     setExito(null);
-    if (equiposSeleccionados.length === 0) {
-      setError("Selecciona al menos un equipo para trasladar.");
+    if (
+      equiposSeleccionados.length === 0 &&
+      componentesSeleccionadosLista.length === 0
+    ) {
+      setError(
+        "Selecciona al menos un equipo, componente o accesorio para trasladar."
+      );
       return;
     }
 
@@ -128,6 +187,7 @@ export default function PaginaTraslados() {
             origen_id: Number(origenId),
             destino_id: Number(destinoId),
             equipos_ids: equiposSeleccionados,
+            componentes: componentesSeleccionadosLista,
             nota: nota.trim(),
           }),
         }
@@ -135,6 +195,8 @@ export default function PaginaTraslados() {
       setUltimoTrasladoWa(formatearWhatsAppTraslado(creado));
       setModalCrear(false);
       setEquiposSeleccionados([]);
+      setComponentesCantidades({});
+      setBusquedaModal("");
       setNota("");
       setExito(
         `Traslado ${creado.numero_traslado} enviado en estado EN_TRANSITO.`
@@ -371,10 +433,31 @@ export default function PaginaTraslados() {
                     <td className="px-4 py-3 font-semibold">
                       {t.origen} → {t.destino}
                     </td>
-                    <td className="px-4 py-3 text-xs font-mono">
-                      {t.detalles
-                        .map((d) => d.serial || `${d.sku} (x${d.cantidad})`)
-                        .join(", ")}
+                    <td className="px-4 py-3 text-xs">
+                      <div className="space-y-0.5">
+                        {t.detalles.map((d) => (
+                          <div key={d.id} className="font-mono">
+                            {d.serial ? (
+                              <span>
+                                <strong>{d.serial}</strong>{" "}
+                                <span className="font-sans text-slate-500">
+                                  {d.modelo || ""}
+                                </span>
+                              </span>
+                            ) : (
+                              <span>
+                                <strong>{d.sku}</strong>{" "}
+                                <span className="font-sans text-slate-600">
+                                  {d.descripcion ? `· ${d.descripcion}` : ""}
+                                </span>{" "}
+                                <span className="font-bold text-[#E85A28]">
+                                  (x{d.cantidad})
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -447,9 +530,9 @@ export default function PaginaTraslados() {
       {/* Modal crear traslado */}
       {modalCrear && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-black text-slate-900">
-              Enviar traslado en 2 pasos
+              Enviar traslado en 2 pasos (Equipos, Componentes y Accesorios)
             </h3>
             <form onSubmit={manejarCrearTraslado} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -463,6 +546,7 @@ export default function PaginaTraslados() {
                     onChange={(e) => {
                       setOrigenId(e.target.value);
                       setEquiposSeleccionados([]);
+                      setComponentesCantidades({});
                     }}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
                   >
@@ -498,17 +582,57 @@ export default function PaginaTraslados() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Equipos disponibles en origen ({equiposDisponibles.length})
-                </label>
-                <div className="max-h-44 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1">
-                  {equiposDisponibles.length === 0 ? (
+              {/* Pestañas Equipos vs Componentes y Accesorios */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="inline-flex rounded-xl bg-slate-100 p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setTabModal("equipos")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                      tabModal === "equipos"
+                        ? "bg-[#E85A28] text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Equipos / Laptops ({equiposDisponibles.length})
+                    {equiposSeleccionados.length > 0
+                      ? ` · ${equiposSeleccionados.length} sel.`
+                      : ""}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTabModal("componentes")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                      tabModal === "componentes"
+                        ? "bg-[#E85A28] text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Componentes y Accesorios ({componentesDisponibles.length})
+                    {componentesSeleccionadosLista.length > 0
+                      ? ` · ${componentesSeleccionadosLista.reduce((acc, c) => acc + c.cantidad, 0)} uds.`
+                      : ""}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={busquedaModal}
+                  onChange={(e) => setBusquedaModal(e.target.value)}
+                  placeholder="Filtrar serial, SKU o nombre..."
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs w-56"
+                />
+              </div>
+
+              {tabModal === "equipos" ? (
+                <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1">
+                  {equiposModalFiltrados.length === 0 ? (
                     <p className="text-xs text-slate-500 p-2">
-                      Selecciona una sucursal de origen con equipos disponibles.
+                      {origenId
+                        ? "No hay equipos disponibles que coincidan con el filtro."
+                        : "Selecciona una sucursal de origen para ver el inventario disponible."}
                     </p>
                   ) : (
-                    equiposDisponibles.map((eq) => (
+                    equiposModalFiltrados.map((eq) => (
                       <label
                         key={eq.id}
                         className="flex items-center gap-2 text-xs p-1.5 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -533,7 +657,82 @@ export default function PaginaTraslados() {
                     ))
                   )}
                 </div>
-              </div>
+              ) : (
+                <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                  {componentesModalFiltrados.length === 0 ? (
+                    <p className="text-xs text-slate-500 p-3">
+                      {origenId
+                        ? "No hay componentes ni accesorios con stock disponible en esta sucursal."
+                        : "Selecciona una sucursal de origen para ver componentes y accesorios disponibles."}
+                    </p>
+                  ) : (
+                    componentesModalFiltrados.map((comp) => {
+                      const cantActual = componentesCantidades[comp.articulo_id] ?? 0;
+                      return (
+                        <div
+                          key={`${comp.articulo_id}-${comp.sucursal_id}`}
+                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-slate-50"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono font-bold text-slate-900">
+                                {comp.sku}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold text-slate-600">
+                                {comp.tipo || "COMPONENTE"}
+                              </span>
+                            </div>
+                            <p className="text-slate-600 truncate">
+                              {comp.descripcion}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg">
+                              Disp: {comp.stock_actual}
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={comp.stock_actual}
+                              value={cantActual}
+                              onChange={(e) => {
+                                const val = Math.max(
+                                  0,
+                                  Math.min(
+                                    comp.stock_actual,
+                                    Math.floor(Number(e.target.value) || 0)
+                                  )
+                                );
+                                setComponentesCantidades((prev) => ({
+                                  ...prev,
+                                  [comp.articulo_id]: val,
+                                }));
+                              }}
+                              className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-center font-bold tabular-nums"
+                              aria-label={`Cantidad a trasladar de ${comp.descripcion}`}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {(equiposSeleccionados.length > 0 ||
+                componentesSeleccionadosLista.length > 0) && (
+                <div className="rounded-xl bg-orange-50 border border-orange-200 px-3 py-2 text-xs font-semibold text-orange-900">
+                  Resumen a trasladar: <strong>{equiposSeleccionados.length}</strong>{" "}
+                  equipo(s) y{" "}
+                  <strong>
+                    {componentesSeleccionadosLista.reduce(
+                      (acc, c) => acc + c.cantidad,
+                      0
+                    )}
+                  </strong>{" "}
+                  unidad(es) de componentes/accesorios.
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -543,6 +742,7 @@ export default function PaginaTraslados() {
                   type="text"
                   value={nota}
                   onChange={(e) => setNota(e.target.value)}
+                  placeholder="Ej. Reposición de cargadores, SSD y laptops..."
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
               </div>
