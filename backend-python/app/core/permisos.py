@@ -4,7 +4,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 
 from app.modelos import RolUsuario, Usuario
 from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, puede_ver_costos
@@ -141,15 +141,88 @@ def require_roles(*roles_permitidos: str, mensaje: str | None = None) -> Callabl
     return _validador
 
 
-def require_permiso(permiso: Permiso, mensaje: str | None = None) -> Callable[[Usuario], Usuario]:
-    """Dependencia reutilizable de FastAPI basada en la matriz centralizada de permisos."""
+MAPA_PERMISO_A_CLAVES: dict[Permiso, tuple[tuple[str, str], ...]] = {
+    Permiso.EMITIR_VENTA: (("ventas_pos", "editar"),),
+    Permiso.ANULAR_VENTA: (("anular_operaciones", "ver"),),
+    Permiso.CREAR_COTIZACION: (("cotizaciones", "editar"),),
+    Permiso.GESTIONAR_CLIENTES: (("clientes", "editar"), ("ventas_pos", "editar")),
+    Permiso.GESTIONAR_CAMBIO_GARANTIA: (("garantias", "editar"),),
+    Permiso.AUTORIZAR_REEMBOLSO: (("anular_operaciones", "ver"),),
+    Permiso.VER_COSTOS: (("ver_costos_margenes", "ver"),),
+    Permiso.GESTIONAR_CATALOGO: (("catalogo_precios", "editar"), ("editar_precios", "ver")),
+    Permiso.GESTIONAR_COMPRAS: (
+        ("compras_logistica", "editar"),
+        ("guias_casillero", "editar"),
+        ("recepcion_serial", "editar"),
+        ("inventario_equipos", "editar"),
+    ),
+    Permiso.GESTIONAR_PROVEEDORES: (("compras_logistica", "editar"), ("gastos", "editar")),
+    Permiso.REGISTRAR_TRASLADO: (("traslados", "editar"),),
+    Permiso.CONFIRMAR_TRASLADO: (("traslados", "editar"), ("traslados", "ver")),
+    Permiso.VER_FINANZAS_GLOBALES: (
+        ("panel_direccion", "ver"),
+        ("tesoreria", "ver"),
+        ("gastos", "ver"),
+        ("cashea", "ver"),
+        ("conciliacion_bancaria", "ver"),
+        ("estados_financieros", "ver"),
+        ("prestamos", "ver"),
+        ("reparto_utilidades", "ver"),
+        ("activos_fijos", "ver"),
+        ("apertura_saldos", "ver"),
+        ("gestion_fiscal", "ver"),
+        ("gestion_laboral", "ver"),
+        ("gestion_contable", "ver"),
+        ("auditoria", "ver"),
+    ),
+    Permiso.VER_COMISIONES: (("comisiones", "ver"), ("panel_lider", "ver")),
+    Permiso.LIQUIDAR_COMISIONES: (("comisiones", "editar"), ("gestion_laboral", "editar")),
+    Permiso.CIERRE_CAJA: (("cierre_diario", "ver"),),
+    Permiso.CONFIRMAR_RECARGO_DIARIO: (("tasas_diarias", "ver"), ("ventas_pos", "ver")),
+    Permiso.EDITAR_TASAS_MANUAL: (("tasas_diarias", "editar"), ("editar_precios", "ver")),
+    Permiso.GESTIONAR_USUARIOS: (("usuarios_permisos", "editar"),),
+}
+
+
+def require_permiso(permiso: Permiso, mensaje: str | None = None) -> Callable[[Request, Usuario], Usuario]:
+    """Dependencia reutilizable de FastAPI basada en permisos personalizados (si existen) o matriz de rol."""
     roles_permitidos = MATRIZ_PERMISOS.get(permiso, frozenset())
     detalle = mensaje or MENSAJES_PERMISO.get(
         permiso,
         "No tienes permisos suficientes para realizar esta operación.",
     )
 
-    def _validador(usuario_actual: Usuario = Depends(obtener_usuario_actual)) -> Usuario:
+    def _validador(
+        request: Request,
+        usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    ) -> Usuario:
+        if usuario_actual.rol == RolUsuario.DIRECCION.value:
+            return usuario_actual
+
+        from app.utils.permisos import (
+            parsear_permisos_personalizados,
+            usuario_autorizado_por_permisos,
+            usuario_tiene_permiso,
+        )
+
+        if parsear_permisos_personalizados(getattr(usuario_actual, "permisos_personalizados", None)) is not None:
+            aut_ruta = usuario_autorizado_por_permisos(
+                usuario_actual,
+                request.url.path,
+                request.method,
+            )
+            if aut_ruta is True:
+                return usuario_actual
+            if aut_ruta is False:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detalle)
+
+            claves = MAPA_PERMISO_A_CLAVES.get(permiso, ())
+            if claves and any(
+                usuario_tiene_permiso(usuario_actual, c, modo=m) for c, m in claves
+            ):
+                return usuario_actual
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detalle)
+
         if usuario_actual.rol not in roles_permitidos:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detalle)
         return usuario_actual

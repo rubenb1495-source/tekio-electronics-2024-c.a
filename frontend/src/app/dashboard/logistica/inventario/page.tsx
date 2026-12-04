@@ -12,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
 import {
@@ -54,9 +55,15 @@ const ESTADOS_EDITABLES: EstadoEquipo[] = [
 
 export default function PaginaInventario() {
   const { usuario } = usarSesion();
-  const verCostos = usuario ? puedeVerCostos(usuario.rol) : false;
+  const permisos = usePermisos();
+  const verCostos = permisos.puedeVerCostos;
   const esDireccion = usuario?.rol === "DIRECCION";
-  const puedeSolicitarAjuste = usuario ? usuario.rol !== "ASESORA" : false;
+  const puedeEditarInventario = puedeEditarModulo(
+    usuario?.permisos_efectivos,
+    "inventario_equipos",
+    usuario ? usuario.rol !== "ASESORA" : false
+  );
+  const puedeSolicitarAjuste = puedeEditarInventario;
 
   const [pestana, setPestana] = useState<
     "equipos" | "kardex" | "trazabilidad" | "ajustes"
@@ -514,7 +521,7 @@ export default function PaginaInventario() {
                         </td>
                         <td className="px-4 py-3">{eq.ubicacion}</td>
                         <td className="px-4 py-3">
-                          {eq.estado === "VENDIDO" || usuario?.rol === "ASESORA" ? (
+                          {eq.estado === "VENDIDO" || !puedeEditarInventario ? (
                             <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-800">
                               {eq.estado}
                             </span>
