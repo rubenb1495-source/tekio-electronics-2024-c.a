@@ -503,6 +503,123 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 bd, deseado=None, correo=u.correo, nombre=u.nombre, excluir_id=u.id
             )
             bd.flush()
+
+        # Alta idempotente solicitada por Dirección: iPad 5th serial DMPVNAMJHLF9 en Tekio Central
+        try:
+            from datetime import date as _date
+            from decimal import Decimal as _Dec
+            from sqlalchemy import func as _func, or_ as _or
+            from sqlalchemy.orm import joinedload as _joinedload
+            from app.modelos import CatalogoArticulo as _CatArt, Sucursal as _Suc
+            from app.modelos_logistica import (
+                Equipo as _Eq,
+                EstadoEquipo as _EstEq,
+                MovimientoInventario as _MovInv,
+                TipoMovimientoInventario as _TipoMov,
+            )
+
+            serial_obj = "DMPVNAMJHLF9"
+            ya_existe = (
+                bd.query(_Eq)
+                .filter(_func.upper(_Eq.serial) == serial_obj)
+                .first()
+            )
+            if ya_existe is None:
+                suc_central = (
+                    bd.query(_Suc)
+                    .filter(_Suc.nombre.ilike("%central%"))
+                    .order_by(_Suc.id.asc())
+                    .first()
+                )
+                art_ipad = (
+                    bd.query(_CatArt)
+                    .options(_joinedload(_CatArt.precios))
+                    .filter(
+                        _or(
+                            _CatArt.descripcion.ilike("%ipad%5%"),
+                            _CatArt.sku.ilike("%ipad%5%"),
+                        )
+                    )
+                    .order_by(_CatArt.id.asc())
+                    .first()
+                )
+                if art_ipad is None:
+                    art_ipad = (
+                        bd.query(_CatArt)
+                        .options(_joinedload(_CatArt.precios))
+                        .filter(
+                            _or(
+                                _CatArt.descripcion.ilike("%ipad%"),
+                                _CatArt.sku.ilike("%ipad%"),
+                            )
+                        )
+                        .order_by(_CatArt.id.asc())
+                        .first()
+                    )
+                if suc_central is not None and art_ipad is not None:
+                    eq_ref = (
+                        bd.query(_Eq)
+                        .filter(_Eq.articulo_id == art_ipad.id)
+                        .order_by(_Eq.id.desc())
+                        .first()
+                    )
+                    precio_vig = art_ipad.precios[0] if art_ipad.precios else None
+                    costo_ref = (
+                        eq_ref.costo_compra_usd
+                        if eq_ref is not None and (eq_ref.costo_compra_usd or _Dec("0")) > 0
+                        else (
+                            precio_vig.costo_referencia_usd
+                            if precio_vig and precio_vig.costo_referencia_usd is not None
+                            else _Dec("0")
+                        )
+                    )
+                    primer_costo = (
+                        eq_ref.primer_costo_usd
+                        if eq_ref is not None and (eq_ref.primer_costo_usd or _Dec("0")) > 0
+                        else costo_ref
+                    )
+                    costo_final = (
+                        eq_ref.costo_final_usd
+                        if eq_ref is not None and (eq_ref.costo_final_usd or _Dec("0")) > 0
+                        else costo_ref
+                    )
+                    precio_promo = (
+                        eq_ref.precio_promo_usd
+                        if eq_ref is not None and (eq_ref.precio_promo_usd or _Dec("0")) > 0
+                        else (precio_vig.precio_promo_usd if precio_vig else _Dec("0"))
+                    )
+                    nuevo_ipad = _Eq(
+                        serial=serial_obj,
+                        articulo_id=art_ipad.id,
+                        modelo=eq_ref.modelo if eq_ref and eq_ref.modelo else art_ipad.descripcion,
+                        configuracion=eq_ref.configuracion if eq_ref else "",
+                        categoria=eq_ref.categoria if eq_ref and eq_ref.categoria else (art_ipad.categoria or "Tablet"),
+                        ubicacion_id=suc_central.id,
+                        estado=_EstEq.LISTO.value,
+                        costo_compra_usd=costo_ref,
+                        primer_costo_usd=primer_costo,
+                        costo_final_usd=costo_final,
+                        precio_promo_usd=precio_promo,
+                        fecha_recepcion=_date.today(),
+                        nota="Ingreso directo en Tekio Central (iPad 5th solicitado por Dirección)",
+                    )
+                    bd.add(nuevo_ipad)
+                    bd.flush()
+                    bd.add(
+                        _MovInv(
+                            tipo=_TipoMov.AJUSTE_POSITIVO.value,
+                            articulo_id=art_ipad.id,
+                            equipo_id=nuevo_ipad.id,
+                            sucursal_id=suc_central.id,
+                            cantidad=1,
+                            costo_unitario_usd=costo_final,
+                            documento_ref=f"ING-{serial_obj}",
+                            motivo="Ingreso directo iPad 5th en Tekio Central",
+                        )
+                    )
+        except Exception:
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
