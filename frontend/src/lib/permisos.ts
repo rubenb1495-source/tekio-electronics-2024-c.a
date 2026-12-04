@@ -161,6 +161,7 @@ const RUTAS_A_PERMISO: ReadonlyArray<{ prefijo: string; clave: string }> = [
   { prefijo: "/dashboard/logistica/traslados", clave: "traslados" },
   { prefijo: "/dashboard/logistica/inventario", clave: "inventario_equipos" },
   { prefijo: "/dashboard/logistica/trazabilidad", clave: "trazabilidad_serial" },
+  { prefijo: "/dashboard/logistica/auditoria-inventario", clave: "auditoria_inventario" },
 
   // Taller y Servicio Técnico
   { prefijo: "/dashboard/taller/recepcion", clave: "taller_recepcion" },

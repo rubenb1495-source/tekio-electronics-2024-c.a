@@ -230,6 +230,15 @@ export default function DisenoDashboard({
           icono: <ScanBarcode className="w-4 h-4 shrink-0 text-[#E85A28]" />,
           visible: tieneMod("trazabilidad_serial", true),
         },
+        {
+          href: "/dashboard/logistica/auditoria-inventario",
+          etiqueta: "Auditoría Semanal y 80/20",
+          icono: <CheckSquare className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: tieneMod(
+            "auditoria_inventario",
+            esLogistica || usuario.rol === "ENCARGADO" || usuario.rol === "LIDER" || usuario.rol === "LIDER_VENTAS"
+          ),
+        },
       ],
     },
     {

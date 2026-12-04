@@ -20,7 +20,7 @@ from app import modelos_lider as _modelos_lider  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -475,6 +475,53 @@ def asegurar_columnas_compatibles() -> None:
                 """
             )
         )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS auditorias_inventario (
+                    id {tipo_pk},
+                    codigo VARCHAR(40) NOT NULL UNIQUE,
+                    sucursal_id INTEGER NULL REFERENCES sucursales(id),
+                    fecha_inicio_periodo DATE NOT NULL,
+                    fecha_corte DATE NOT NULL,
+                    conteo_ciego BOOLEAN NOT NULL DEFAULT TRUE,
+                    estado VARCHAR(20) NOT NULL DEFAULT 'ABIERTA',
+                    observaciones TEXT NOT NULL DEFAULT '',
+                    creado_por_id INTEGER NOT NULL REFERENCES usuarios(id),
+                    cerrado_por_id INTEGER NULL REFERENCES usuarios(id),
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    cerrado_en {tipo_ts} NULL
+                )
+                """
+            )
+        )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS auditorias_inventario_detalle (
+                    id {tipo_pk},
+                    auditoria_id INTEGER NOT NULL REFERENCES auditorias_inventario(id) ON DELETE CASCADE,
+                    tipo_item VARCHAR(20) NOT NULL,
+                    sucursal_id INTEGER NULL REFERENCES sucursales(id),
+                    equipo_id INTEGER NULL REFERENCES equipos(id),
+                    articulo_id INTEGER NULL REFERENCES catalogo_articulos(id),
+                    serial VARCHAR(100) NOT NULL DEFAULT '',
+                    sku VARCHAR(80) NOT NULL DEFAULT '',
+                    descripcion VARCHAR(255) NOT NULL DEFAULT '',
+                    categoria VARCHAR(100) NOT NULL DEFAULT '',
+                    estado_equipo VARCHAR(30) NOT NULL DEFAULT '',
+                    cantidad_teorica INTEGER NOT NULL DEFAULT 0,
+                    cantidad_contada INTEGER NULL,
+                    diferencia INTEGER NOT NULL DEFAULT 0,
+                    estado_verificacion VARCHAR(25) NOT NULL DEFAULT 'PENDIENTE',
+                    costo_unitario_usd NUMERIC(12, 2) NOT NULL DEFAULT 0,
+                    precio_venta_usd NUMERIC(12, 2) NOT NULL DEFAULT 0,
+                    observacion TEXT NOT NULL DEFAULT '',
+                    verificado_en {tipo_ts} NULL
+                )
+                """
+            )
+        )
 
 
 @asynccontextmanager
@@ -776,6 +823,7 @@ app.include_router(tasas.enrutador)
 app.include_router(catalogo.enrutador)
 app.include_router(logistica.enrutador)
 app.include_router(logistica.enrutador_inventario)
+app.include_router(auditoria_inventario.enrutador)
 app.include_router(recepcion_compras.enrutador)
 app.include_router(taller.enrutador)
 app.include_router(lider_ventas.enrutador)
