@@ -1703,7 +1703,7 @@ def descargar_planilla_traslado_pdf(
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import cm
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-    from app.utils.pdf_branding import dibujar_marca_de_agua
+    from app.utils.pdf_branding import construir_encabezado_corporativo, dibujar_marca_de_agua
 
     traslado = (
         bd.query(Traslado)
@@ -1745,11 +1745,12 @@ def descargar_planilla_traslado_pdf(
     st_tit = ParagraphStyle("TrTit", parent=base["Heading1"], fontName="Helvetica-Bold", fontSize=14, textColor=colors.HexColor("#191818"), spaceAfter=8)
 
     elementos: list[Any] = [
-        Paragraph("TEKIO ELECTRONICS 2024, C.A. · RIF J-50637518-4", st_sub),
-        Paragraph(f"PLANILLA DE TRASLADO DE INVENTARIO · {traslado.numero_traslado}", st_tit),
-        Paragraph(
-            f"Fecha/Hora (America/Caracas): {fecha_caracas} · Estado: <b>{traslado.estado}</b>",
-            st_sub,
+        *construir_encabezado_corporativo(
+            f"NOTA DE DESPACHO · TRASLADO {traslado.numero_traslado}",
+            subtitulo=f"Fecha/Hora (America/Caracas): {fecha_caracas} · Estado: {traslado.estado}",
+            sede=origen_nom,
+            tipo_documento="LOGISTICA",
+            ancho_util=17.8 * cm,
         ),
         Paragraph(
             f"Sucursal Origen: <b>{origen_nom}</b> → Sucursal Destino: <b>{destino_nom}</b> · Despachado por: <b>{enviado_nom}</b>",
@@ -1803,7 +1804,15 @@ def descargar_planilla_traslado_pdf(
         )
     )
     elementos.append(tabla)
-    elementos.append(Spacer(1, 1.0 * cm))
+    total_unidades = sum(int(d.cantidad or 1) for d in (traslado.detalles or []))
+    elementos.append(Spacer(1, 0.25 * cm))
+    elementos.append(
+        Paragraph(
+            f"<b>Total ítems:</b> {len(traslado.detalles or [])} · <b>Total unidades despachadas:</b> {total_unidades}",
+            st_sub,
+        )
+    )
+    elementos.append(Spacer(1, 0.8 * cm))
 
     firmas = Table(
         [
