@@ -8,6 +8,7 @@ import {
   Copy,
   Plus,
   Printer,
+  Search,
   Truck,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
@@ -40,6 +41,7 @@ export default function PaginaTraslados() {
   const [busqueda, setBusqueda] = useState("");
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
   const [ultimoTrasladoWa, setUltimoTrasladoWa] = useState<string | null>(null);
+  const [ultimoTrasladoId, setUltimoTrasladoId] = useState<number | null>(null);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [equiposDisponibles, setEquiposDisponibles] = useState<
     EquipoInventario[]
@@ -193,6 +195,7 @@ export default function PaginaTraslados() {
         }
       );
       setUltimoTrasladoWa(formatearWhatsAppTraslado(creado));
+      setUltimoTrasladoId(creado.id);
       setModalCrear(false);
       setEquiposSeleccionados([]);
       setComponentesCantidades({});
@@ -364,19 +367,35 @@ export default function PaginaTraslados() {
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{exito}</span>
           </div>
-          {ultimoTrasladoWa && (
-            <button
-              type="button"
-              onClick={() => {
-                void copiarTextoPortapapeles(ultimoTrasladoWa);
-                setExito("Reporte del traslado copiado para WhatsApp.");
-              }}
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              Copiar traslado para WhatsApp
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {ultimoTrasladoId && (
+              <button
+                type="button"
+                onClick={() =>
+                  void abrirPdfEnPestanaApi(
+                    `/api/logistica/traslados/${ultimoTrasladoId}/pdf`
+                  )
+                }
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#191818] text-white text-xs font-bold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Nota de Despacho PDF
+              </button>
+            )}
+            {ultimoTrasladoWa && (
+              <button
+                type="button"
+                onClick={() => {
+                  void copiarTextoPortapapeles(ultimoTrasladoWa);
+                  setExito("Reporte del traslado copiado para WhatsApp.");
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copiar traslado para WhatsApp
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -483,7 +502,7 @@ export default function PaginaTraslados() {
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#191818] text-white text-xs font-bold cursor-pointer"
                       >
                         <Printer className="w-3.5 h-3.5" />
-                        Planilla PDF
+                        Nota de Despacho PDF
                       </button>
                       <button
                         type="button"
@@ -582,8 +601,8 @@ export default function PaginaTraslados() {
                 </div>
               </div>
 
-              {/* Pestañas Equipos vs Componentes y Accesorios */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {/* Pestañas Equipos vs Componentes y Accesorios + Buscador */}
+              <div className="space-y-2 pt-1">
                 <div className="inline-flex rounded-xl bg-slate-100 p-1 gap-1">
                   <button
                     type="button"
@@ -614,13 +633,16 @@ export default function PaginaTraslados() {
                       : ""}
                   </button>
                 </div>
-                <input
-                  type="text"
-                  value={busquedaModal}
-                  onChange={(e) => setBusquedaModal(e.target.value)}
-                  placeholder="Filtrar serial, SKU o nombre..."
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs w-56"
-                />
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={busquedaModal}
+                    onChange={(e) => setBusquedaModal(e.target.value)}
+                    placeholder="Buscar por serial, modelo, SKU, componente o accesorio..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-[#E85A28]"
+                  />
+                </div>
               </div>
 
               {tabModal === "equipos" ? (

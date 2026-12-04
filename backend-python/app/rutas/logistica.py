@@ -1545,10 +1545,49 @@ def crear_traslado(
         )
 
     bd.commit()
+    traslado_completo = (
+        bd.query(Traslado)
+        .options(
+            joinedload(Traslado.origen),
+            joinedload(Traslado.destino),
+            joinedload(Traslado.enviado_por),
+            joinedload(Traslado.recibido_por),
+            joinedload(Traslado.detalles).joinedload(TrasladoDetalle.equipo),
+            joinedload(Traslado.detalles).joinedload(TrasladoDetalle.articulo),
+        )
+        .filter(Traslado.id == traslado.id)
+        .first()
+    )
+    t_out = traslado_completo or traslado
     return {
-        "id": traslado.id,
-        "numero_traslado": traslado.numero_traslado,
-        "estado": traslado.estado,
+        "id": t_out.id,
+        "numero_traslado": t_out.numero_traslado,
+        "origen_id": t_out.origen_id,
+        "origen": t_out.origen.nombre if t_out.origen else origen.nombre,
+        "destino_id": t_out.destino_id,
+        "destino": t_out.destino.nombre if t_out.destino else destino.nombre,
+        "estado": t_out.estado,
+        "enviado_por": t_out.enviado_por.nombre if t_out.enviado_por else usuario_actual.nombre,
+        "recibido_por": t_out.recibido_por.nombre if t_out.recibido_por else None,
+        "fecha_envio": t_out.fecha_envio.isoformat() if t_out.fecha_envio else datetime.now(timezone.utc).isoformat(),
+        "fecha_recepcion": t_out.fecha_recepcion.isoformat() if t_out.fecha_recepcion else None,
+        "nota": t_out.nota,
+        "nota_recepcion": t_out.nota_recepcion,
+        "motivo_anulacion": t_out.motivo_anulacion,
+        "detalles": [
+            {
+                "id": d.id,
+                "equipo_id": d.equipo_id,
+                "serial": d.equipo.serial if d.equipo else None,
+                "modelo": d.equipo.modelo if d.equipo else None,
+                "articulo_id": d.articulo_id,
+                "sku": d.articulo.sku if d.articulo else None,
+                "descripcion": d.articulo.descripcion if d.articulo else None,
+                "tipo_articulo": d.articulo.tipo if d.articulo else None,
+                "cantidad": d.cantidad,
+            }
+            for d in (t_out.detalles or [])
+        ],
         "equipos_en_transito": len(equipos),
         "componentes_en_transito": sum(c.cantidad for c in datos.componentes),
     }

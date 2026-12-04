@@ -150,8 +150,16 @@ def test_ver_editar_y_trasladar_componentes_y_accesorios(tmp_path):
             },
         )
         assert r_trs.status_code == 201, r_trs.text
-        trs_id = r_trs.json()["id"]
-        assert r_trs.json()["componentes_en_transito"] == 4
+        trs_json = r_trs.json()
+        trs_id = trs_json["id"]
+        assert trs_json["componentes_en_transito"] == 4
+        assert isinstance(trs_json["detalles"], list) and len(trs_json["detalles"]) == 1
+        assert trs_json["detalles"][0]["descripcion"] == "Cargador USB-C 65W Original"
+
+        # Verificar Nota de Despacho PDF
+        r_pdf = cliente.get(f"/api/logistica/traslados/{trs_id}/pdf", headers=h_edit)
+        assert r_pdf.status_code == 200
+        assert r_pdf.headers["content-type"].startswith("application/pdf")
 
         # Verificar que listar traslados incluye descripción y tipo_articulo
         r_list = cliente.get("/api/logistica/traslados", headers=h_edit)

@@ -275,12 +275,13 @@ export function formatearWhatsAppTraslado(traslado: TrasladoResumen): string {
     "📦 *Detalle trasladado:*",
   ];
 
-  for (const d of traslado.detalles) {
+  for (const d of traslado.detalles ?? []) {
     if (d.serial) {
       lineas.push(`• 💻 ${d.modelo || "Equipo"} — Serial: \`${d.serial}\``);
     } else {
+      const desc = d.descripcion || d.modelo || "";
       lineas.push(
-        `• 🧩 ${d.cantidad}x ${d.sku || "SKU"}${d.modelo ? ` — ${d.modelo}` : ""}`
+        `• 🧩 ${d.cantidad}x ${d.sku || "SKU"}${desc ? ` — ${desc}` : ""}`
       );
     }
   }
