@@ -916,6 +916,77 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[CORRECCION-NOTAS] ERROR {_exc_notas}", flush=True)
             bd.rollback()
 
+        # Alta idempotente de CxC saldo anterior de noviembre: Danielis Jimenez ($100)
+        try:
+            from datetime import date as _date_cxc
+            from decimal import Decimal as _Dec_cxc
+            from app.modelos import Sucursal as _SucCxc
+            from app.modelos_finanzas import (
+                CuentaPorCobrar as _CxcAlta,
+                EstadoCuentaPorCobrar as _EstCxc,
+                TipoCuentaPorCobrar as _TipoCxc,
+            )
+            from app.modelos_logistica import Tercero as _TerCxc, TipoTercero as _TipoTer
+
+            cli_dj = (
+                bd.query(_TerCxc)
+                .filter(_TerCxc.nombre.ilike("%danielis%jimenez%"))
+                .first()
+            )
+            if cli_dj is None:
+                cli_dj = _TerCxc(
+                    tipo=_TipoTer.CLIENTE.value,
+                    nombre="DANIELIS JIMENEZ",
+                    rif_cedula="",
+                    telefono="",
+                    direccion="",
+                    correo="",
+                )
+                bd.add(cli_dj)
+                bd.flush()
+
+            ya_cxc_dj = (
+                bd.query(_CxcAlta)
+                .filter(
+                    _CxcAlta.cliente_id == cli_dj.id,
+                    _CxcAlta.nro_nota_anterior == "NOV-2026",
+                )
+                .first()
+            )
+            if ya_cxc_dj is None:
+                suc_def = (
+                    bd.query(_SucCxc)
+                    .filter(_SucCxc.nombre.ilike("%central%"))
+                    .first()
+                    or bd.query(_SucCxc).order_by(_SucCxc.id.asc()).first()
+                )
+                nueva_cxc = _CxcAlta(
+                    venta_id=None,
+                    sucursal_id=suc_def.id if suc_def else None,
+                    tipo=_TipoCxc.CLIENTE.value,
+                    cliente_id=cli_dj.id,
+                    nro_nota_anterior="NOV-2026",
+                    fecha_venta_original=_date_cxc(2026, 11, 30),
+                    monto_original_usd=_Dec_cxc("100.00"),
+                    saldo_pendiente_usd=_Dec_cxc("100.00"),
+                    observaciones="Cuenta por cobrar saldo anterior de noviembre",
+                    estado=_EstCxc.PENDIENTE.value,
+                )
+                bd.add(nueva_cxc)
+                bd.flush()
+                print(
+                    f"[CXC-DANIELIS] CREATED cxc_id={nueva_cxc.id} cliente_id={cli_dj.id} suc={suc_def.nombre if suc_def else None} monto=100.00 nota=NOV-2026",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[CXC-DANIELIS] EXISTS cxc_id={ya_cxc_dj.id} saldo={ya_cxc_dj.saldo_pendiente_usd} estado={ya_cxc_dj.estado}",
+                    flush=True,
+                )
+        except Exception as _exc_dj:
+            print(f"[CXC-DANIELIS] ERROR {_exc_dj}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
