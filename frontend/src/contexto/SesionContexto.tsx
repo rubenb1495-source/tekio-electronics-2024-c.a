@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import { guardarToken, obtenerToken, solicitarApi } from "@/servicios/api";
 import type { RespuestaLogin, TasaHoy, Usuario } from "@/tipos/dominio";
 
@@ -62,6 +63,21 @@ export function ProveedorSesion({ children }: { children: React.ReactNode }) {
   const actualizarTasaEnContexto = useCallback((nueva: TasaHoy) => {
     setTasaHoy(nueva);
   }, []);
+
+  const recargarPerfilSilencioso = useCallback(async () => {
+    if (!obtenerToken()) return;
+    try {
+      const perfil = await solicitarApi<Usuario>("/api/auth/perfil");
+      setUsuario(perfil);
+    } catch {
+      // Silencioso en actualización automática de permisos
+    }
+  }, []);
+
+  usarAutoRefresco(recargarPerfilSilencioso, {
+    deshabilitado: !usuario,
+    modulos: ["usuarios", "personal"],
+  });
 
   useEffect(() => {
     const inicializar = async () => {
