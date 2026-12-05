@@ -986,6 +986,221 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[CXC-DANIELIS] ERROR {_exc_dj}", flush=True)
             bd.rollback()
 
+        # Carga idempotente de movimientos faltantes auditados en los 4 chats WhatsApp (01-05 Dic 2026)
+        try:
+            from datetime import date as _d
+            from decimal import Decimal as _D
+            from app.modelos import Usuario as _UAdm
+            from app.modelos_admin_finanzas import GastoOperativo as _GO
+            from app.modelos_finanzas import (
+                CuentaPorCobrar as _CXC,
+                EstadoCuentaPorCobrar as _ECXC,
+                EstadoVerificacionPago as _EVP,
+                Pago as _PG,
+                TipoDocumentoPago as _TDP,
+                TipoMovimientoPago as _TMP,
+            )
+
+            usu_dir = (
+                bd.query(_UAdm)
+                .filter(_UAdm.rol == "DIRECCION", _UAdm.activo.is_(True))
+                .order_by(_UAdm.id.asc())
+                .first()
+            )
+            uid_dir = usu_dir.id if usu_dir else 1
+            creados_sync: list[str] = []
+
+            # A) 3 Cambios de Divisa: Egreso Mercantil (inst=9) -> Ingreso Binance (inst=2)
+            cambios = [
+                (_d(2026, 12, 1), _D("80249.98"), _D("75.00"), _D("1070.00"), "854584", "362638", "Cambio Bs/USDT · Mayerly Anaya"),
+                (_d(2026, 12, 1), _D("104860.00"), _D("98.00"), _D("1070.00"), "784448", "168833", "Cambio Bs/USDT · Arelis"),
+                (_d(2026, 12, 4), _D("65230.80"), _D("60.00"), _D("1087.18"), "994360", "406592", "Cambio Bs/USDT · 04/12/26"),
+            ]
+            for f_op, m_bs, m_usdt, tasa_op, ref_out, ref_in, desc_op in cambios:
+                if not bd.query(_PG).filter(_PG.referencia == ref_out, _PG.anulado.is_(False)).first():
+                    bd.add(
+                        _PG(
+                            venta_id=None,
+                            instrumento_id=9,
+                            fecha=f_op,
+                            tipo_movimiento=_TMP.EGRESO.value,
+                            tipo_documento=_TDP.CAMBIO_DIVISA.value,
+                            monto_moneda_origen=m_bs,
+                            moneda="BS",
+                            tasa_bcv_dia=tasa_op,
+                            tasa_usdt_dia=tasa_op,
+                            usd_nominal=m_usdt,
+                            usd_real=m_usdt,
+                            cubre_promo_usd=_D("0.00"),
+                            referencia=ref_out,
+                            estado_verificacion=_EVP.CONFIRMADO.value,
+                            nota=f"{desc_op} (Egreso Mercantil -> Binance Ref {ref_in})",
+                        )
+                    )
+                    creados_sync.append(f"CAMBIO_OUT:{ref_out}")
+                if not bd.query(_PG).filter(_PG.referencia == ref_in, _PG.anulado.is_(False)).first():
+                    bd.add(
+                        _PG(
+                            venta_id=None,
+                            instrumento_id=2,
+                            fecha=f_op,
+                            tipo_movimiento=_TMP.INGRESO.value,
+                            tipo_documento=_TDP.CAMBIO_DIVISA.value,
+                            monto_moneda_origen=m_usdt,
+                            moneda="USDT",
+                            tasa_bcv_dia=tasa_op,
+                            tasa_usdt_dia=tasa_op,
+                            usd_nominal=m_usdt,
+                            usd_real=m_usdt,
+                            cubre_promo_usd=_D("0.00"),
+                            referencia=ref_in,
+                            estado_verificacion=_EVP.CONFIRMADO.value,
+                            nota=f"{desc_op} (Ingreso Binance desde Mercantil Ref {ref_out})",
+                        )
+                    )
+                    creados_sync.append(f"CAMBIO_IN:{ref_in}")
+
+            # B) Nómina faltante: Caira Romero $50 Binance (01/12/26)
+            ref_caira = "468816015131779072"
+            if not bd.query(_PG).filter(_PG.referencia == ref_caira, _PG.anulado.is_(False)).first():
+                bd.add(
+                    _PG(
+                        venta_id=None,
+                        instrumento_id=2,
+                        fecha=_d(2026, 12, 1),
+                        tipo_movimiento=_TMP.EGRESO.value,
+                        tipo_documento=_TDP.NOMINA.value,
+                        monto_moneda_origen=_D("50.00"),
+                        moneda="USDT",
+                        tasa_bcv_dia=_D("0"),
+                        tasa_usdt_dia=_D("0"),
+                        usd_nominal=_D("50.00"),
+                        usd_real=_D("50.00"),
+                        cubre_promo_usd=_D("0.00"),
+                        referencia=ref_caira,
+                        estado_verificacion=_EVP.CONFIRMADO.value,
+                        nota="Pago quincenal · 2026-11-Q2 · CAIRA ROMERO ($50 Binance + $50 abonados a CxC #3)",
+                    )
+                )
+                creados_sync.append("NOMINA:CAIRA_50")
+
+            # C) 7 Gastos Operativos faltantes (GAS-0004 .. GAS-0010) + su Pago EGRESO
+            gastos_faltantes = [
+                ("GAS-0004", _d(2026, 12, 2), "INSUMOS", 2, "Compra Navidad", "433638240040", "BS", _D("9320.90"), _D("932.09"), _D("10.00"), 9, "2 arbolitos de navidad para decorar Tekio Central"),
+                ("GAS-0005", _d(2026, 12, 2), "ALQUILER", 2, "Angélica Álvarez", "ALQ-V41-DIC26", "USD", _D("120.00"), _D("932.09"), _D("120.00"), 18, "Canon de arrendamiento Dic 2026 Local V-41 (Cash)"),
+                ("GAS-0006", _d(2026, 12, 3), "INSUMOS", 2, "Tienda Corneta", "074810", "BS", _D("9455.00"), _D("934.30"), _D("10.12"), 9, "Compra de cargador para corneta de Tekio Central"),
+                ("GAS-0007", _d(2026, 12, 3), "INSUMOS", 2, "Insumos Tienda", "277716", "BS", _D("6000.00"), _D("1000.00"), _D("6.00"), 9, "Compra de ambientador para tienda"),
+                ("GAS-0008", _d(2026, 12, 4), "TRANSPORTE", 3, "Ridery", "050575", "BS", _D("5631.60"), _D("935.48"), _D("6.02"), 9, "Ridery para trasladar a Caira y Yorgelis a Tekio Centro"),
+                ("GAS-0009", _d(2026, 12, 4), "HONORARIOS", 2, "Anthony Torcates", "927296", "USDT", _D("80.00"), _D("935.48"), _D("80.00"), 2, "Honorarios Contables Diciembre 2026 · Anthony Torcates"),
+                ("GAS-0010", _d(2026, 12, 5), "INSUMOS", 3, "Decoración Navidad", "463077", "BS", _D("17079.96"), _D("935.48"), _D("18.26"), 9, "Compra de adornos navideños para Tekio Centro y copitos para Central"),
+            ]
+            for cod, f_g, cat, suc_g, prov, ref_g, mon, m_orig, tasa_g, m_usd, inst_g, desc_g in gastos_faltantes:
+                if not bd.query(_GO).filter(_GO.codigo == cod).first():
+                    pago_g = _PG(
+                        venta_id=None,
+                        instrumento_id=inst_g,
+                        fecha=f_g,
+                        tipo_movimiento=_TMP.EGRESO.value,
+                        tipo_documento=_TDP.GASTO_OPERATIVO.value,
+                        monto_moneda_origen=m_orig,
+                        moneda=mon,
+                        tasa_bcv_dia=tasa_g,
+                        tasa_usdt_dia=tasa_g,
+                        usd_nominal=m_usd,
+                        usd_real=m_usd,
+                        cubre_promo_usd=_D("0.00"),
+                        referencia=ref_g,
+                        estado_verificacion=_EVP.CONFIRMADO.value,
+                        nota=f"{cod} · {cat} · {desc_g}",
+                    )
+                    bd.add(pago_g)
+                    bd.flush()
+                    bd.add(
+                        _GO(
+                            codigo=cod,
+                            fecha=f_g,
+                            categoria=cat,
+                            sucursal_id=suc_g,
+                            proveedor=prov,
+                            factura_comprobante=ref_g,
+                            referencia_pago=ref_g,
+                            descripcion=desc_g,
+                            moneda=mon,
+                            monto_origen=m_orig,
+                            tasa_bcv=tasa_g,
+                            monto_usd=m_usd,
+                            instrumento_id=inst_g,
+                            pago_egreso_id=pago_g.id,
+                            usuario_id=uid_dir,
+                        )
+                    )
+                    creados_sync.append(f"GASTO:{cod}")
+
+            # D) 2 Egresos de Tesorería / Préstamos en Binance (Joel Campos $1.000 e Iader Jaramillo $32)
+            egresos_tes = [
+                (_d(2026, 12, 3), _D("1000.00"), "469224606135156736", "Pago CxP / Préstamo Joel Campos · Saldo restante $2.000"),
+                (_d(2026, 12, 4), _D("32.00"), "941696", "Reposición a Iader Jaramillo por préstamo a Caja Chica Tekio Centro"),
+            ]
+            for f_t, m_t, ref_t, nota_t in egresos_tes:
+                if not bd.query(_PG).filter(_PG.referencia == ref_t, _PG.anulado.is_(False)).first():
+                    bd.add(
+                        _PG(
+                            venta_id=None,
+                            instrumento_id=2,
+                            fecha=f_t,
+                            tipo_movimiento=_TMP.EGRESO.value,
+                            tipo_documento=_TDP.TESORERIA.value,
+                            monto_moneda_origen=m_t,
+                            moneda="USDT",
+                            tasa_bcv_dia=_D("0"),
+                            tasa_usdt_dia=_D("0"),
+                            usd_nominal=m_t,
+                            usd_real=m_t,
+                            cubre_promo_usd=_D("0.00"),
+                            referencia=ref_t,
+                            estado_verificacion=_EVP.CONFIRMADO.value,
+                            nota=nota_t,
+                        )
+                    )
+                    creados_sync.append(f"TESORERIA:{ref_t}")
+
+            # E) Cobro y cancelación total de CxC #59 Danielis Jiménez ($100 Binance Ref 843328, 05/12/26)
+            ref_dj = "843328"
+            cxc_dj_59 = (
+                bd.query(_CXC)
+                .filter(_CXC.nro_nota_anterior == "NOV-2026", _CXC.monto_original_usd == _D("100.00"))
+                .first()
+            )
+            if cxc_dj_59 and cxc_dj_59.estado != _ECXC.PAGADA.value:
+                if not bd.query(_PG).filter(_PG.referencia == ref_dj, _PG.anulado.is_(False)).first():
+                    bd.add(
+                        _PG(
+                            venta_id=None,
+                            instrumento_id=2,
+                            fecha=_d(2026, 12, 5),
+                            tipo_movimiento=_TMP.INGRESO.value,
+                            tipo_documento=_TDP.ABONO.value,
+                            monto_moneda_origen=_D("100.00"),
+                            moneda="USDT",
+                            tasa_bcv_dia=_D("0"),
+                            tasa_usdt_dia=_D("0"),
+                            usd_nominal=_D("100.00"),
+                            usd_real=_D("100.00"),
+                            cubre_promo_usd=_D("100.00"),
+                            referencia=ref_dj,
+                            estado_verificacion=_EVP.CONFIRMADO.value,
+                            nota="Pago final CxC Danielis Jiménez (saldo anterior noviembre) · Deuda Saldada",
+                        )
+                    )
+                cxc_dj_59.saldo_pendiente_usd = _D("0.00")
+                cxc_dj_59.estado = _ECXC.PAGADA.value
+                creados_sync.append(f"CXC_PAGADA:DJ_id{cxc_dj_59.id}")
+
+            print(f"[SYNC-CHATS-DIC26] OK creados={len(creados_sync)} detalle={creados_sync}", flush=True)
+        except Exception as _exc_sc:
+            print(f"[SYNC-CHATS-DIC26] ERROR {_exc_sc}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
