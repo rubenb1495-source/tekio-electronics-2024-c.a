@@ -940,7 +940,6 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                     rif_cedula="",
                     telefono="",
                     direccion="",
-                    correo="",
                 )
                 bd.add(cli_dj)
                 bd.flush()
