@@ -1084,6 +1084,54 @@ def actualizar_caso(
     return serializar_caso(caso_actualizado, hoy)
 
 
+@enrutador.delete("/casos/{caso_id}")
+def eliminar_caso(
+    caso_id: int,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Elimina permanentemente un caso de Taller (GT / ST) y sus dependencias (exclusivo DIRECCION)."""
+    caso = bd.query(CasoPostventa).filter(CasoPostventa.id == caso_id).first()
+    if caso is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Caso no encontrado.")
+
+    numero_caso = caso.numero_caso
+
+    # Desvincular devoluciones/garantías que referencien este caso
+    from app.modelos_operaciones import DevolucionGarantia
+
+    bd.query(DevolucionGarantia).filter(
+        DevolucionGarantia.caso_taller_id == caso.id
+    ).update({DevolucionGarantia.caso_taller_id: None}, synchronize_session=False)
+
+    # Eliminar dependencias del caso
+    bd.query(RepuestoSolicitado).filter(RepuestoSolicitado.caso_id == caso.id).delete(
+        synchronize_session=False
+    )
+    bd.query(CasoPresupuesto).filter(CasoPresupuesto.caso_id == caso.id).delete(
+        synchronize_session=False
+    )
+    bd.query(CasoRepuestoUsado).filter(CasoRepuestoUsado.caso_id == caso.id).delete(
+        synchronize_session=False
+    )
+    # Revertir movimientos de inventario descontados para este caso (si los hubo)
+    bd.query(MovimientoInventario).filter(
+        MovimientoInventario.tipo == TipoMovimientoInventario.TALLER.value,
+        MovimientoInventario.documento_ref == numero_caso,
+    ).delete(synchronize_session=False)
+
+    bd.delete(caso)
+    bd.commit()
+
+    return {
+        "eliminado": True,
+        "caso_id": caso_id,
+        "numero_caso": numero_caso,
+        "eliminado_por": usuario_actual.nombre,
+        "mensaje": f"Caso {numero_caso} eliminado permanentemente.",
+    }
+
+
 # ---------------- Resumen Mensual del Técnico (sin costos) ----------------
 
 @enrutador.get("/resumen-tecnico")
