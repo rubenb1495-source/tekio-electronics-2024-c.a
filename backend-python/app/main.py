@@ -796,15 +796,23 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         try:
             from app.modelos import Usuario as _UsuCorr
             from app.modelos_finanzas import (
+                CuentaPorCobrar as _CxcCorr,
                 InstrumentoFinanciero as _InstCorr,
                 Pago as _PagoCorr,
                 Venta as _VentaCorr,
             )
 
-            # 1) Nota N-0053: cambiar pago de Pago móvil Mercantil -> Punto de venta Banesco (misma referencia)
+            # 1) Nota N-0053: cambiar cobro de Pago móvil Mercantil -> Punto de venta Banesco (misma referencia)
             v53 = (
                 bd.query(_VentaCorr)
-                .filter(_VentaCorr.numero_venta.ilike("N-0053"))
+                .filter(_VentaCorr.numero_venta.ilike("%0053%"))
+                .order_by(_VentaCorr.id.desc())
+                .first()
+            )
+            cxc53 = (
+                bd.query(_CxcCorr)
+                .filter(_CxcCorr.nro_nota_anterior.ilike("%0053%"))
+                .order_by(_CxcCorr.id.desc())
                 .first()
             )
             inst_pm_merc = (
@@ -817,34 +825,60 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 .filter(_InstCorr.nombre.ilike("%punto%banesco%"))
                 .first()
             )
-            if v53 and inst_pm_merc and inst_pos_ban:
-                pagos_merc = (
-                    bd.query(_PagoCorr)
-                    .filter(
-                        _PagoCorr.venta_id == v53.id,
+            if inst_pm_merc and inst_pos_ban:
+                pagos_merc: list[_PagoCorr] = []
+                if v53:
+                    pagos_merc = (
+                        bd.query(_PagoCorr)
+                        .filter(
+                            _PagoCorr.venta_id == v53.id,
+                            _PagoCorr.instrumento_id == inst_pm_merc.id,
+                            _PagoCorr.anulado.is_(False),
+                        )
+                        .all()
+                    )
+                if not pagos_merc and cxc53:
+                    # Buscar pagos de abono a CxC que mencionen N-0053 o el venta_id de la CxC
+                    q_ab = bd.query(_PagoCorr).filter(
                         _PagoCorr.instrumento_id == inst_pm_merc.id,
                         _PagoCorr.anulado.is_(False),
                     )
-                    .all()
-                )
+                    if cxc53.venta_id:
+                        pagos_merc = q_ab.filter(_PagoCorr.venta_id == cxc53.venta_id).all()
+                    if not pagos_merc:
+                        pagos_merc = q_ab.filter(_PagoCorr.nota.ilike("%0053%")).all()
+                if not pagos_merc:
+                    # Buscar cualquier pago en Mercantil cuya nota mencione 0053
+                    pagos_merc = (
+                        bd.query(_PagoCorr)
+                        .filter(
+                            _PagoCorr.instrumento_id == inst_pm_merc.id,
+                            _PagoCorr.anulado.is_(False),
+                            _PagoCorr.nota.ilike("%0053%"),
+                        )
+                        .all()
+                    )
                 for p in pagos_merc:
                     p.instrumento_id = inst_pos_ban.id
                     print(
-                        f"[CORRECCION-NOTAS] N-0053 pago_id={p.id} ref={p.referencia} -> {inst_pos_ban.nombre}",
+                        f"[CORRECCION-NOTAS] N-0053 UPDATED pago_id={p.id} ref={p.referencia} monto={p.monto_moneda_origen} -> {inst_pos_ban.nombre}",
                         flush=True,
                     )
                 if not pagos_merc:
+                    ult_merc = (
+                        bd.query(_PagoCorr)
+                        .filter(_PagoCorr.instrumento_id == inst_pm_merc.id, _PagoCorr.anulado.is_(False))
+                        .order_by(_PagoCorr.id.desc())
+                        .limit(5)
+                        .all()
+                    )
+                    resumen_merc = [(p.id, p.venta_id, p.tipo_documento, p.referencia, (p.nota or "")[:40]) for p in ult_merc]
                     print(
-                        f"[CORRECCION-NOTAS] N-0053 sin pagos en {inst_pm_merc.nombre} (ya corregido o distinto)",
+                        f"[CORRECCION-NOTAS] N-0053 sin match v53={v53.numero_venta if v53 else None} cxc53={cxc53.id if cxc53 else None} ult_merc={resumen_merc}",
                         flush=True,
                     )
-            else:
-                print(
-                    f"[CORRECCION-NOTAS] N-0053 lookup v53={bool(v53)} merc={bool(inst_pm_merc)} pos_ban={bool(inst_pos_ban)}",
-                    flush=True,
-                )
 
-            # 2) Nota N-0013: asignar vendedora/asesora a Jorgelis
+            # 2) Nota N-0013: asignar vendedora/asesora a Jorgelis / Yorgelis
             v13 = (
                 bd.query(_VentaCorr)
                 .filter(_VentaCorr.numero_venta.ilike("N-0013"))
@@ -852,7 +886,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             )
             jorgelis = (
                 bd.query(_UsuCorr)
-                .filter(_UsuCorr.nombre.ilike("%jorgelis%"))
+                .filter(_UsuCorr.nombre.ilike("%orgel%"))
                 .order_by(_UsuCorr.activo.desc(), _UsuCorr.id.asc())
                 .first()
             )
@@ -861,7 +895,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                     prev_asesor = v13.asesor_id
                     v13.asesor_id = jorgelis.id
                     print(
-                        f"[CORRECCION-NOTAS] N-0013 asesor_id {prev_asesor} -> {jorgelis.id} ({jorgelis.nombre})",
+                        f"[CORRECCION-NOTAS] N-0013 UPDATED asesor_id {prev_asesor} -> {jorgelis.id} ({jorgelis.nombre})",
                         flush=True,
                     )
                 else:
@@ -870,8 +904,12 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         flush=True,
                     )
             else:
+                nombres_usu = [
+                    (u.id, u.nombre, u.rol)
+                    for u in bd.query(_UsuCorr).filter(_UsuCorr.activo.is_(True)).all()
+                ]
                 print(
-                    f"[CORRECCION-NOTAS] N-0013 lookup v13={bool(v13)} jorgelis={bool(jorgelis)}",
+                    f"[CORRECCION-NOTAS] N-0013 lookup v13={bool(v13)} jorgelis=None usuarios={nombres_usu}",
                     flush=True,
                 )
         except Exception as _exc_notas:
