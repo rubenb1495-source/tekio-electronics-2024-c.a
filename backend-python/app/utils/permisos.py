@@ -486,11 +486,15 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     # Taller y Servicio Técnico
     ("/api/compras/requisiciones-repuestos", ("taller_repuestos", "compras_logistica")),
     ("/api/preparacion/carga-masiva", "taller_preparaciones"),
+    ("/api/taller/recepciones", "taller_recepcion"),
     ("/api/taller/recepcion", "taller_recepcion"),
     ("/api/taller/preparaciones", "taller_preparaciones"),
     ("/api/taller/preparacion-masiva", "taller_preparaciones"),
+    ("/api/taller/cola", ("taller_preparaciones", "taller_servicio")),
+    ("/api/taller/repuestos-solicitados", "taller_repuestos"),
     ("/api/taller/repuestos", "taller_repuestos"),
     ("/api/taller/requisiciones", "taller_repuestos"),
+    ("/api/taller/resumen-tecnico", "taller_resumen"),
     ("/api/taller/mi-resumen", "taller_resumen"),
     ("/api/taller", "taller_servicio"),
     # Finanzas y Gestión Administrativa

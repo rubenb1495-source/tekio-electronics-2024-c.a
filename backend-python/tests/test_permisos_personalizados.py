@@ -134,6 +134,9 @@ def test_cobertura_total_rutas_api_y_asesora_con_permisos() -> None:
             "vueltos_pago_movil",
             "clientes",
             "inventario_equipos:editar",
+            "taller_recepcion:editar",
+            "taller_repuestos",
+            "taller_resumen",
         ],
     )
     assert usuario_autorizado_por_permisos(asesora, "/api/ventas", "GET") is True
@@ -143,6 +146,9 @@ def test_cobertura_total_rutas_api_y_asesora_con_permisos() -> None:
     assert usuario_autorizado_por_permisos(asesora, "/api/administracion/vueltos", "GET") is True
     assert usuario_autorizado_por_permisos(asesora, "/api/finanzas/cuentas-por-cobrar", "GET") is True
     assert usuario_autorizado_por_permisos(asesora, "/api/inventario/equipos/1/estado", "PATCH") is True
+    assert usuario_autorizado_por_permisos(asesora, "/api/taller/recepciones", "POST") is True
+    assert usuario_autorizado_por_permisos(asesora, "/api/taller/repuestos-solicitados", "GET") is True
+    assert usuario_autorizado_por_permisos(asesora, "/api/taller/resumen-tecnico", "GET") is True
     # Consultas compartidas (dropdowns) no se bloquean por usuarios_permisos
     assert usuario_autorizado_por_permisos(asesora, "/api/usuarios/operativos", "GET") is None
     assert usuario_autorizado_por_permisos(asesora, "/api/sucursales", "GET") is None
