@@ -792,6 +792,92 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[IPAD5-SYNC] ERROR {_exc_ipad}", flush=True)
             bd.rollback()
 
+        # Correcciones puntuales idempotentes solicitadas por Dirección (N-0053 y N-0013)
+        try:
+            from app.modelos import Usuario as _UsuCorr
+            from app.modelos_finanzas import (
+                InstrumentoFinanciero as _InstCorr,
+                Pago as _PagoCorr,
+                Venta as _VentaCorr,
+            )
+
+            # 1) Nota N-0053: cambiar pago de Pago móvil Mercantil -> Punto de venta Banesco (misma referencia)
+            v53 = (
+                bd.query(_VentaCorr)
+                .filter(_VentaCorr.numero_venta.ilike("N-0053"))
+                .first()
+            )
+            inst_pm_merc = (
+                bd.query(_InstCorr)
+                .filter(_InstCorr.nombre.ilike("%mercantil%"))
+                .first()
+            )
+            inst_pos_ban = (
+                bd.query(_InstCorr)
+                .filter(_InstCorr.nombre.ilike("%punto%banesco%"))
+                .first()
+            )
+            if v53 and inst_pm_merc and inst_pos_ban:
+                pagos_merc = (
+                    bd.query(_PagoCorr)
+                    .filter(
+                        _PagoCorr.venta_id == v53.id,
+                        _PagoCorr.instrumento_id == inst_pm_merc.id,
+                        _PagoCorr.anulado.is_(False),
+                    )
+                    .all()
+                )
+                for p in pagos_merc:
+                    p.instrumento_id = inst_pos_ban.id
+                    print(
+                        f"[CORRECCION-NOTAS] N-0053 pago_id={p.id} ref={p.referencia} -> {inst_pos_ban.nombre}",
+                        flush=True,
+                    )
+                if not pagos_merc:
+                    print(
+                        f"[CORRECCION-NOTAS] N-0053 sin pagos en {inst_pm_merc.nombre} (ya corregido o distinto)",
+                        flush=True,
+                    )
+            else:
+                print(
+                    f"[CORRECCION-NOTAS] N-0053 lookup v53={bool(v53)} merc={bool(inst_pm_merc)} pos_ban={bool(inst_pos_ban)}",
+                    flush=True,
+                )
+
+            # 2) Nota N-0013: asignar vendedora/asesora a Jorgelis
+            v13 = (
+                bd.query(_VentaCorr)
+                .filter(_VentaCorr.numero_venta.ilike("N-0013"))
+                .first()
+            )
+            jorgelis = (
+                bd.query(_UsuCorr)
+                .filter(_UsuCorr.nombre.ilike("%jorgelis%"))
+                .order_by(_UsuCorr.activo.desc(), _UsuCorr.id.asc())
+                .first()
+            )
+            if v13 and jorgelis:
+                if v13.asesor_id != jorgelis.id:
+                    prev_asesor = v13.asesor_id
+                    v13.asesor_id = jorgelis.id
+                    print(
+                        f"[CORRECCION-NOTAS] N-0013 asesor_id {prev_asesor} -> {jorgelis.id} ({jorgelis.nombre})",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"[CORRECCION-NOTAS] N-0013 ya asignada a {jorgelis.nombre} (id={jorgelis.id})",
+                        flush=True,
+                    )
+            else:
+                print(
+                    f"[CORRECCION-NOTAS] N-0013 lookup v13={bool(v13)} jorgelis={bool(jorgelis)}",
+                    flush=True,
+                )
+        except Exception as _exc_notas:
+            print(f"[CORRECCION-NOTAS] ERROR {_exc_notas}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
