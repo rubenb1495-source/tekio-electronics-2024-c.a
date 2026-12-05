@@ -1339,6 +1339,130 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-JOEL-IADER] ERROR {_exc_ji}", flush=True)
             bd.rollback()
 
+        # Carga idempotente: GAS-0011 Google Workspace ($14 USDT) y unificación de Efectivo divisas en 1 sola caja
+        try:
+            from datetime import date as _d3
+            from decimal import Decimal as _D3
+            from app.modelos import Usuario as _UAdm3
+            from app.modelos_admin_finanzas import GastoOperativo as _GO3
+            from app.modelos_finanzas import (
+                EstadoVerificacionPago as _EVP3,
+                InstrumentoFinanciero as _IF3,
+                Pago as _PG3,
+                TipoDocumentoPago as _TDP3,
+                TipoMovimientoPago as _TMP3,
+            )
+
+            usu_dir3 = (
+                bd.query(_UAdm3)
+                .filter(_UAdm3.rol == "DIRECCION", _UAdm3.activo.is_(True))
+                .order_by(_UAdm3.id.asc())
+                .first()
+            )
+            uid_dir3 = usu_dir3.id if usu_dir3 else 1
+            acciones_we: list[str] = []
+
+            # 1) GAS-0011: Google Workspace Dic 2026 ($14 USDT Binance, Ref 903360, 02/12/2026)
+            if not bd.query(_GO3).filter(_GO3.codigo == "GAS-0011").first():
+                pago_ws = _PG3(
+                    venta_id=None,
+                    instrumento_id=2,
+                    fecha=_d3(2026, 12, 2),
+                    tipo_movimiento=_TMP3.EGRESO.value,
+                    tipo_documento=_TDP3.GASTO_OPERATIVO.value,
+                    monto_moneda_origen=_D3("14.00"),
+                    moneda="USDT",
+                    tasa_bcv_dia=_D3("932.09"),
+                    tasa_usdt_dia=_D3("932.09"),
+                    usd_nominal=_D3("14.00"),
+                    usd_real=_D3("14.00"),
+                    cubre_promo_usd=_D3("0.00"),
+                    referencia="903360",
+                    estado_verificacion=_EVP3.CONFIRMADO.value,
+                    nota="GAS-0011 · SERVICIOS · Google Workspace Diciembre 2026",
+                )
+                bd.add(pago_ws)
+                bd.flush()
+                bd.add(
+                    _GO3(
+                        codigo="GAS-0011",
+                        fecha=_d3(2026, 12, 2),
+                        categoria="SERVICIOS",
+                        sucursal_id=2,
+                        proveedor="Google Workspace",
+                        factura_comprobante="903360",
+                        referencia_pago="903360",
+                        descripcion="Google Workspace Diciembre 2026",
+                        moneda="USDT",
+                        monto_origen=_D3("14.00"),
+                        tasa_bcv=_D3("932.09"),
+                        monto_usd=_D3("14.00"),
+                        instrumento_id=2,
+                        pago_egreso_id=pago_ws.id,
+                        usuario_id=uid_dir3,
+                    )
+                )
+                acciones_we.append("GASTO:GAS-0011(14_USDT)")
+
+            # 2) Unificar Efectivo divisas (Tekio Central / Gran Bazar / Administración) -> única caja "Efectivo divisas"
+            caja_unica = (
+                bd.query(_IF3)
+                .filter(_IF3.nombre == "Efectivo divisas")
+                .first()
+            )
+            if caja_unica:
+                caja_unica.activo = True
+                caja_unica.sucursal_id = None
+                nombres_viejos = (
+                    "Efectivo divisas Tekio Central",
+                    "Efectivo divisas Tekio Gran Bazar",
+                    "Efectivo divisas Administración",
+                )
+                viejas = (
+                    bd.query(_IF3)
+                    .filter(_IF3.nombre.in_(nombres_viejos), _IF3.id != caja_unica.id)
+                    .all()
+                )
+                ids_viejos = [v.id for v in viejas]
+                if ids_viejos:
+                    n_pagos = (
+                        bd.query(_PG3)
+                        .filter(_PG3.instrumento_id.in_(ids_viejos))
+                        .update({_PG3.instrumento_id: caja_unica.id}, synchronize_session=False)
+                    )
+                    n_gastos = (
+                        bd.query(_GO3)
+                        .filter(_GO3.instrumento_id.in_(ids_viejos))
+                        .update({_GO3.instrumento_id: caja_unica.id}, synchronize_session=False)
+                    )
+                    for v in viejas:
+                        if v.saldo_inicial and v.saldo_inicial != _D3("0.00"):
+                            caja_unica.saldo_inicial = (caja_unica.saldo_inicial or _D3("0.00")) + v.saldo_inicial
+                            v.saldo_inicial = _D3("0.00")
+                        v.activo = False
+                    if n_pagos or n_gastos:
+                        acciones_we.append(f"UNIFICADO_EFECTIVO:pagos={n_pagos},gastos={n_gastos}->inst={caja_unica.id}")
+
+                # Calcular saldo actual de Efectivo divisas para log de verificación
+                pagos_ef = (
+                    bd.query(_PG3)
+                    .filter(_PG3.instrumento_id == caja_unica.id, _PG3.anulado.is_(False))
+                    .all()
+                )
+                saldo_ef = caja_unica.saldo_inicial or _D3("0.00")
+                for pe in pagos_ef:
+                    if pe.tipo_movimiento == _TMP3.INGRESO.value:
+                        saldo_ef += pe.monto_moneda_origen
+                    elif pe.tipo_movimiento == _TMP3.EGRESO.value:
+                        saldo_ef -= pe.monto_moneda_origen
+                print(
+                    f"[SYNC-WORKSPACE-EFECTIVO] OK acciones={acciones_we} caja_unica_id={caja_unica.id} saldo_ini={caja_unica.saldo_inicial} movs={len(pagos_ef)} saldo_actual={saldo_ef}",
+                    flush=True,
+                )
+        except Exception as _exc_we:
+            print(f"[SYNC-WORKSPACE-EFECTIVO] ERROR {_exc_we}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()

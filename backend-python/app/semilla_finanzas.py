@@ -20,8 +20,7 @@ from app.modelos_finanzas import (
 
 # Renombres seguros de nombres anteriores -> nombres oficiales definitivos (sin borrar historial)
 RENOMBRES_INSTRUMENTOS: dict[str, str] = {
-    "Efectivo USD": "Efectivo divisas Tekio Central",
-    "Efectivo divisas": "Efectivo divisas Tekio Central",
+    "Efectivo USD": "Efectivo divisas",
     "Punto de venta Banesco": "Punto de venta Banesco (Bs)",
     "Pago móvil Mercantil": "Pago móvil Mercantil (Bs)",
     "BNC Jurídico": "BNC Jurídico Facturacion 7740(Bs)",
@@ -34,19 +33,17 @@ RENOMBRES_INSTRUMENTOS: dict[str, str] = {
 }
 
 # ==============================================================================
-# CATÁLOGO OFICIAL DE 23 INSTRUMENTOS FINANCIEROS — TEKIO ELECTRONICS 2024, C.A.
+# CATÁLOGO OFICIAL DE INSTRUMENTOS FINANCIEROS — TEKIO ELECTRONICS 2024, C.A.
 # Estructura:
 #   (nombre, moneda, tipo_precio, req_verif, liq_bs, tipo_instrumento, cuenta_contable, sede_nombre, saldo_inicial_defecto)
 # ==============================================================================
 INSTRUMENTOS_INICIALES: list[
     tuple[str, str, str, bool, bool, str, str, str | None, Decimal]
 ] = [
-    # 1. Cajas Principales (Efectivo por sede y administración)
-    ("Efectivo divisas Tekio Central", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, False, False, "Efectivo", "Caja principal", "Tekio Central", Decimal("0.00")),
+    # 1. Cajas Principales (Efectivo USD unificado + Efectivo Bs por sede y administración)
+    ("Efectivo divisas", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, False, False, "Efectivo", "Caja principal", None, Decimal("0.00")),
     ("Efectivo bolívares Tekio Central", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, False, True, "Efectivo", "Caja principal", "Tekio Central", Decimal("0.00")),
-    ("Efectivo divisas Tekio Gran Bazar", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, False, False, "Efectivo", "Caja principal", "Tekio Gran Bazar", Decimal("0.00")),
     ("Efectivo bolívares Tekio Gran Bazar", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, False, True, "Efectivo", "Caja principal", "Tekio Gran Bazar", Decimal("0.00")),
-    ("Efectivo divisas Administración", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, False, False, "Efectivo", "Caja principal", None, Decimal("0.00")),
     ("Efectivo bolívares Administración", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, False, True, "Efectivo", "Caja principal", None, Decimal("0.00")),
     # 2. Cajas Chicas (Fondo fijo gastos menores)
     ("Caja Chica USD Tekio Central", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, False, False, "Caja Chica", "Caja chica", "Tekio Central", Decimal("60.00")),
