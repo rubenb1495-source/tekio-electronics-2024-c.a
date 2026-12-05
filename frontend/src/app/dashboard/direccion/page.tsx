@@ -22,6 +22,7 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface ResumenDireccion {
   fecha: string;
   tasas: {
@@ -104,6 +105,8 @@ export default function PaginaPanelDireccion() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   return (
     <div className="space-y-6">

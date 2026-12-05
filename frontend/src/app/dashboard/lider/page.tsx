@@ -23,6 +23,7 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 type TabLider =
   | "seguimiento"
   | "comisiones"
@@ -257,6 +258,8 @@ export default function PaginaPanelLider() {
   useEffect(() => {
     void cargarResumen();
   }, [cargarResumen]);
+
+  usarAutoRefresco(cargarResumen);
 
   useEffect(() => {
     if (tab === "seguimiento") void cargarSeguimiento();

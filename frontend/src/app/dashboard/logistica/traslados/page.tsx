@@ -31,6 +31,7 @@ import type {
   TrasladoResumen,
 } from "@/tipos/logistica";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 export default function PaginaTraslados() {
   const { usuario } = usarSesion();
   const permisos = usePermisos();
@@ -98,6 +99,8 @@ export default function PaginaTraslados() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   useEffect(() => {
     if (!origenId) {

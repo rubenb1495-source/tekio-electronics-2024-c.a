@@ -21,6 +21,7 @@ import {
 } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface CierreDiarioResp {
   fecha: string;
   sucursal_filtro: string;
@@ -106,6 +107,8 @@ export default function VistaCierreDiarioComercial() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const copiarWhatsapp = async () => {
     if (!datos?.texto_whatsapp) return;

@@ -18,6 +18,7 @@ import {
 } from "@/servicios/api";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface SocioItem {
   id: number;
   nombre: string;
@@ -113,6 +114,8 @@ export default function PaginaRepartoUtilidades() {
   useEffect(() => {
     void cargarTodo();
   }, [cargarTodo]);
+
+  usarAutoRefresco(cargarTodo);
 
   const agregarSocio = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

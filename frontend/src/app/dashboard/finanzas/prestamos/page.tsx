@@ -17,6 +17,7 @@ import {
 } from "@/servicios/api";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface CuotaPrestamo {
   id: number;
   nro_cuota: number;
@@ -112,6 +113,8 @@ export default function PaginaPrestamos() {
   useEffect(() => {
     void cargarTodo();
   }, [cargarTodo]);
+
+  usarAutoRefresco(cargarTodo);
 
   const crearPrestamo = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

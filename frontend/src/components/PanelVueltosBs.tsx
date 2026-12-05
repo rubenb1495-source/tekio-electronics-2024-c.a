@@ -29,6 +29,7 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface CuentaBsItem {
   id: number;
   nombre: string;
@@ -138,6 +139,8 @@ export default function PanelVueltosBs({ esAdmin }: { esAdmin: boolean }) {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const copiarTexto = (clave: string, valor: string) => {
     void navigator.clipboard.writeText(valor);

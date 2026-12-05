@@ -15,6 +15,7 @@ import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, descargarPdfApi, solicitarApi } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 const CATEGORIAS = [
   { valor: "LAPTOP", etiqueta: "Laptop" },
   { valor: "IPAD_TABLET", etiqueta: "iPad / Tablet" },
@@ -127,6 +128,8 @@ export default function VistaDemandaSinStock() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   useEffect(() => {
     if (!sucursalId && usuario?.sucursal?.id) {

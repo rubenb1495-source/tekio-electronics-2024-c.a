@@ -23,6 +23,7 @@ import {
 import type { Sucursal } from "@/tipos/dominio";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface GastoItem {
   id: number;
   codigo: string;
@@ -147,6 +148,8 @@ export default function PaginaContabilidadPyL() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const registrarGasto = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

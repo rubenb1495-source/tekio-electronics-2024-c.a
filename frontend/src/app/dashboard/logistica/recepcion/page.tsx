@@ -32,6 +32,7 @@ import type {
   Verificador,
 } from "@/tipos/logistica";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 type OrigenRecepcion = "COMPRA" | "TRASLADO_GUIA";
 type ModoCarga = "UNO_A_UNO" | "MASIVA";
 type CondicionLlegada = "EXCELENTE" | "BUENO" | "CON_DETALLES" | "CON_FALLA";
@@ -221,6 +222,8 @@ function ContenidoRecepcionUnificada() {
   useEffect(() => {
     void cargarTodo();
   }, [cargarTodo]);
+
+  usarAutoRefresco(cargarTodo);
 
   const compraActual = useMemo(
     () => comprasPendientes.find((c) => String(c.id) === compraId) || null,

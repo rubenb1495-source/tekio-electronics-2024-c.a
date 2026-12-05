@@ -6,6 +6,7 @@ import PanelImportacionAdmin from "@/components/PanelImportacionAdmin";
 import { ErrorApi, descargarPdfApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface PartidaConciliacion {
   id: number;
   lote_codigo: string;
@@ -63,6 +64,8 @@ export default function PaginaConciliacionAvanzada() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const marcarConciliado = async (id: number) => {
     setExito(null);

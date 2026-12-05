@@ -18,6 +18,7 @@ import { construirUrlWhatsApp } from "@/lib/whatsapp";
 import { usarSesion } from "@/contexto/SesionContexto";
 import type { Sucursal } from "@/tipos/dominio";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface RecepcionItem {
   id: number;
   numero_caso: string;
@@ -102,6 +103,8 @@ export default function PaginaRecepcionTaller() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const registrarRecepcion = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

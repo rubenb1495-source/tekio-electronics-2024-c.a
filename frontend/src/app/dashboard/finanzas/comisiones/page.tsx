@@ -41,6 +41,7 @@ import type {
   UsuarioOperativo,
 } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 function aIsoFecha(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -230,6 +231,8 @@ export default function PaginaComisionesYCierre() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const mesCierre = reporte?.mes ?? Number(fechaInicio.slice(5, 7));
   const anioCierre = reporte?.anio ?? Number(fechaInicio.slice(0, 4));

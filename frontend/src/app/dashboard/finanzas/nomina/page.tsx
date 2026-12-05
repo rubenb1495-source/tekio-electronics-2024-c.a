@@ -29,6 +29,7 @@ import {
 } from "@/servicios/api";
 import type { InstrumentoFinanciero, UsuarioOperativo } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface EmpleadoNomina {
   id: number;
   usuario_id: number;
@@ -308,6 +309,8 @@ export default function PaginaNominaLaboral() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const guardarFicha = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

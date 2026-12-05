@@ -41,10 +41,17 @@ import ModalCambiarPassword from "@/components/ModalCambiarPassword";
 import InstaladorPwa from "@/components/InstaladorPwa";
 import CampanaAlertas from "@/components/CampanaAlertas";
 import { usarSesion } from "@/contexto/SesionContexto";
+import {
+  EVENTO_SYNC_GLOBAL,
+  inicializarPuenteSync,
+  procesarVersionServidor,
+  type DetalleSyncGlobal,
+} from "@/lib/autoSync";
 import { puedeAccederRuta, puedeEditarRuta, tienePermisoModulo, usePermisos } from "@/lib/permisos";
 import {
   formatearBs,
   formatearPorcentaje,
+  solicitarApi,
 } from "@/servicios/api";
 
 interface EnlaceNav {
@@ -79,6 +86,63 @@ export default function DisenoDashboard({
   const [sidebarColapsado, setSidebarColapsado] = useState(false);
   const [avisoPermiso, setAvisoPermiso] = useState<string | null>(null);
   const [modalPassword, setModalPassword] = useState(false);
+  const [syncReciente, setSyncReciente] = useState(false);
+
+  // Sincronización automática en tiempo real entre módulos, pestañas y dispositivos
+  useEffect(() => {
+    if (!usuario) return;
+    const limpiarPuente = inicializarPuenteSync();
+    let activo = true;
+    let timerFlash: ReturnType<typeof setTimeout> | null = null;
+
+    const verificarVersionServidor = async () => {
+      if (!activo || document.visibilityState === "hidden") return;
+      try {
+        const res = await solicitarApi<{
+          version: number;
+          ultimo_modulo: string;
+        }>("/api/sistema/sync-version");
+        procesarVersionServidor(res.version, res.ultimo_modulo);
+      } catch {
+        // Silencioso si hay corte temporal de red
+      }
+    };
+
+    const manejarEventoSync = (ev: Event) => {
+      const detalle = (ev as CustomEvent<DetalleSyncGlobal>).detail;
+      setSyncReciente(true);
+      if (timerFlash) clearTimeout(timerFlash);
+      timerFlash = setTimeout(() => setSyncReciente(false), 2500);
+      if (detalle?.modulo?.startsWith("tasas")) {
+        void sincronizarTasaHoy();
+      }
+    };
+
+    const manejarFoco = () => {
+      if (document.visibilityState === "visible") {
+        void verificarVersionServidor();
+      }
+    };
+
+    void verificarVersionServidor();
+    const intervalo = setInterval(() => {
+      void verificarVersionServidor();
+    }, 10000);
+
+    window.addEventListener(EVENTO_SYNC_GLOBAL, manejarEventoSync);
+    window.addEventListener("focus", manejarFoco);
+    document.addEventListener("visibilitychange", manejarFoco);
+
+    return () => {
+      activo = false;
+      clearInterval(intervalo);
+      if (timerFlash) clearTimeout(timerFlash);
+      window.removeEventListener(EVENTO_SYNC_GLOBAL, manejarEventoSync);
+      window.removeEventListener("focus", manejarFoco);
+      document.removeEventListener("visibilitychange", manejarFoco);
+      limpiarPuente();
+    };
+  }, [usuario, sincronizarTasaHoy]);
 
   useEffect(() => {
     if (!cargandoSesion && !usuario) {
@@ -696,8 +760,23 @@ export default function DisenoDashboard({
               </button>
             </div>
 
-            {/* Derecha: PWA + Sucursal activa + Perfil de usuario + Campanita de Alertas al extremo derecho */}
+            {/* Derecha: En vivo + PWA + Sucursal activa + Perfil de usuario + Campanita de Alertas al extremo derecho */}
             <div className="flex items-center gap-2 text-xs ml-auto">
+              <span
+                title="Sincronización automática activa: cualquier traslado o movimiento actualiza el sistema sin reiniciar"
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                  syncReciente
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                    : "bg-white/80 border-gray-200/80 text-gray-600"
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    syncReciente ? "bg-emerald-500 animate-ping" : "bg-emerald-500"
+                  }`}
+                />
+                {syncReciente ? "Actualizado" : "En vivo"}
+              </span>
               <InstaladorPwa />
               {usuario.sucursal && (
                 <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/80 border border-gray-200/80 text-[#191818] font-semibold">

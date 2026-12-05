@@ -30,6 +30,7 @@ import {
 import type { Sucursal } from "@/tipos/dominio";
 import type { CierreCajaResumen, PreviewCierreCaja } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface SaldoInstrumentoItem {
   id: number;
   nombre: string;
@@ -168,6 +169,8 @@ export default function PaginaCierreCajaDiario() {
   useEffect(() => {
     void cargarTodo();
   }, [cargarTodo]);
+
+  usarAutoRefresco(cargarTodo);
 
   const esperadoUsd = preview?.efectivo_esperado_usd ?? 0;
   const declaradoNum = Number(efectivoDeclarado || 0);

@@ -27,6 +27,7 @@ import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, esRolAdministrativo, solicitarApi } from "@/servicios/api";
 import type { AccesoTemporalUsuario, RolUsuario, Sucursal, Usuario } from "@/tipos/dominio";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 const ROLES_DISPONIBLES: RolUsuario[] = [
   "ASESORA",
   "ENCARGADO",
@@ -118,6 +119,8 @@ export default function PaginaPersonalYUsuarios() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const usuariosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();

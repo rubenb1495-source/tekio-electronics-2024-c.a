@@ -25,6 +25,7 @@ import {
 } from "@/servicios/api";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface SucursalResumen {
   sucursal_id: number | null;
   sucursal: string;
@@ -193,6 +194,8 @@ export default function PaginaActivosFijos() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const abrirModalNuevo = () => {
     setEditando(null);

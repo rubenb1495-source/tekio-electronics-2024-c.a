@@ -27,6 +27,7 @@ import type {
   InstrumentoFinanciero,
 } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 type FiltroEstadoCashea = "TODOS" | "PENDIENTE" | "CONCILIADO";
 
 export default function PaginaFinanzasCashea() {
@@ -102,6 +103,8 @@ export default function PaginaFinanzasCashea() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const exportarExcel = async () => {
     setExportando(true);

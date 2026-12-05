@@ -17,6 +17,7 @@ import {
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, formatearUsd, obtenerToken, solicitarApi } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface EquipoMeta {
   id: number;
   numero: number;
@@ -135,6 +136,8 @@ export default function PaginaVentasEnVivo() {
     const timer = setInterval(() => void cargar(), 30000);
     return () => clearInterval(timer);
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const descargarExcel = async () => {
     const token = obtenerToken();

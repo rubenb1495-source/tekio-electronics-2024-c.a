@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, Globe, Package, Search } from "lucide-react";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface LoteImportacion {
   id: number;
   numero_compra: string;
@@ -52,6 +53,8 @@ export default function PaginaImportacionesLotes() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   return (
     <div className="space-y-6">

@@ -33,6 +33,7 @@ import type {
   ValidacionArchivo,
 } from "@/tipos/logistica";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 const ORIGENES: OrigenCompra[] = [
   "NACIONAL",
   "INTERNACIONAL",
@@ -158,6 +159,8 @@ export default function PaginaCompras() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const manejarSubirArchivo = async (
     e: React.ChangeEvent<HTMLInputElement>

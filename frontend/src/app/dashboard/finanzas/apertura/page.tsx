@@ -23,6 +23,7 @@ import {
   subirArchivoApi,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface PasoApertura {
   tipo: string;
   paso: number;
@@ -151,6 +152,8 @@ export default function PaginaApertura0112() {
       setCargando(false);
     }
   }, [esAdmin, cargarEstado]);
+
+  usarAutoRefresco(cargarEstado);
 
   if (!esAdmin) {
     return (

@@ -26,6 +26,7 @@ import type {
   TipoPreparacion,
 } from "@/tipos/taller";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 const ESTADOS_TALLER: EstadoEquipo[] = [
   "EN_REVISION",
   "POR_PREPARAR",
@@ -253,6 +254,8 @@ export default function PaginaPreparaciones() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const porPreparar = cola.filter((e) => e.estado === "POR_PREPARAR");
   const enHospital = cola.filter((e) => e.estado === "HOSPITAL");

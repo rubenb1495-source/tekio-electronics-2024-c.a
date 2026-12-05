@@ -20,6 +20,7 @@ import {
 } from "@/servicios/api";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface MovimientoTesoreriaResumen {
   id: number;
   codigo: string;
@@ -89,6 +90,8 @@ export default function PaginaTesoreriaDivisas() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const instOrig = instrumentos.find((i) => String(i.id) === origenId);
   const instDest = instrumentos.find((i) => String(i.id) === destinoId);

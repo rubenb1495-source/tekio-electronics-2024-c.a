@@ -1,4 +1,5 @@
 import { extraerMensajeError, limpiarPayloadFormulario } from "@/lib/api";
+import { notificarCambioLocal } from "@/lib/autoSync";
 import type { RolUsuario } from "@/tipos/dominio";
 
 export { extraerMensajeError, limpiarPayloadFormulario };
@@ -85,10 +86,13 @@ export async function solicitarApi<T>(
     cabeceras.set("Authorization", `Bearer ${token}`);
   }
 
+  const metodo = (opciones.method || "GET").toUpperCase();
+
   let respuesta: Response;
   try {
     respuesta = await fetch(`${URL_BASE_API}${ruta}`, {
       ...opciones,
+      cache: opciones.cache ?? (metodo === "GET" ? "no-store" : undefined),
       headers: cabeceras,
     });
   } catch {
@@ -109,6 +113,16 @@ export async function solicitarApi<T>(
       `Error del servidor (HTTP ${respuesta.status}).`
     );
     throw new ErrorApi(detalle, respuesta.status);
+  }
+
+  if (
+    (metodo === "POST" ||
+      metodo === "PUT" ||
+      metodo === "PATCH" ||
+      metodo === "DELETE") &&
+    !ruta.startsWith("/api/auth")
+  ) {
+    notificarCambioLocal(ruta, metodo);
   }
 
   return cuerpo as T;
@@ -147,6 +161,7 @@ export async function subirArchivoApi<T>(
     );
     throw new ErrorApi(detalle, respuesta.status);
   }
+  notificarCambioLocal(ruta, "POST");
   return cuerpo as T;
 }
 

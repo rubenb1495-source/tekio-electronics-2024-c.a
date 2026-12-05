@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Bell, CalendarClock, Lock, PackageX, X } from "lucide-react";
 import { usePermisos } from "@/lib/permisos";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import { formatearUsd, solicitarApi } from "@/servicios/api";
 
 export interface AlertaStockBajo {
@@ -68,6 +69,8 @@ export default function CampanaAlertas() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar, { deshabilitado: !esAdmin });
 
   if (!esAdmin) return null;
 

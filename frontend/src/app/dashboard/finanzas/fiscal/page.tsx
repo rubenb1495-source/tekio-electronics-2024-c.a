@@ -18,6 +18,7 @@ import {
 } from "@/servicios/api";
 import { EMPRESA_TEKIO } from "@/lib/empresa";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface DocFiscal {
   id: number;
   tipo_libro: "COMPRA" | "VENTA";
@@ -97,6 +98,8 @@ export default function PaginaFiscalSeniat() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const crearDoc = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

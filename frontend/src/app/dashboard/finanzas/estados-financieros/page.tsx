@@ -20,6 +20,7 @@ import {
 } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface PlEscalonado {
   fecha_inicio: string;
   fecha_fin: string;
@@ -156,6 +157,8 @@ export default function PaginaEstadosFinancieros() {
   useEffect(() => {
     void cargarTodo();
   }, [cargarTodo]);
+
+  usarAutoRefresco(cargarTodo);
 
   const exportarPl = async (formato: "pdf" | "xlsx") => {
     try {

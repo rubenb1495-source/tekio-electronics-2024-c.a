@@ -5,6 +5,7 @@ import { AlertCircle, FileDown, FileSpreadsheet, Shield } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import { ErrorApi, descargarPdfApi, solicitarApi } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface RegistroAuditoria {
   id: number;
   fecha: string;
@@ -40,6 +41,8 @@ export default function PaginaAuditoriaInterna() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const filtrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
