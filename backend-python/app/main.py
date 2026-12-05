@@ -1201,6 +1201,144 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-CHATS-DIC26] ERROR {_exc_sc}", flush=True)
             bd.rollback()
 
+        # Ajustes idempotentes solicitados por Dirección: CxP Joel Campos ($3.000 - $1.000 = $2.000) y Cambio Iader ($32)
+        try:
+            from datetime import date as _d2
+            from decimal import Decimal as _D2
+            from app.modelos import Usuario as _UAdm2
+            from app.modelos_contabilidad import Prestamo as _PR, PrestamoCuota as _PRC
+            from app.modelos_finanzas import (
+                EstadoVerificacionPago as _EVP2,
+                Pago as _PG2,
+                TipoDocumentoPago as _TDP2,
+                TipoMovimientoPago as _TMP2,
+            )
+
+            usu_dir2 = (
+                bd.query(_UAdm2)
+                .filter(_UAdm2.rol == "DIRECCION", _UAdm2.activo.is_(True))
+                .order_by(_UAdm2.id.asc())
+                .first()
+            )
+            uid_dir2 = usu_dir2.id if usu_dir2 else 1
+            acciones_ji: list[str] = []
+
+            # 1) CxP / Préstamo Joel Campos ($3.000 de Noviembre) + vincular abono $1.000 (Ref 469224606135156736)
+            pago_joel = (
+                bd.query(_PG2)
+                .filter(_PG2.referencia == "469224606135156736", _PG2.anulado.is_(False))
+                .first()
+            )
+            prest_joel = (
+                bd.query(_PR)
+                .filter(_PR.acreedor.ilike("%joel%campos%"))
+                .first()
+            )
+            if prest_joel is None:
+                prest_joel = _PR(
+                    acreedor="JOEL CAMPOS",
+                    monto_principal_usd=_D2("3000.00"),
+                    tasa_interes_anual_pct=_D2("0.0000"),
+                    plazo_meses=3,
+                    fecha_inicio=_d2(2026, 11, 30),
+                    estado="ACTIVO",
+                    instrumento_desembolso_id=None,
+                    notas="Cuenta por pagar saldo anterior de noviembre ($3.000)",
+                    creado_por_id=uid_dir2,
+                )
+                bd.add(prest_joel)
+                bd.flush()
+                bd.add_all(
+                    [
+                        _PRC(
+                            prestamo_id=prest_joel.id,
+                            nro_cuota=1,
+                            fecha_vencimiento=_d2(2026, 12, 3),
+                            capital_usd=_D2("1000.00"),
+                            interes_usd=_D2("0.00"),
+                            cuota_total_usd=_D2("1000.00"),
+                            estado="PAGADA",
+                            fecha_pago=_d2(2026, 12, 3),
+                            pago_egreso_id=pago_joel.id if pago_joel else None,
+                            instrumento_pago_id=2,
+                            referencia_pago="469224606135156736",
+                        ),
+                        _PRC(
+                            prestamo_id=prest_joel.id,
+                            nro_cuota=2,
+                            fecha_vencimiento=_d2(2026, 12, 31),
+                            capital_usd=_D2("1000.00"),
+                            interes_usd=_D2("0.00"),
+                            cuota_total_usd=_D2("1000.00"),
+                            estado="PENDIENTE",
+                        ),
+                        _PRC(
+                            prestamo_id=prest_joel.id,
+                            nro_cuota=3,
+                            fecha_vencimiento=_d2(2027, 1, 31),
+                            capital_usd=_D2("1000.00"),
+                            interes_usd=_D2("0.00"),
+                            cuota_total_usd=_D2("1000.00"),
+                            estado="PENDIENTE",
+                        ),
+                    ]
+                )
+                acciones_ji.append(f"JOEL_CXP_CREATED:id={prest_joel.id}")
+
+            # 2) $32 de Iader: ajustar apertura Caja Chica Gran Bazar (inst=21) de $100 -> $68 y registrar como CAMBIO_DIVISA (-$32 USDT -> +$32 Cash)
+            pago_ap_cc = (
+                bd.query(_PG2)
+                .filter(
+                    _PG2.instrumento_id == 21,
+                    _PG2.referencia == "APERTURA-SALDOS-2026-12-01",
+                    _PG2.anulado.is_(False),
+                )
+                .first()
+            )
+            if pago_ap_cc and pago_ap_cc.monto_moneda_origen == _D2("100.00"):
+                pago_ap_cc.monto_moneda_origen = _D2("68.00")
+                pago_ap_cc.usd_nominal = _D2("68.00")
+                pago_ap_cc.usd_real = _D2("68.00")
+                pago_ap_cc.nota = "Saldo inicial directo · Caja Chica USD Tekio Gran Bazar (ajustado a $68 reales; +$32 ingresan por cambio Ref 941696)"
+                acciones_ji.append(f"APERTURA_CC_GB:100->68(pago_id={pago_ap_cc.id})")
+
+            pago_iader_out = (
+                bd.query(_PG2)
+                .filter(_PG2.referencia == "941696", _PG2.anulado.is_(False))
+                .first()
+            )
+            if pago_iader_out and pago_iader_out.tipo_documento != _TDP2.CAMBIO_DIVISA.value:
+                pago_iader_out.tipo_documento = _TDP2.CAMBIO_DIVISA.value
+                pago_iader_out.nota = "Cambio USDT/Cash · Salen $32 Binance (Iader) -> Entran $32 Caja Chica Tekio Gran Bazar ($68 + $32 = $100)"
+                acciones_ji.append(f"IADER_OUT_TO_CAMBIO:pago_id={pago_iader_out.id}")
+
+            if not bd.query(_PG2).filter(_PG2.referencia == "941696-IN", _PG2.anulado.is_(False)).first():
+                bd.add(
+                    _PG2(
+                        venta_id=None,
+                        instrumento_id=21,
+                        fecha=_d2(2026, 12, 4),
+                        tipo_movimiento=_TMP2.INGRESO.value,
+                        tipo_documento=_TDP2.CAMBIO_DIVISA.value,
+                        monto_moneda_origen=_D2("32.00"),
+                        moneda="USD",
+                        tasa_bcv_dia=_D2("0"),
+                        tasa_usdt_dia=_D2("0"),
+                        usd_nominal=_D2("32.00"),
+                        usd_real=_D2("32.00"),
+                        cubre_promo_usd=_D2("0.00"),
+                        referencia="941696-IN",
+                        estado_verificacion=_EVP2.CONFIRMADO.value,
+                        nota="Cambio USDT/Cash · Ingresan $32 efectivo a Caja Chica Tekio Gran Bazar (completando $100 · Ref salida Binance 941696)",
+                    )
+                )
+                acciones_ji.append("IADER_IN_CC_GB:32")
+
+            print(f"[SYNC-JOEL-IADER] OK acciones={acciones_ji}", flush=True)
+        except Exception as _exc_ji:
+            print(f"[SYNC-JOEL-IADER] ERROR {_exc_ji}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
