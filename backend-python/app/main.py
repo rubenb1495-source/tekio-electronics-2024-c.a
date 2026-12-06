@@ -1973,6 +1973,136 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-CONTABILIDAD-0412] ERROR {_exc_c04}", flush=True)
             bd.rollback()
 
+        # Registro idempotente y conciliación 1:1 de Comisiones 2da Qna Nov (05/12) + Abonos CxC + GAS-0014 Delivery (06/12)
+        try:
+            from datetime import date as _d5
+            from decimal import Decimal as _D5
+            from app.modelos import Usuario as _U5
+            from app.modelos_admin_finanzas import GastoOperativo as _GO5
+            from app.modelos_finanzas import (
+                CuentaPorCobrar as _CXC5,
+                EstadoCuentaPorCobrar as _ECXC5,
+                EstadoVerificacionPago as _EVP5,
+                ExtractoBancario as _EXT5,
+                Pago as _PG5,
+                TipoDocumentoPago as _TDP5,
+                TipoMovimientoPago as _TMP5,
+            )
+
+            usu_dir5 = (
+                bd.query(_U5)
+                .filter(_U5.rol == "DIRECCION", _U5.activo.is_(True))
+                .order_by(_U5.id.asc())
+                .first()
+            )
+            uid5 = usu_dir5.id if usu_dir5 else 1
+            creados_0512: list[str] = []
+
+            # 1) 3 Pagos de Comisiones 2da Quincena Nov 2026 (05/12/2026 · Mercantil inst=9 -> conciliados con 07/12 banco)
+            comisiones_05 = [
+                ("000084730009393", _D5("12859.97"), _D5("11.90"), _D5("1080.67"), "Comisiones 2da Qna Nov 2026 · Caira Romero (Ref 009393)"),
+                ("000084730016675", _D5("109688.01"), _D5("101.50"), _D5("1080.67"), "Comisiones 2da Qna Nov 2026 · Cristhian Soto ($141,50 - $40 Abono CxC = $101,50 · Ref 016675)"),
+                ("000084730021678", _D5("17993.16"), _D5("16.65"), _D5("1080.67"), "Comisiones 2da Qna Nov 2026 · Alejandra Pineda ($22,65 - $6 Abono CxC = $16,65 · Ref 021678)"),
+            ]
+            for ref_c, m_bs_c, m_usd_c, tasa_c, nota_c in comisiones_05:
+                ext_c = (
+                    bd.query(_EXT5)
+                    .filter(_EXT5.instrumento_id == 9, _EXT5.referencia == ref_c)
+                    .first()
+                )
+                if not bd.query(_PG5).filter(_PG5.referencia == ref_c, _PG5.anulado.is_(False)).first():
+                    bd.add(
+                        _PG5(
+                            venta_id=None,
+                            instrumento_id=9,
+                            fecha=_d5(2026, 12, 5),
+                            tipo_movimiento=_TMP5.EGRESO.value,
+                            tipo_documento=_TDP5.LIQUIDACION_COMISION.value,
+                            monto_moneda_origen=m_bs_c,
+                            moneda="BS",
+                            tasa_bcv_dia=_D5("935.48"),
+                            tasa_usdt_dia=tasa_c,
+                            usd_nominal=m_usd_c,
+                            usd_real=m_usd_c,
+                            cubre_promo_usd=_D5("0.00"),
+                            referencia=ref_c,
+                            estado_verificacion=_EVP5.CONFIRMADO.value,
+                            conciliado=bool(ext_c),
+                            extracto_id=ext_c.id if ext_c else None,
+                            nota=nota_c,
+                        )
+                    )
+                    if ext_c:
+                        ext_c.conciliado = True
+                    creados_0512.append(f"COMISION:{ref_c[-6:]}")
+
+            # 2) Rebajar $40 en CxC #4 Cristihan Soto (130 -> 90) y saldar $6 en CxC #6 Alejandra Pineda (6 -> 0 PAGADA)
+            cxc_cris = bd.query(_CXC5).filter(_CXC5.id == 4).first()
+            if cxc_cris and cxc_cris.saldo_pendiente_usd == _D5("130.00"):
+                cxc_cris.saldo_pendiente_usd = _D5("90.00")
+                cxc_cris.observaciones = (cxc_cris.observaciones + " | Abono $40 descontado de comisiones 2da Qna Nov (05/12/26)").strip(" |")
+                creados_0512.append("CXC_CRISTIHAN:130->90")
+
+            cxc_ale = bd.query(_CXC5).filter(_CXC5.id == 6).first()
+            if cxc_ale and cxc_ale.saldo_pendiente_usd == _D5("6.00"):
+                cxc_ale.saldo_pendiente_usd = _D5("0.00")
+                cxc_ale.estado = _ECXC5.PAGADA.value
+                cxc_ale.observaciones = (cxc_ale.observaciones + " | Cancelada ($6) por descuento en comisiones 2da Qna Nov (05/12/26)").strip(" |")
+                creados_0512.append("CXC_ALEJANDRA:6->0_PAGADA")
+
+            # 3) GAS-0014: Pago a Kleiber Delivery (06/12/2026 · Mercantil Bs 7.084,49 / $7 · Ref 118166)
+            if not bd.query(_GO5).filter(_GO5.codigo == "GAS-0014").first():
+                pg_del = _PG5(
+                    venta_id=None,
+                    instrumento_id=9,
+                    fecha=_d5(2026, 12, 6),
+                    tipo_movimiento=_TMP5.EGRESO.value,
+                    tipo_documento=_TDP5.GASTO_OPERATIVO.value,
+                    monto_moneda_origen=_D5("7084.49"),
+                    moneda="BS",
+                    tasa_bcv_dia=_D5("1012.07"),
+                    tasa_usdt_dia=_D5("1012.07"),
+                    usd_nominal=_D5("7.00"),
+                    usd_real=_D5("7.00"),
+                    cubre_promo_usd=_D5("0.00"),
+                    referencia="118166",
+                    estado_verificacion=_EVP5.CONFIRMADO.value,
+                    nota="GAS-0014 · TRANSPORTE · Pago a Kleiber Delivery ($3 cajas FM->Centro, $1 MRW, $3 adornos/laptop/efectivo 03/12)",
+                )
+                bd.add(pg_del)
+                bd.flush()
+                bd.add(
+                    _GO5(
+                        codigo="GAS-0014",
+                        fecha=_d5(2026, 12, 6),
+                        categoria="TRANSPORTE",
+                        sucursal_id=2,
+                        proveedor="Kleiber Delivery",
+                        factura_comprobante="118166",
+                        referencia_pago="118166",
+                        descripcion="Pago a Kleiber Delivery ($3 cajas FM->Centro, $1 MRW, $3 adornos/laptop/efectivo cierre 03/12)",
+                        moneda="BS",
+                        monto_origen=_D5("7084.49"),
+                        tasa_bcv=_D5("1012.07"),
+                        monto_usd=_D5("7.00"),
+                        instrumento_id=9,
+                        pago_egreso_id=pg_del.id,
+                        usuario_id=uid5,
+                    )
+                )
+                creados_0512.append("GASTO:GAS-0014(DELIVERY)")
+
+            bd.flush()
+            m_ok5 = bd.query(_EXT5).filter(_EXT5.instrumento_id == 9, _EXT5.conciliado.is_(True)).count()
+            m_pend5 = bd.query(_EXT5).filter(_EXT5.instrumento_id == 9, _EXT5.conciliado.is_(False)).count()
+            print(
+                f"[SYNC-COMISIONES-0512-DELIVERY] OK creados={creados_0512} MERCANTIL(ok={m_ok5},pend={m_pend5})",
+                flush=True,
+            )
+        except Exception as _exc_0512:
+            print(f"[SYNC-COMISIONES-0512-DELIVERY] ERROR {_exc_0512}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
