@@ -1,15 +1,31 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, CheckSquare, Copy } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  CheckSquare,
+  Copy,
+  FileSpreadsheet,
+  Pencil,
+  Plus,
+  X,
+} from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { usePermisos } from "@/lib/permisos";
 import {
   copiarTextoPortapapeles,
   formatearWhatsAppPago,
 } from "@/lib/whatsapp";
-import { ErrorApi, fechaHoyCaracas, formatearUsd, solicitarApi } from "@/servicios/api";
-import type { TasaHoy } from "@/tipos/dominio";
+import {
+  ErrorApi,
+  descargarPdfApi,
+  fechaHoyCaracas,
+  formatearUsd,
+  solicitarApi,
+} from "@/servicios/api";
+import type { Sucursal, TasaHoy } from "@/tipos/dominio";
 import type {
   CuentaPorCobrarResumen,
   InstrumentoFinanciero,
@@ -19,9 +35,11 @@ import type {
 import { usarAutoRefresco } from "@/lib/autoSync";
 export default function PaginaFinanzasPagos() {
   const { usuario } = usarSesion();
+  const { esAdmin, esDireccion } = usePermisos();
   const [pagos, setPagos] = useState<PagoBandeja[]>([]);
   const [cuentas, setCuentas] = useState<CuentaPorCobrarResumen[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
+  const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [tasaHoy, setTasaHoy] = useState<TasaHoy | null>(null);
   const [filtroInst, setFiltroInst] = useState("");
   const [busqueda, setBusqueda] = useState("");
@@ -30,29 +48,50 @@ export default function PaginaFinanzasPagos() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+  const [guardandoModal, setGuardandoModal] = useState(false);
 
   const [cxcAbono, setCxcAbono] = useState<CuentaPorCobrarResumen | null>(null);
   const [instAbono, setInstAbono] = useState("");
   const [montoAbono, setMontoAbono] = useState("");
   const [refAbono, setRefAbono] = useState("");
 
+  // Modal + Nueva CxC
+  const [modalNuevaCxc, setModalNuevaCxc] = useState(false);
+  const [cxcClienteNombre, setCxcClienteNombre] = useState("");
+  const [cxcSucursalId, setCxcSucursalId] = useState("");
+  const [cxcMontoOriginal, setCxcMontoOriginal] = useState("");
+  const [cxcNroNota, setCxcNroNota] = useState("");
+  const [cxcFechaOriginal, setCxcFechaOriginal] = useState(fechaHoyCaracas());
+  const [cxcFechaVenc, setCxcFechaVenc] = useState("");
+  const [cxcObs, setCxcObs] = useState("");
+
+  // Modal Editar CxC (DIRECCION)
+  const [cxcEditar, setCxcEditar] = useState<CuentaPorCobrarResumen | null>(null);
+  const [editMontoOriginal, setEditMontoOriginal] = useState("");
+  const [editSaldoPendiente, setEditSaldoPendiente] = useState("");
+  const [editNroNota, setEditNroNota] = useState("");
+  const [editObs, setEditObs] = useState("");
+  const [editEstado, setEditEstado] = useState<"PENDIENTE" | "PAGADA" | "ANULADA">("PENDIENTE");
+
   const cargarDatos = useCallback(async () => {
     setCargando(true);
     setError(null);
     try {
       const qs = filtroInst ? `?instrumento_id=${filtroInst}` : "";
-      const [respPagos, respCxc, respInst, respTasa] = await Promise.all([
+      const [respPagos, respCxc, respInst, respTasa, respSuc] = await Promise.all([
         solicitarApi<PagoBandeja[]>(`/api/finanzas/pagos${qs}`),
         solicitarApi<CuentaPorCobrarResumen[]>(
           "/api/finanzas/cuentas-por-cobrar?tipo=CLIENTE&estado=PENDIENTE"
         ),
         solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
         solicitarApi<TasaHoy>("/api/tasas/hoy").catch(() => null),
+        solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
       ]);
       setPagos(respPagos);
       setCuentas(respCxc);
       setInstrumentos(respInst);
       setTasaHoy(respTasa);
+      setSucursales(respSuc);
       if (respInst[0] && !instAbono) setInstAbono(String(respInst[0].id));
     } catch (err) {
       setError(
@@ -136,6 +175,109 @@ export default function PaginaFinanzasPagos() {
     }
   };
 
+  const crearCxcManual = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setError(null);
+    setExito(null);
+    setGuardandoModal(true);
+    try {
+      const res = await solicitarApi<{ mensaje?: string }>(
+        "/api/finanzas/cuentas-por-cobrar",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            cliente_nombre: cxcClienteNombre.trim(),
+            sucursal_id: cxcSucursalId ? Number(cxcSucursalId) : null,
+            monto_original_usd: Number(cxcMontoOriginal),
+            nro_nota_anterior: cxcNroNota.trim(),
+            fecha_venta_original: cxcFechaOriginal || null,
+            fecha_vencimiento: cxcFechaVenc || null,
+            observaciones: cxcObs.trim(),
+          }),
+        }
+      );
+      setModalNuevaCxc(false);
+      setCxcClienteNombre("");
+      setCxcSucursalId("");
+      setCxcMontoOriginal("");
+      setCxcNroNota("");
+      setCxcFechaOriginal(fechaHoyCaracas());
+      setCxcFechaVenc("");
+      setCxcObs("");
+      setExito(res.mensaje || "Cuenta por cobrar registrada correctamente.");
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo crear la cuenta por cobrar."
+      );
+    } finally {
+      setGuardandoModal(false);
+    }
+  };
+
+  const abrirEditarCxc = (c: CuentaPorCobrarResumen) => {
+    setError(null);
+    setExito(null);
+    setCxcEditar(c);
+    setEditMontoOriginal(String(c.monto_original_usd));
+    setEditSaldoPendiente(String(c.saldo_pendiente_usd));
+    setEditNroNota(c.numero_venta || "");
+    setEditObs("");
+    setEditEstado(c.estado);
+  };
+
+  const guardarEdicionCxc = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!cxcEditar) return;
+    setError(null);
+    setExito(null);
+    setGuardandoModal(true);
+    try {
+      const res = await solicitarApi<{ mensaje?: string }>(
+        `/api/finanzas/cuentas-por-cobrar/${cxcEditar.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            monto_original_usd: Number(editMontoOriginal),
+            saldo_pendiente_usd: Number(editSaldoPendiente),
+            nro_nota_anterior: editNroNota.trim(),
+            observaciones: editObs.trim(),
+            estado: editEstado,
+          }),
+        }
+      );
+      setCxcEditar(null);
+      setExito(res.mensaje || `Cuenta por cobrar #${cxcEditar.id} actualizada.`);
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo actualizar la cuenta por cobrar."
+      );
+    } finally {
+      setGuardandoModal(false);
+    }
+  };
+
+  const exportarCxcExcel = async () => {
+    setError(null);
+    try {
+      await descargarPdfApi(
+        "/api/finanzas/cuentas-por-cobrar/excel",
+        "Cuentas_por_Cobrar_Tekio.xlsx"
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo exportar las cuentas por cobrar a Excel."
+      );
+    }
+  };
+
   const pagosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     if (!q) return pagos;
@@ -199,18 +341,40 @@ export default function PaginaFinanzasPagos() {
           </p>
         </div>
 
-        <select
-          value={filtroInst}
-          onChange={(e) => setFiltroInst(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-        >
-          <option value="">Todos los instrumentos</option>
-          {instrumentos.map((i) => (
-            <option key={i.id} value={i.id}>
-              {i.nombre}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          {esAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setModalNuevaCxc(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Nueva CxC
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportarCxcExcel()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Exportar Excel
+              </button>
+            </>
+          )}
+          <select
+            value={filtroInst}
+            onChange={(e) => setFiltroInst(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+          >
+            <option value="">Todos los instrumentos</option>
+            {instrumentos.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.nombre}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {error && (
@@ -364,7 +528,17 @@ export default function PaginaFinanzasPagos() {
                   <td className="px-4 py-3 text-right font-black text-[#C9461A]">
                     {formatearUsd(c.saldo_pendiente_usd)}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                    {esDireccion && (
+                      <button
+                        type="button"
+                        onClick={() => abrirEditarCxc(c)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[#191818] text-xs font-bold cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                        Editar
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -382,6 +556,256 @@ export default function PaginaFinanzasPagos() {
           </table>
         )}
       </div>
+
+      {modalNuevaCxc && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-black text-[#191818]">
+                Nueva Cuenta por Cobrar (Manual)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalNuevaCxc(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={crearCxcManual} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nombre del cliente *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={160}
+                  value={cxcClienteNombre}
+                  onChange={(e) => setCxcClienteNombre(e.target.value)}
+                  placeholder="Ej. María Pérez o Empresa C.A."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Sucursal
+                  </label>
+                  <select
+                    value={cxcSucursalId}
+                    onChange={(e) => setCxcSucursalId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">Sucursal por defecto</option>
+                    {sucursales.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Monto Original USD *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={cxcMontoOriginal}
+                    onChange={(e) => setCxcMontoOriginal(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Nro. Nota / Ref.
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={cxcNroNota}
+                    onChange={(e) => setCxcNroNota(e.target.value)}
+                    placeholder="Ej. NE-0012"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Fecha Original
+                  </label>
+                  <input
+                    type="date"
+                    value={cxcFechaOriginal}
+                    onChange={(e) => setCxcFechaOriginal(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Vencimiento
+                  </label>
+                  <input
+                    type="date"
+                    value={cxcFechaVenc}
+                    onChange={(e) => setCxcFechaVenc(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Observaciones
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={cxcObs}
+                  onChange={(e) => setCxcObs(e.target.value)}
+                  placeholder="Detalle del acuerdo de pago o saldo migrado..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalNuevaCxc(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoModal}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {guardandoModal ? "Guardando..." : "Crear CxC"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {cxcEditar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-black text-[#191818]">
+                  Editar CxC #{cxcEditar.id}
+                </h3>
+                <p className="text-xs text-slate-500">{cxcEditar.cliente}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCxcEditar(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={guardarEdicionCxc} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Monto Original USD
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={editMontoOriginal}
+                    onChange={(e) => setEditMontoOriginal(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Saldo Pendiente USD
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={editSaldoPendiente}
+                    onChange={(e) => setEditSaldoPendiente(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Nro. Nota Anterior
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={editNroNota}
+                    onChange={(e) => setEditNroNota(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Estado
+                  </label>
+                  <select
+                    value={editEstado}
+                    onChange={(e) =>
+                      setEditEstado(
+                        e.target.value as "PENDIENTE" | "PAGADA" | "ANULADA"
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-bold"
+                  >
+                    <option value="PENDIENTE">PENDIENTE</option>
+                    <option value="PAGADA">PAGADA</option>
+                    <option value="ANULADA">ANULADA</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Observaciones
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={editObs}
+                  onChange={(e) => setEditObs(e.target.value)}
+                  placeholder="Motivo del ajuste..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCxcEditar(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoModal}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {guardandoModal ? "Guardando..." : "Guardar cambios"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {cxcAbono && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">

@@ -7,11 +7,15 @@ import {
   FileDown,
   FileSpreadsheet,
   MessageCircle,
+  Pencil,
   Plus,
+  Trash2,
+  X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import ModalResumenEjecutivoPL from "@/components/ModalResumenEjecutivoPL";
 import PanelImportacionAdmin from "@/components/PanelImportacionAdmin";
+import { usePermisos } from "@/lib/permisos";
 import {
   ErrorApi,
   descargarPdfApi,
@@ -37,7 +41,9 @@ interface GastoItem {
   descripcion: string;
   moneda: string;
   monto_origen: number;
+  tasa_bcv?: number;
   monto_usd: number;
+  instrumento_id?: number;
   instrumento: string;
   usuario: string;
 }
@@ -84,6 +90,7 @@ const CATEGORIAS = [
 ];
 
 export default function PaginaContabilidadPyL() {
+  const { esDireccion } = usePermisos();
   const hoy = fechaHoyCaracas();
   const inicioMes = `${hoy.slice(0, 8)}01`;
 
@@ -115,6 +122,18 @@ export default function PaginaContabilidadPyL() {
   const [referenciaPago, setReferenciaPago] = useState("");
   const [descripcion, setDescripcion] = useState("");
   const [filtroSubServicio, setFiltroSubServicio] = useState("");
+
+  // Modal Editar Gasto (DIRECCION)
+  const [gastoEditar, setGastoEditar] = useState<GastoItem | null>(null);
+  const [editFecha, setEditFecha] = useState("");
+  const [editCategoria, setEditCategoria] = useState("OTROS");
+  const [editProveedor, setEditProveedor] = useState("");
+  const [editReferenciaPago, setEditReferenciaPago] = useState("");
+  const [editDescripcion, setEditDescripcion] = useState("");
+  const [editMontoOrigen, setEditMontoOrigen] = useState("");
+  const [editTasaBcv, setEditTasaBcv] = useState("");
+  const [editInstrumentoId, setEditInstrumentoId] = useState("");
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -191,6 +210,84 @@ export default function PaginaContabilidadPyL() {
       setError(err instanceof ErrorApi ? err.message : "No se pudo registrar el gasto.");
     } finally {
       setGuardando(false);
+    }
+  };
+
+  const abrirEditarGasto = (g: GastoItem) => {
+    setError(null);
+    setExito(null);
+    setGastoEditar(g);
+    setEditFecha(g.fecha);
+    setEditCategoria(g.categoria);
+    setEditProveedor(g.proveedor || "");
+    setEditReferenciaPago(g.referencia_pago || g.factura_comprobante || "");
+    setEditDescripcion(g.descripcion || "");
+    setEditMontoOrigen(String(g.monto_origen));
+    setEditTasaBcv(g.tasa_bcv ? String(g.tasa_bcv) : "");
+    const instId =
+      g.instrumento_id ??
+      instrumentos.find((i) => i.nombre === g.instrumento)?.id;
+    setEditInstrumentoId(instId ? String(instId) : "");
+  };
+
+  const guardarEdicionGasto = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!gastoEditar) return;
+    setError(null);
+    setExito(null);
+    setGuardandoEdicion(true);
+    try {
+      const payload: Record<string, unknown> = {
+        fecha: editFecha,
+        categoria: editCategoria,
+        proveedor: editProveedor.trim(),
+        referencia_pago: editReferenciaPago.trim(),
+        descripcion: editDescripcion.trim(),
+        monto_origen: Number(editMontoOrigen),
+        instrumento_id: editInstrumentoId ? Number(editInstrumentoId) : null,
+      };
+      if (editTasaBcv && Number(editTasaBcv) > 0) {
+        payload.tasa_bcv = Number(editTasaBcv);
+      }
+      const res = await solicitarApi<{ mensaje?: string }>(
+        `/api/finanzas/gastos/${gastoEditar.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        }
+      );
+      setGastoEditar(null);
+      setExito(res.mensaje || `Gasto ${gastoEditar.codigo} actualizado.`);
+      await cargar();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi ? err.message : "No se pudo actualizar el gasto."
+      );
+    } finally {
+      setGuardandoEdicion(false);
+    }
+  };
+
+  const eliminarGasto = async (g: GastoItem) => {
+    const ok = window.confirm(
+      `¿Seguro que deseas eliminar el gasto ${g.codigo} (${formatearUsd(g.monto_usd)})? Se revertirá el saldo en Tesorería.`
+    );
+    if (!ok) return;
+    setError(null);
+    setExito(null);
+    try {
+      const res = await solicitarApi<{ mensaje?: string }>(
+        `/api/finanzas/gastos/${g.id}`,
+        { method: "DELETE" }
+      );
+      setExito(
+        res.mensaje || `Gasto ${g.codigo} eliminado y saldo de Tesorería revertido.`
+      );
+      await cargar();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi ? err.message : "No se pudo eliminar el gasto."
+      );
     }
   };
 
@@ -458,6 +555,7 @@ export default function PaginaContabilidadPyL() {
                   <th className="px-3 py-2">Proveedor / Factura</th>
                   <th className="px-3 py-2">Cuenta</th>
                   <th className="px-3 py-2 text-right">Monto USD</th>
+                  {esDireccion && <th className="px-3 py-2 text-right">Acciones</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 tabular-nums">
@@ -490,6 +588,26 @@ export default function PaginaContabilidadPyL() {
                     <td className="px-3 py-2 text-right font-black text-red-700">
                       -{formatearUsd(g.monto_usd)}
                     </td>
+                    {esDireccion && (
+                      <td className="px-3 py-2 text-right whitespace-nowrap space-x-1.5">
+                        <button
+                          type="button"
+                          onClick={() => abrirEditarGasto(g)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-[#191818] text-[11px] font-bold cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3 text-[#E85A28]" />
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void eliminarGasto(g)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Eliminar
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -497,6 +615,164 @@ export default function PaginaContabilidadPyL() {
           </div>
         )}
       </div>
+
+      {gastoEditar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-black text-[#191818]">
+                  Editar Gasto {gastoEditar.codigo}
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Los cambios se sincronizan automáticamente con el movimiento de Tesorería.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGastoEditar(null)}
+                className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={guardarEdicionGasto} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Fecha
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editFecha}
+                    onChange={(e) => setEditFecha(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Categoría
+                  </label>
+                  <select
+                    value={editCategoria}
+                    onChange={(e) => setEditCategoria(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white font-bold"
+                  >
+                    {CATEGORIAS.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Cuenta / Instrumento
+                  </label>
+                  <select
+                    required
+                    value={editInstrumentoId}
+                    onChange={(e) => setEditInstrumentoId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white"
+                  >
+                    <option value="">Seleccionar cuenta...</option>
+                    {instrumentos.map((i) => (
+                      <option key={i.id} value={String(i.id)}>
+                        {i.nombre} ({i.moneda})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Monto Origen
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={editMontoOrigen}
+                    onChange={(e) => setEditMontoOrigen(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Tasa BCV (si es en BS)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0"
+                    value={editTasaBcv}
+                    onChange={(e) => setEditTasaBcv(e.target.value)}
+                    placeholder="Auto"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Referencia de pago
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={editReferenciaPago}
+                    onChange={(e) => setEditReferenciaPago(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Proveedor / Beneficiario
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={editProveedor}
+                  onChange={(e) => setEditProveedor(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Descripción
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={editDescripcion}
+                  onChange={(e) => setEditDescripcion(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setGastoEditar(null)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEdicion}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {guardandoEdicion ? "Guardando..." : "Guardar cambios"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <ModalResumenEjecutivoPL
         abierto={modalResumenWa}

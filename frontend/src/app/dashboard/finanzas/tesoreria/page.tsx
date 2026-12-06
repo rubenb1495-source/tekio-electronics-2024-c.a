@@ -7,18 +7,24 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  FileSpreadsheet,
+  Plus,
+  Trash2,
+  X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { usePermisos } from "@/lib/permisos";
 import { copiarTextoPortapapeles } from "@/lib/whatsapp";
 import {
   ErrorApi,
+  descargarPdfApi,
   fechaHoyCaracas,
   formatearBs,
   formatearUsd,
   solicitarApi,
 } from "@/servicios/api";
-import type { InstrumentoFinanciero } from "@/tipos/finanzas";
+import type { InstrumentoFinanciero, PagoBandeja } from "@/tipos/finanzas";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
 interface MovimientoTesoreriaResumen {
@@ -46,14 +52,26 @@ interface MovimientoTesoreriaResumen {
 
 export default function PaginaTesoreriaDivisas() {
   const { tasaHoy } = usarSesion();
+  const { esAdmin, esDireccion } = usePermisos();
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
   const [movimientos, setMovimientos] = useState<MovimientoTesoreriaResumen[]>([]);
+  const [pagosCuentas, setPagosCuentas] = useState<PagoBandeja[]>([]);
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
+
+  // Modal + Ingreso / Egreso directo
+  const [modalDirecto, setModalDirecto] = useState(false);
+  const [dirTipo, setDirTipo] = useState<"INGRESO" | "EGRESO">("INGRESO");
+  const [dirInstrumentoId, setDirInstrumentoId] = useState("");
+  const [dirFecha, setDirFecha] = useState(fechaHoyCaracas());
+  const [dirMonto, setDirMonto] = useState("");
+  const [dirReferencia, setDirReferencia] = useState("");
+  const [dirNota, setDirNota] = useState("");
+  const [guardandoDirecto, setGuardandoDirecto] = useState(false);
 
   // Formulario
   const [tipo, setTipo] = useState<"TRANSFERENCIA" | "CAMBIO_DIVISA">("CAMBIO_DIVISA");
@@ -70,12 +88,14 @@ export default function PaginaTesoreriaDivisas() {
     setCargando(true);
     setError(null);
     try {
-      const [insts, movs] = await Promise.all([
+      const [insts, movs, pagosResp] = await Promise.all([
         solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
         solicitarApi<MovimientoTesoreriaResumen[]>("/api/finanzas/tesoreria"),
+        solicitarApi<PagoBandeja[]>("/api/finanzas/pagos").catch(() => []),
       ]);
       setInstrumentos(insts);
       setMovimientos(movs);
+      setPagosCuentas(pagosResp);
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -208,16 +228,134 @@ export default function PaginaTesoreriaDivisas() {
     );
   }, [movimientos, busqueda]);
 
+  const pagosDirectosFiltrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    const base = pagosCuentas.filter((m) => !m.venta_id && m.tipo_documento !== "VENTA");
+    if (!q) return base;
+    return base.filter((m) =>
+      [m.tipo_documento, m.instrumento || "", m.referencia || "", m.nota || "", m.fecha]
+        .join(" ")
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [pagosCuentas, busqueda]);
+
+  const registrarMovimientoDirecto = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setError(null);
+    setExito(null);
+    setGuardandoDirecto(true);
+    try {
+      const res = await solicitarApi<{ mensaje?: string }>(
+        "/api/finanzas/tesoreria/movimiento-directo",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            tipo_movimiento: dirTipo,
+            instrumento_id: Number(dirInstrumentoId),
+            fecha: dirFecha || null,
+            monto_moneda_origen: Number(dirMonto),
+            referencia: dirReferencia.trim(),
+            nota: dirNota.trim(),
+          }),
+        }
+      );
+      setModalDirecto(false);
+      setDirMonto("");
+      setDirReferencia("");
+      setDirNota("");
+      setExito(res.mensaje || "Movimiento directo registrado correctamente.");
+      await cargar();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo registrar el movimiento directo."
+      );
+    } finally {
+      setGuardandoDirecto(false);
+    }
+  };
+
+  const anularMovimiento = async (m: PagoBandeja) => {
+    const ok = window.confirm(
+      `¿Seguro que deseas anular el movimiento #${m.id} (${m.instrumento || "Cuenta"} · ${m.monto_moneda_origen} ${m.moneda})? Esta acción revertirá su impacto en el saldo.`
+    );
+    if (!ok) return;
+    setError(null);
+    setExito(null);
+    try {
+      const res = await solicitarApi<{ mensaje?: string }>(
+        `/api/finanzas/tesoreria/movimientos/${m.id}`,
+        { method: "DELETE" }
+      );
+      setExito(res.mensaje || `Movimiento #${m.id} anulado correctamente.`);
+      await cargar();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo anular el movimiento."
+      );
+    }
+  };
+
+  const exportarTesoreriaExcel = async () => {
+    setError(null);
+    try {
+      await descargarPdfApi(
+        "/api/finanzas/tesoreria/excel",
+        "Tesoreria_Tekio.xlsx"
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo exportar Tesorería a Excel."
+      );
+    }
+  };
+
+  const instDirSeleccionado = instrumentos.find((i) => String(i.id) === dirInstrumentoId);
+
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
-          <ArrowLeftRight className="w-6 h-6 text-[#E85A28]" />
-          Tesorería · Traslados y Cambios de Divisa
-        </h2>
-        <p className="text-sm text-neutral-500">
-          Mueve fondos entre cuentas o registra cambios de divisa con cálculo automático de ganancia o pérdida cambiaria.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
+            <ArrowLeftRight className="w-6 h-6 text-[#E85A28]" />
+            Tesorería · Traslados y Cambios de Divisa
+          </h2>
+          <p className="text-sm text-neutral-500">
+            Mueve fondos entre cuentas o registra cambios de divisa con cálculo automático de ganancia o pérdida cambiaria.
+          </p>
+        </div>
+
+        {esAdmin && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!dirInstrumentoId && instrumentos[0]) {
+                  setDirInstrumentoId(String(instrumentos[0].id));
+                }
+                setModalDirecto(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-xs font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Ingreso / Egreso
+            </button>
+            <button
+              type="button"
+              onClick={() => void exportarTesoreriaExcel()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Exportar Excel
+            </button>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -495,6 +633,211 @@ export default function PaginaTesoreriaDivisas() {
           </div>
         )}
       </div>
+
+      {/* Movimientos Directos y Otros Movimientos de Tesorería */}
+      <div className="bg-white/80 backdrop-blur-md border border-white/70 rounded-2xl p-5 shadow-[0_8px_30px_rgb(0,0,0,0.04)] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-[#191818]">
+              Movimientos Directos y Ajustes de Cuentas ({pagosDirectosFiltrados.length})
+            </h3>
+            <p className="text-xs text-neutral-500">
+              Ingresos, egresos directos, abonos y movimientos no vinculados a notas de venta.
+            </p>
+          </div>
+        </div>
+
+        {cargando ? (
+          <div className="h-20 rounded-xl bg-neutral-100 animate-pulse" />
+        ) : pagosDirectosFiltrados.length === 0 ? (
+          <p className="text-sm text-neutral-500 py-5 text-center">
+            No hay movimientos directos registrados.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-neutral-50 border-b border-neutral-200 uppercase text-[10px] text-neutral-500">
+                <tr>
+                  <th className="px-3 py-2.5">ID / Fecha</th>
+                  <th className="px-3 py-2.5">Instrumento / Tipo</th>
+                  <th className="px-3 py-2.5">Referencia / Nota</th>
+                  <th className="px-3 py-2.5 text-right">Monto</th>
+                  {esDireccion && <th className="px-3 py-2.5 text-right">Acciones</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 tabular-nums">
+                {pagosDirectosFiltrados.map((m) => (
+                  <tr key={m.id} className="hover:bg-white/60">
+                    <td className="px-3 py-2.5">
+                      <p className="font-mono font-bold text-[#191818]">#{m.id}</p>
+                      <p className="text-[11px] text-neutral-500">{m.fecha}</p>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <p className="font-semibold text-[#191818]">{m.instrumento || "—"}</p>
+                      <span className="inline-block px-2 py-0.5 rounded-full bg-[#FDF0EB] text-[#E85A28] font-bold text-[10px]">
+                        {m.tipo_documento}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <p className="font-mono text-[#191818]">{m.referencia || "—"}</p>
+                      <p className="text-[11px] text-neutral-500">{m.nota || "—"}</p>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-bold text-[#191818]">
+                      {m.moneda === "BS"
+                        ? formatearBs(m.monto_moneda_origen)
+                        : `${formatearUsd(m.monto_moneda_origen)} ${m.moneda}`}
+                    </td>
+                    {esDireccion && (
+                      <td className="px-3 py-2.5 text-right">
+                        {!m.venta_id && m.tipo_documento !== "VENTA" && (
+                          <button
+                            type="button"
+                            onClick={() => void anularMovimiento(m)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Anular
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Modal + Ingreso / Egreso directo */}
+      {modalDirecto && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-black text-[#191818]">
+                Registrar Ingreso / Egreso Directo
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalDirecto(false)}
+                className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={registrarMovimientoDirecto} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Tipo de movimiento
+                  </label>
+                  <select
+                    value={dirTipo}
+                    onChange={(e) =>
+                      setDirTipo(e.target.value as "INGRESO" | "EGRESO")
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white font-bold"
+                  >
+                    <option value="INGRESO">INGRESO (+)</option>
+                    <option value="EGRESO">EGRESO (-)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Fecha
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={dirFecha}
+                    onChange={(e) => setDirFecha(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Instrumento / Cuenta *
+                </label>
+                <select
+                  required
+                  value={dirInstrumentoId}
+                  onChange={(e) => setDirInstrumentoId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white"
+                >
+                  <option value="">Seleccionar cuenta...</option>
+                  {instrumentos.map((i) => (
+                    <option key={i.id} value={String(i.id)}>
+                      {i.nombre} ({i.moneda})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Monto ({instDirSeleccionado?.moneda || "Moneda"}) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={dirMonto}
+                    onChange={(e) => setDirMonto(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Referencia
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={dirReferencia}
+                    onChange={(e) => setDirReferencia(e.target.value)}
+                    placeholder="Nro. ref / recibo"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Concepto / Nota *
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  minLength={3}
+                  maxLength={500}
+                  value={dirNota}
+                  onChange={(e) => setDirNota(e.target.value)}
+                  placeholder="Ej. Aporte de capital, ajuste de caja, comisión bancaria..."
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalDirecto(false)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoDirecto}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {guardandoDirecto ? "Guardando..." : "Registrar"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

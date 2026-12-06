@@ -1,12 +1,40 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, FileDown, FileSpreadsheet } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileDown,
+  FileSpreadsheet,
+  Plus,
+  X,
+} from "lucide-react";
 import PanelImportacionAdmin from "@/components/PanelImportacionAdmin";
+import { usePermisos } from "@/lib/permisos";
 import { ErrorApi, descargarPdfApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
+
+const CATEGORIAS_CONCILIACION = [
+  "COMISIONES_BANCARIAS",
+  "SERVICIOS",
+  "ALQUILER_TIENDA",
+  "ALQUILER_ALMACEN",
+  "CONDOMINIO",
+  "NOMINA",
+  "PUBLICIDAD",
+  "MANTENIMIENTO",
+  "IMPUESTOS",
+  "LOGISTICA_ENVIOS",
+  "OTROS",
+];
+
+type TipoRegistroConciliacion =
+  | "COMISION_BANCARIA"
+  | "GASTO_OPERATIVO"
+  | "INGRESO_TESORERIA"
+  | "EGRESO_TESORERIA";
 interface PartidaConciliacion {
   id: number;
   lote_codigo: string;
@@ -31,12 +59,21 @@ interface PagoTransito {
 }
 
 export default function PaginaConciliacionAvanzada() {
+  const { esAdmin } = usePermisos();
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
   const [instrumentoId, setInstrumentoId] = useState("");
   const [partidas, setPartidas] = useState<PartidaConciliacion[]>([]);
   const [enTransito, setEnTransito] = useState<PagoTransito[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+
+  // Modal + Registrar y Conciliar
+  const [partidaRegistrar, setPartidaRegistrar] = useState<PartidaConciliacion | null>(null);
+  const [tipoRegistro, setTipoRegistro] = useState<TipoRegistroConciliacion>("COMISION_BANCARIA");
+  const [categoriaReg, setCategoriaReg] = useState("COMISIONES_BANCARIAS");
+  const [proveedorReg, setProveedorReg] = useState("");
+  const [descripcionReg, setDescripcionReg] = useState("");
+  const [registrando, setRegistrando] = useState(false);
 
   useEffect(() => {
     solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true")
@@ -75,6 +112,55 @@ export default function PaginaConciliacionAvanzada() {
     });
     setExito("Partida conciliada manualmente.");
     await cargar();
+  };
+
+  const abrirModalRegistrar = (p: PartidaConciliacion) => {
+    setError(null);
+    setExito(null);
+    setPartidaRegistrar(p);
+    const esDebito = p.tipo_movimiento === "DEBITO" || p.monto_banco < 0;
+    setTipoRegistro(esDebito ? "COMISION_BANCARIA" : "INGRESO_TESORERIA");
+    setCategoriaReg(esDebito ? "COMISIONES_BANCARIAS" : "OTROS");
+    setProveedorReg(p.instrumento || "");
+    setDescripcionReg(p.descripcion || "");
+  };
+
+  const enviarRegistrarYConciliar = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!partidaRegistrar) return;
+    setError(null);
+    setExito(null);
+    setRegistrando(true);
+    try {
+      const res = await solicitarApi<{ mensaje?: string }>(
+        `/api/finanzas/conciliacion/extractos/${partidaRegistrar.id}/registrar-y-conciliar`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            tipo_registro: tipoRegistro,
+            categoria:
+              tipoRegistro === "COMISION_BANCARIA"
+                ? "COMISIONES_BANCARIAS"
+                : categoriaReg,
+            proveedor: proveedorReg.trim(),
+            descripcion: descripcionReg.trim(),
+          }),
+        }
+      );
+      setPartidaRegistrar(null);
+      setExito(
+        res.mensaje || "Movimiento registrado y conciliado automáticamente."
+      );
+      await cargar();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo registrar y conciliar el movimiento."
+      );
+    } finally {
+      setRegistrando(false);
+    }
   };
 
   return (
@@ -165,11 +251,27 @@ export default function PaginaConciliacionAvanzada() {
                         {p.estado}
                       </span>
                     </td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="px-3 py-2 text-right whitespace-nowrap space-x-1">
                       {p.estado !== "CONCILIADO" && (
-                        <button type="button" onClick={() => void marcarConciliado(p.id)} className="px-2.5 py-1 rounded-lg bg-[#191818] text-white text-[11px] font-bold cursor-pointer">
-                          Conciliar
-                        </button>
+                        <>
+                          {esAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => abrirModalRegistrar(p)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E85A28] hover:bg-[#D14D1F] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              Registrar y Conciliar
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void marcarConciliado(p.id)}
+                            className="px-2.5 py-1 rounded-lg bg-[#191818] text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Conciliar
+                          </button>
+                        </>
                       )}
                     </td>
                   </tr>
@@ -209,6 +311,138 @@ export default function PaginaConciliacionAvanzada() {
           </div>
         </div>
       </div>
+
+      {/* Modal + Registrar y Conciliar */}
+      {partidaRegistrar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-black text-[#191818]">
+                  Registrar y Conciliar
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Extracto #{partidaRegistrar.id} · {partidaRegistrar.instrumento}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPartidaRegistrar(null)}
+                className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#F6F6F6] border border-neutral-200 grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-neutral-500">Fecha</p>
+                <p className="font-semibold text-[#191818]">{partidaRegistrar.fecha_movimiento}</p>
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase text-neutral-500">Referencia</p>
+                <p className="font-mono font-bold text-[#191818]">{partidaRegistrar.referencia || "—"}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-[10px] font-bold uppercase text-neutral-500">Monto</p>
+                <p className="font-black text-[#E85A28] tabular-nums">
+                  {partidaRegistrar.tipo_movimiento === "DEBITO" ? "-" : "+"}
+                  {Math.abs(partidaRegistrar.monto_banco).toFixed(2)}
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={enviarRegistrarYConciliar} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Tipo de registro
+                </label>
+                <select
+                  value={tipoRegistro}
+                  onChange={(e) => {
+                    const val = e.target.value as TipoRegistroConciliacion;
+                    setTipoRegistro(val);
+                    if (val === "COMISION_BANCARIA") {
+                      setCategoriaReg("COMISIONES_BANCARIAS");
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white font-bold"
+                >
+                  <option value="COMISION_BANCARIA">Comisión Bancaria (Gasto + Egreso)</option>
+                  <option value="GASTO_OPERATIVO">Gasto Operativo (Gasto + Egreso)</option>
+                  <option value="INGRESO_TESORERIA">Ingreso Directo a Tesorería</option>
+                  <option value="EGRESO_TESORERIA">Egreso Directo de Tesorería</option>
+                </select>
+              </div>
+
+              {(tipoRegistro === "GASTO_OPERATIVO" || tipoRegistro === "COMISION_BANCARIA") && (
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Categoría
+                  </label>
+                  <select
+                    value={categoriaReg}
+                    onChange={(e) => setCategoriaReg(e.target.value)}
+                    disabled={tipoRegistro === "COMISION_BANCARIA"}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white disabled:bg-neutral-100"
+                  >
+                    {CATEGORIAS_CONCILIACION.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Proveedor / Banco
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={proveedorReg}
+                  onChange={(e) => setProveedorReg(e.target.value)}
+                  placeholder="Ej. Banco Mercantil, Corpoelec..."
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Descripción
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={descripcionReg}
+                  onChange={(e) => setDescripcionReg(e.target.value)}
+                  placeholder="Concepto del movimiento bancario..."
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPartidaRegistrar(null)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={registrando}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {registrando ? "Procesando..." : "Registrar y Conciliar"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -8,13 +8,17 @@ import {
   CheckCircle2,
   Copy,
   FileDown,
+  FileSpreadsheet,
+  Pencil,
   Plus,
   Printer,
   Receipt,
   RotateCcw,
+  X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import PanelApartadosCobros from "@/componentes/PanelApartadosCobros";
+import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import {
   copiarTextoPortapapeles,
@@ -27,11 +31,17 @@ import {
   formatearUsd,
   solicitarApi,
 } from "@/servicios/api";
-import type { VentaResumen } from "@/tipos/finanzas";
+import type {
+  InstrumentoFinanciero,
+  UsuarioOperativo,
+  VentaResumen,
+} from "@/tipos/finanzas";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
 export default function PaginaHistorialVentas() {
-  const { puedeAnular } = usePermisos();
+  const { usuario } = usarSesion();
+  const { puedeAnular, esAdmin } = usePermisos();
+  const esDireccion = usuario?.rol === "DIRECCION";
   const [tabActiva, setTabActiva] = useState<"historial" | "apartados">("historial");
   const [conteoApartados, setConteoApartados] = useState<number>(0);
   const [ventas, setVentas] = useState<VentaResumen[]>([]);
@@ -44,6 +54,23 @@ export default function PaginaHistorialVentas() {
   const [ventaAnular, setVentaAnular] = useState<VentaResumen | null>(null);
   const [motivo, setMotivo] = useState("");
   const [procesando, setProcesando] = useState(false);
+
+  // Corrección de venta (solo DIRECCION)
+  const [asesores, setAsesores] = useState<UsuarioOperativo[]>([]);
+  const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
+  const [ventaCorregir, setVentaCorregir] = useState<VentaResumen | null>(null);
+  const [asesorEdit, setAsesorEdit] = useState<string>("");
+  const [notaEdit, setNotaEdit] = useState<string>("");
+  const [pagosEdit, setPagosEdit] = useState<
+    {
+      pago_id: number;
+      moneda: string;
+      monto: number;
+      instrumento_id: string;
+      referencia: string;
+    }[]
+  >([]);
+  const [exportandoExcel, setExportandoExcel] = useState(false);
 
   const cargarVentas = useCallback(async () => {
     setCargando(true);
@@ -72,7 +99,99 @@ export default function PaginaHistorialVentas() {
     void cargarVentas();
   }, [cargarVentas]);
 
+  useEffect(() => {
+    if (!esDireccion) return;
+    Promise.all([
+      solicitarApi<UsuarioOperativo[]>("/api/usuarios/operativos").catch(() => []),
+      solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos").catch(() => []),
+    ]).then(([ops, insts]) => {
+      setAsesores(ops);
+      setInstrumentos(insts);
+    });
+  }, [esDireccion]);
+
   usarAutoRefresco(cargarVentas);
+
+  const abrirModalCorregir = (v: VentaResumen) => {
+    setError(null);
+    setExito(null);
+    setVentaCorregir(v);
+    setAsesorEdit(v.asesor_id ? String(v.asesor_id) : "");
+    setNotaEdit(v.nota || "");
+    const pagosActivos = (v.pagos || [])
+      .filter((p) => !p.anulado)
+      .map((p) => {
+        const instMatch = instrumentos.find(
+          (i) => i.nombre === p.instrumento && i.moneda === p.moneda
+        );
+        return {
+          pago_id: p.id,
+          moneda: p.moneda,
+          monto: p.monto_moneda_origen,
+          instrumento_id: instMatch ? String(instMatch.id) : "",
+          referencia: p.referencia || "",
+        };
+      });
+    setPagosEdit(pagosActivos);
+  };
+
+  const manejarCorregir = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!ventaCorregir) return;
+    setError(null);
+    setExito(null);
+    setProcesando(true);
+    try {
+      const res = await solicitarApi<{ mensaje?: string }>(
+        `/api/ventas/${ventaCorregir.id}/corregir`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            asesor_id: asesorEdit ? Number(asesorEdit) : null,
+            limpiar_asesor: !asesorEdit,
+            nota: notaEdit,
+            pagos: pagosEdit.map((p) => ({
+              pago_id: p.pago_id,
+              instrumento_id: p.instrumento_id ? Number(p.instrumento_id) : null,
+              referencia: p.referencia,
+            })),
+          }),
+        }
+      );
+      setVentaCorregir(null);
+      setExito(
+        res.mensaje || `Nota ${ventaCorregir.numero_venta} corregida correctamente.`
+      );
+      await cargarVentas();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo guardar la corrección de la venta."
+      );
+    } finally {
+      setProcesando(false);
+    }
+  };
+
+  const manejarExportarExcel = async () => {
+    setError(null);
+    setExportandoExcel(true);
+    try {
+      await descargarPdfApi(
+        "/api/ventas/reporte-excel",
+        "Reporte_Ventas_Tekio.xlsx"
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo exportar el reporte de ventas a Excel."
+      );
+    } finally {
+      setExportandoExcel(false);
+    }
+  };
 
   const manejarAnular = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -146,13 +265,26 @@ export default function PaginaHistorialVentas() {
           </p>
         </div>
 
-        <Link
-          href="/dashboard/ventas/nueva"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold"
-        >
-          <Plus className="w-4 h-4" />
-          Nueva venta POS
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {(esAdmin || usuario?.rol === "LIDER_VENTAS") && (
+            <button
+              type="button"
+              onClick={() => void manejarExportarExcel()}
+              disabled={exportandoExcel}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              {exportandoExcel ? "Exportando..." : "Exportar Excel"}
+            </button>
+          )}
+          <Link
+            href="/dashboard/ventas/nueva"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold"
+          >
+            <Plus className="w-4 h-4" />
+            Nueva venta POS
+          </Link>
+        </div>
       </div>
 
       {/* Pestañas: Historial vs Apartados y Cobros Pendientes */}
@@ -344,6 +476,16 @@ export default function PaginaHistorialVentas() {
                         <Copy className="w-3.5 h-3.5" />
                         {copiadoId === v.id ? "¡Copiado!" : "WhatsApp"}
                       </button>
+                      {esDireccion && v.estado !== "ANULADA" && (
+                        <button
+                          type="button"
+                          onClick={() => abrirModalCorregir(v)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[#191818] text-xs font-bold cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                          Corregir
+                        </button>
+                      )}
                       {v.estado !== "ANULADA" && v.estado !== "DEVUELTA" && (
                         <>
                           <Link
@@ -376,6 +518,163 @@ export default function PaginaHistorialVentas() {
           </div>
         )}
       </div>
+
+      {ventaCorregir && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-black text-[#191818]">
+                  Corregir nota {ventaCorregir.numero_venta}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {ventaCorregir.cliente} · {ventaCorregir.fecha} ·{" "}
+                  {formatearUsd(ventaCorregir.total_promo_usd)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVentaCorregir(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={manejarCorregir} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Asesor asignado
+                </label>
+                <select
+                  value={asesorEdit}
+                  onChange={(e) => setAsesorEdit(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  <option value="">Sin asesor</option>
+                  {asesores.map((a) => (
+                    <option key={a.id} value={String(a.id)}>
+                      {a.nombre} ({a.rol})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nota / Observación
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={1000}
+                  value={notaEdit}
+                  onChange={(e) => setNotaEdit(e.target.value)}
+                  placeholder="Observaciones de la nota de entrega..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              {pagosEdit.length > 0 && (
+                <div className="space-y-2.5">
+                  <p className="text-xs font-bold uppercase text-slate-500">
+                    Pagos registrados ({pagosEdit.length})
+                  </p>
+                  {pagosEdit.map((pe, idx) => {
+                    const instCompatibles = instrumentos.filter(
+                      (i) => i.moneda === pe.moneda
+                    );
+                    return (
+                      <div
+                        key={pe.pago_id}
+                        className="p-3 rounded-xl bg-[#F6F6F6] border border-slate-200 space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-[#191818]">
+                            Pago #{pe.pago_id}
+                          </span>
+                          <span className="font-mono font-bold text-emerald-700">
+                            {pe.monto.toLocaleString("es-VE", {
+                              minimumFractionDigits: 2,
+                            })}{" "}
+                            {pe.moneda}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              Instrumento ({pe.moneda})
+                            </label>
+                            <select
+                              value={pe.instrumento_id}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPagosEdit((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, instrumento_id: val }
+                                      : item
+                                  )
+                                );
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                            >
+                              <option value="">Mantener actual</option>
+                              {instCompatibles.map((inst) => (
+                                <option key={inst.id} value={String(inst.id)}>
+                                  {inst.nombre} ({inst.moneda})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              Referencia
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={120}
+                              value={pe.referencia}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPagosEdit((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, referencia: val }
+                                      : item
+                                  )
+                                );
+                              }}
+                              placeholder="Nro. referencia"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVentaCorregir(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={procesando}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {procesando ? "Guardando..." : "Guardar corrección"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {ventaAnular && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
