@@ -328,21 +328,23 @@ export default function PaginaPrestamos() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black text-[#191818]">
+          <h2 className="text-2xl font-black text-slate-900">
             Préstamos y Tabla de Amortización
           </h2>
-          <p className="text-sm text-neutral-500">
+          <p className="text-sm text-slate-500">
             Control de financiamientos, cuotas con vencimientos en alertas inteligentes y contabilización automática por partida doble.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void exportarPrestamosExcel()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
-        >
-          <FileSpreadsheet className="w-4 h-4" />
-          Exportar Excel
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void exportarPrestamosExcel()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Exportar Excel
+          </button>
+        </div>
       </div>
 
       {/* KPIs */}
@@ -783,15 +785,15 @@ export default function PaginaPrestamos() {
                 </div>
                 <div className="flex flex-wrap items-center gap-5 text-right tabular-nums">
                   <div>
-                    <p className="text-[11px] uppercase font-bold text-neutral-400">
+                    <p className="text-[11px] uppercase font-bold text-slate-500">
                       Principal
                     </p>
-                    <p className="text-sm font-black text-[#191818]">
+                    <p className="text-sm font-black text-slate-900">
                       {formatearUsd(p.monto_principal_usd)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] uppercase font-bold text-neutral-400">
+                    <p className="text-[11px] uppercase font-bold text-slate-500">
                       Saldo Capital
                     </p>
                     <p className="text-sm font-black text-[#E85A28]">
@@ -799,11 +801,11 @@ export default function PaginaPrestamos() {
                     </p>
                   </div>
                   {esDireccion && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
                       <button
                         type="button"
                         onClick={() => abrirModalEditarPrestamo(p)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:border-[#E85A28] text-xs font-bold text-[#191818] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
                         Editar
@@ -864,31 +866,33 @@ export default function PaginaPrestamos() {
                           </span>
                         </td>
                         <td className="px-4 py-2.5 text-right">
-                          {c.estado === "PENDIENTE" ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCuotaSeleccionada({
-                                  prestamoId: p.id,
-                                  acreedor: p.acreedor,
-                                  saldoCapitalUsd: p.saldo_capital_usd,
-                                  cuota: c,
-                                });
-                                setModalidadPago("CUOTA_COMPLETA");
-                                setMontoCapitalAbono(
-                                  String(c.capital_usd > 0 ? c.capital_usd : p.saldo_capital_usd)
-                                );
-                                setError(null);
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white font-bold cursor-pointer"
-                            >
-                              Pagar Cuota
-                            </button>
-                          ) : (
-                            <span className="text-neutral-400">
-                              {c.referencia_pago || "Pagada"}
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {c.estado === "PENDIENTE" ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCuotaSeleccionada({
+                                    prestamoId: p.id,
+                                    acreedor: p.acreedor,
+                                    saldoCapitalUsd: p.saldo_capital_usd,
+                                    cuota: c,
+                                  });
+                                  setModalidadPago("CUOTA_COMPLETA");
+                                  setMontoCapitalAbono(
+                                    String(c.capital_usd > 0 ? c.capital_usd : p.saldo_capital_usd)
+                                  );
+                                  setError(null);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
+                              >
+                                Pagar Cuota
+                              </button>
+                            ) : (
+                              <span className="text-slate-500">
+                                {c.referencia_pago || "Pagada"}
+                              </span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}

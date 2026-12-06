@@ -413,11 +413,11 @@ export default function PaginaComisionesYCierre() {
       {/* Encabezado */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
+          <h2 className="text-2xl font-black text-slate-900 flex items-center gap-2">
             <BarChart3 className="w-6 h-6 text-[#E85A28]" />
             Reporte de Comisiones y Tablero Financiero
           </h2>
-          <p className="text-sm text-neutral-500">
+          <p className="text-sm text-slate-500">
             Cálculo exacto sobre Precio Promo USD (2% Asesores · 0,5% Líder
             multi-tienda · 50% ST Técnico), excluyendo ventas anuladas o
             devueltas.
@@ -442,18 +442,18 @@ export default function PaginaComisionesYCierre() {
             href={urlWhatsAppGeneral}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold transition-colors"
           >
-            <ExternalLink className="w-3.5 h-3.5" />
+            <ExternalLink className="w-3.5 h-3.5 text-emerald-600" />
             Enviar por WhatsApp
           </a>
           {esDireccion && !reporte?.mes_cerrado && (
             <button
               type="button"
               onClick={() => setModalCierre(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#191818] hover:bg-[#2E2D2D] text-white text-xs font-bold cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer transition-colors"
             >
-              <Lock className="w-3.5 h-3.5" />
+              <Lock className="w-4 h-4" />
               Cerrar mes
             </button>
           )}
@@ -776,13 +776,13 @@ export default function PaginaComisionesYCierre() {
                           : `PENDIENTE (${formatearUsd(pendiente)})`}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
                         {permisos.puedeLiquidar && pendiente > 0 && (
                           <button
                             type="button"
                             onClick={() => abrirModalLiquidar(c)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#D14D1F] text-white text-xs font-bold cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
                             title="Liquidar comisiones pendientes con egreso automático"
                           >
                             <Banknote className="w-3.5 h-3.5" />
@@ -792,7 +792,7 @@ export default function PaginaComisionesYCierre() {
                         <button
                           type="button"
                           onClick={() => void copiarIndividual(c)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
                           title="Copiar resumen individual para WhatsApp"
                         >
                           {copiadoPersonaId === c.usuario_id ? (
@@ -864,10 +864,10 @@ export default function PaginaComisionesYCierre() {
                     <td className="px-4 py-2.5 text-neutral-600">{op.fecha}</td>
                     <td className="px-4 py-2.5 text-[#191818]">{op.cliente}</td>
                     <td className="px-4 py-2.5">
-                      <span className="font-semibold text-[#191818]">
+                      <span className="font-semibold text-slate-900">
                         {op.usuario_nombre}
                       </span>{" "}
-                      <span className="text-neutral-400">({op.rol})</span>
+                      <span className="text-slate-500">({op.rol})</span>
                     </td>
                     <td className="px-4 py-2.5">
                       <span className="inline-flex px-2 py-0.5 rounded-full bg-[#FDF0EB] text-[#E85A28] font-bold">
@@ -972,44 +972,46 @@ export default function PaginaComisionesYCierre() {
                     <td className="px-4 py-3 text-right tabular-nums font-black text-emerald-700">
                       {formatearUsd(l.monto_total_usd)}
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void descargarPdfApi(
-                            `/api/finanzas/liquidaciones/${l.id}/pdf`,
-                            `Liquidacion_${l.codigo}.pdf`
-                          )
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-bold text-[#191818] cursor-pointer"
-                      >
-                        <FileDown className="w-3.5 h-3.5 text-[#E85A28]" />
-                        PDF
-                      </button>
-                      <a
-                        href={construirUrlWhatsApp(
-                          formatearWhatsAppLiquidacion(l),
-                          l.usuario_telefono
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        WA
-                      </a>
-                      {permisos.esAdmin && (l.estado || "ACTIVA") !== "ANULADA" && (
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => {
-                            setLiqAnular(l);
-                            setMotivoAnulacionLiq("");
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                          onClick={() =>
+                            void descargarPdfApi(
+                              `/api/finanzas/liquidaciones/${l.id}/pdf`,
+                              `Liquidacion_${l.codigo}.pdf`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
                         >
-                          Anular
+                          <FileDown className="w-3.5 h-3.5 text-[#E85A28]" />
+                          PDF
                         </button>
-                      )}
+                        <a
+                          href={construirUrlWhatsApp(
+                            formatearWhatsAppLiquidacion(l),
+                            l.usuario_telefono
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          WA
+                        </a>
+                        {permisos.esAdmin && (l.estado || "ACTIVA") !== "ANULADA" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLiqAnular(l);
+                              setMotivoAnulacionLiq("");
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                          >
+                            Anular
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

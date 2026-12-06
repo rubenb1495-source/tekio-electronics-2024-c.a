@@ -342,30 +342,10 @@ export default function PaginaFinanzasPagos() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {esAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => setModalNuevaCxc(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Nueva CxC
-              </button>
-              <button
-                type="button"
-                onClick={() => void exportarCxcExcel()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                Exportar Excel
-              </button>
-            </>
-          )}
           <select
             value={filtroInst}
             onChange={(e) => setFiltroInst(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+            className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white text-slate-700 font-medium"
           >
             <option value="">Todos los instrumentos</option>
             {instrumentos.map((i) => (
@@ -374,6 +354,26 @@ export default function PaginaFinanzasPagos() {
               </option>
             ))}
           </select>
+          {esAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => void exportarCxcExcel()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Exportar Excel
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalNuevaCxc(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Nueva CxC
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -469,25 +469,27 @@ export default function PaginaFinanzasPagos() {
                         {p.estado_verificacion}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => void copiarPagoWa(p)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        {copiadoPagoId === p.id ? "¡Copiado!" : "WhatsApp"}
-                      </button>
-                      {p.estado_verificacion === "PENDIENTE" && (
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => void confirmarPago(p.id)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                          onClick={() => void copiarPagoWa(p)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
                         >
-                          <CheckSquare className="w-3.5 h-3.5" />
-                          Confirmar
+                          <Copy className="w-3.5 h-3.5" />
+                          {copiadoPagoId === p.id ? "¡Copiado!" : "WhatsApp"}
                         </button>
-                      )}
+                        {p.estado_verificacion === "PENDIENTE" && (
+                          <button
+                            type="button"
+                            onClick={() => void confirmarPago(p.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            <CheckSquare className="w-3.5 h-3.5" />
+                            Confirmar
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -528,27 +530,29 @@ export default function PaginaFinanzasPagos() {
                   <td className="px-4 py-3 text-right font-black text-[#C9461A]">
                     {formatearUsd(c.saldo_pendiente_usd)}
                   </td>
-                  <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                    {esDireccion && (
+                  <td className="px-4 py-3 text-right">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      {esDireccion && (
+                        <button
+                          type="button"
+                          onClick={() => abrirEditarCxc(c)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                          Editar
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => abrirEditarCxc(c)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[#191818] text-xs font-bold cursor-pointer"
+                        onClick={() => {
+                          setCxcAbono(c);
+                          setMontoAbono(String(c.saldo_pendiente_usd));
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
                       >
-                        <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
-                        Editar
+                        Registrar abono
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCxcAbono(c);
-                        setMontoAbono(String(c.saldo_pendiente_usd));
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-[#E85A28] text-white text-xs font-bold cursor-pointer"
-                    >
-                      Registrar abono
-                    </button>
+                    </div>
                   </td>
                 </tr>
               ))}

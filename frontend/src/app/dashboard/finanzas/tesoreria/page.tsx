@@ -322,11 +322,11 @@ export default function PaginaTesoreriaDivisas() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
+          <h2 className="text-2xl font-black text-slate-900 flex items-center gap-2">
             <ArrowLeftRight className="w-6 h-6 text-[#E85A28]" />
             Tesorería · Traslados y Cambios de Divisa
           </h2>
-          <p className="text-sm text-neutral-500">
+          <p className="text-sm text-slate-500">
             Mueve fondos entre cuentas o registra cambios de divisa con cálculo automático de ganancia o pérdida cambiaria.
           </p>
         </div>
@@ -335,24 +335,24 @@ export default function PaginaTesoreriaDivisas() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => void exportarTesoreriaExcel()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Exportar Excel
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 if (!dirInstrumentoId && instrumentos[0]) {
                   setDirInstrumentoId(String(instrumentos[0].id));
                 }
                 setModalDirecto(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               Ingreso / Egreso
-            </button>
-            <button
-              type="button"
-              onClick={() => void exportarTesoreriaExcel()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              Exportar Excel
             </button>
           </div>
         )}
@@ -613,18 +613,20 @@ export default function PaginaTesoreriaDivisas() {
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => void copiarWa(m)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 font-bold cursor-pointer"
-                      >
-                        {copiadoId === m.id ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        {copiadoId === m.id ? "¡Copiado!" : "Copiar"}
-                      </button>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void copiarWa(m)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
+                        >
+                          {copiadoId === m.id ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiadoId === m.id ? "¡Copiado!" : "Copiar"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -689,16 +691,18 @@ export default function PaginaTesoreriaDivisas() {
                     </td>
                     {esDireccion && (
                       <td className="px-3 py-2.5 text-right">
-                        {!m.venta_id && m.tipo_documento !== "VENTA" && (
-                          <button
-                            type="button"
-                            onClick={() => void anularMovimiento(m)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Anular
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {!m.venta_id && m.tipo_documento !== "VENTA" && (
+                            <button
+                              type="button"
+                              onClick={() => void anularMovimiento(m)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Anular
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>

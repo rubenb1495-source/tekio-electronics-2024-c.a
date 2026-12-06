@@ -359,55 +359,27 @@ export default function PaginaCierreCajaDiario() {
       )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
+          <h2 className="text-2xl font-black text-slate-900 flex items-center gap-2">
             <Receipt className="w-6 h-6 text-[#E85A28]" />
             Cierre de Caja Diario
           </h2>
-          <p className="text-sm text-neutral-500">
+          <p className="text-sm text-slate-500">
             Separación estricta entre caja operativa de Tienda y cuentas corporativas de Administración General.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {permisos.esAdmin && (
-            <div className="inline-flex items-center gap-1 bg-[#F6F6F6] p-1 rounded-xl border border-neutral-200 mr-1">
-              <button
-                type="button"
-                onClick={() => setVistaAmbito("TIENDA")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                  vistaAmbito === "TIENDA"
-                    ? "bg-[#E85A28] text-white shadow-xs"
-                    : "text-neutral-600 hover:text-[#191818]"
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                Cierre Tienda
-              </button>
-              <button
-                type="button"
-                onClick={() => setVistaAmbito("ADMIN_GENERAL")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                  vistaAmbito === "ADMIN_GENERAL"
-                    ? "bg-[#E85A28] text-white shadow-xs"
-                    : "text-neutral-600 hover:text-[#191818]"
-                }`}
-              >
-                <Landmark className="w-3.5 h-3.5" />
-                Administración General
-              </button>
-            </div>
-          )}
           <input
             type="date"
             value={fecha}
             onChange={(e) => setFecha(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm text-[#191818]"
+            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-900"
           />
           <select
             value={sucursalId}
             onChange={(e) => setSucursalId(e.target.value)}
             disabled={permisos.sucursalRestringidaId !== null}
-            className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm text-[#191818] disabled:bg-neutral-100 disabled:text-neutral-500"
+            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
           >
             {permisos.sucursalRestringidaId === null && (
               <option value="">Todas las sucursales</option>
@@ -420,6 +392,35 @@ export default function PaginaCierreCajaDiario() {
           </select>
         </div>
       </div>
+
+      {permisos.esAdmin && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
+          <button
+            type="button"
+            onClick={() => setVistaAmbito("TIENDA")}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold transition cursor-pointer ${
+              vistaAmbito === "TIENDA"
+                ? "bg-[#E85A28] text-white shadow-xs"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+            Cierre Tienda
+          </button>
+          <button
+            type="button"
+            onClick={() => setVistaAmbito("ADMIN_GENERAL")}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold transition cursor-pointer ${
+              vistaAmbito === "ADMIN_GENERAL"
+                ? "bg-[#E85A28] text-white shadow-xs"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            <Landmark className="w-4 h-4" />
+            Administración General
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="flex items-center gap-2.5 p-4 rounded-2xl bg-red-50/90 border border-red-200 text-sm text-red-700">
@@ -1068,55 +1069,57 @@ export default function PaginaCierreCajaDiario() {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                      {permisos.esAdmin && !rec?.recibido && (
-                        <button
-                          type="button"
-                          disabled={recibiendoId === c.id}
-                          onClick={() => void recibirCajaEnAdmin(c)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-                        >
-                          <Landmark className="w-3.5 h-3.5" />
-                          {recibiendoId === c.id ? "Recibiendo..." : "Recibir Caja"}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void descargarPdfApi(
-                            `/api/finanzas/cierre-caja/${c.id}/pdf`,
-                            `Cierre_Caja_${c.fecha}.pdf`
-                          )
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-bold text-[#191818] cursor-pointer"
-                      >
-                        <FileDown className="w-3.5 h-3.5 text-[#E85A28]" />
-                        PDF
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void copiarWa(c)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
-                      >
-                        {copiadoId === c.id ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {permisos.esAdmin && !rec?.recibido && (
+                          <button
+                            type="button"
+                            disabled={recibiendoId === c.id}
+                            onClick={() => void recibirCajaEnAdmin(c)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                          >
+                            <Landmark className="w-3.5 h-3.5" />
+                            {recibiendoId === c.id ? "Recibiendo..." : "Recibir Caja"}
+                          </button>
                         )}
-                        WA
-                      </button>
-                      {esDireccion && !rec?.recibido && (
                         <button
                           type="button"
-                          disabled={eliminandoId === c.id}
-                          onClick={() => void eliminarCierre(c)}
-                          title="Eliminar cierre de caja"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                          onClick={() =>
+                            void descargarPdfApi(
+                              `/api/finanzas/cierre-caja/${c.id}/pdf`,
+                              `Cierre_Caja_${c.fecha}.pdf`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          {eliminandoId === c.id ? "..." : "Eliminar"}
+                          <FileDown className="w-3.5 h-3.5 text-[#E85A28]" />
+                          PDF
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => void copiarWa(c)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
+                        >
+                          {copiadoId === c.id ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          WA
+                        </button>
+                        {esDireccion && !rec?.recibido && (
+                          <button
+                            type="button"
+                            disabled={eliminandoId === c.id}
+                            onClick={() => void eliminarCierre(c)}
+                            title="Eliminar cierre de caja"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {eliminandoId === c.id ? "..." : "Eliminar"}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                   );

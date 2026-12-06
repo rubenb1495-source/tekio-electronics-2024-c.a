@@ -854,7 +854,7 @@ export default function DisenoDashboard({
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto min-w-0">
+        <main className="flex-1 p-4 sm:p-5 lg:p-7 max-w-[1480px] w-full mx-auto min-w-0">
           {avisoPermiso && (
             <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 backdrop-blur-md px-4 py-3 text-xs font-semibold text-amber-900 shadow-sm">
               <div className="flex items-center gap-2">

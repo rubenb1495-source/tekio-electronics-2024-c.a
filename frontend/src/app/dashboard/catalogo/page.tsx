@@ -368,7 +368,7 @@ export default function PaginaCatalogo() {
           <button
             type="button"
             onClick={() => void exportarCatalogoExcel()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4" />
             Exportar Excel
@@ -508,25 +508,27 @@ export default function PaginaCatalogo() {
                         {formatearUsd(art.costo_referencia_usd)}
                       </td>
                     )}
-                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                      {gestionar && (
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {gestionar && (
+                          <button
+                            type="button"
+                            onClick={() => abrirModalEditarArticulo(art)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                            Editar
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => abrirModalEditarArticulo(art)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 hover:border-[#E85A28] text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                          onClick={() => void abrirModalPrecios(art)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
                         >
-                          <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
-                          Editar
+                          <History className="w-3.5 h-3.5 text-[#E85A28]" />
+                          {gestionar ? "Actualizar precio" : "Historial"}
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void abrirModalPrecios(art)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
-                      >
-                        <History className="w-3.5 h-3.5 text-[#E85A28]" />
-                        {gestionar ? "Actualizar precio" : "Historial"}
-                      </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

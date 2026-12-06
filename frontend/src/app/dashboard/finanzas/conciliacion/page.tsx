@@ -165,21 +165,21 @@ export default function PaginaConciliacionAvanzada() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
+          <h2 className="text-2xl font-black text-slate-900 flex items-center gap-2">
             <FileSpreadsheet className="w-6 h-6 text-[#E85A28]" />
             Conciliación Bancaria Avanzada
           </h2>
-          <p className="text-sm text-neutral-500">
+          <p className="text-sm text-slate-500">
             Importa extractos bancarios (.xlsx/.csv), cruza automáticamente contra pagos y tesorería, y exporta PDF.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={instrumentoId}
             onChange={(e) => setInstrumentoId(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-neutral-200 bg-white font-semibold"
+            className="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-700 font-semibold"
           >
             <option value="">Todas las cuentas</option>
             {instrumentos.map((i) => (
@@ -196,9 +196,9 @@ export default function PaginaConciliacionAvanzada() {
                 "Reporte_Conciliacion_Bancaria.pdf"
               )
             }
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#E85A28] text-white font-bold cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer"
           >
-            <FileDown className="w-3.5 h-3.5" /> Reporte PDF
+            <FileDown className="w-4 h-4" /> Reporte PDF
           </button>
         </div>
       </div>
@@ -251,28 +251,30 @@ export default function PaginaConciliacionAvanzada() {
                         {p.estado}
                       </span>
                     </td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap space-x-1">
-                      {p.estado !== "CONCILIADO" && (
-                        <>
-                          {esAdmin && (
+                    <td className="px-3 py-2 text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {p.estado !== "CONCILIADO" && (
+                          <>
+                            {esAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => abrirModalRegistrar(p)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                Registrar y Conciliar
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => abrirModalRegistrar(p)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E85A28] hover:bg-[#D14D1F] text-white text-[11px] font-bold cursor-pointer"
+                              onClick={() => void marcarConciliado(p.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
                             >
-                              <Plus className="w-3 h-3" />
-                              Registrar y Conciliar
+                              Conciliar
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void marcarConciliado(p.id)}
-                            className="px-2.5 py-1 rounded-lg bg-[#191818] text-white text-[11px] font-bold cursor-pointer"
-                          >
-                            Conciliar
-                          </button>
-                        </>
-                      )}
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

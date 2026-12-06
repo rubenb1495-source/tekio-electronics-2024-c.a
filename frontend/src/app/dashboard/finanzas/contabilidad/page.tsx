@@ -318,12 +318,12 @@ export default function PaginaContabilidadPyL() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black text-[#191818]">
+          <h2 className="text-2xl font-black text-slate-900">
             Contabilidad · Gastos Operativos y Estado de Resultados (P&L)
           </h2>
-          <p className="text-sm text-neutral-500">
+          <p className="text-sm text-slate-500">
             Registro de egresos administrativos por categoría y P&L en vivo exportable a PDF y Excel.
           </p>
         </div>
@@ -332,18 +332,18 @@ export default function PaginaContabilidadPyL() {
             type="date"
             value={fechaInicio}
             onChange={(e) => setFechaInicio(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
           />
           <input
             type="date"
             value={fechaFin}
             onChange={(e) => setFechaFin(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
           />
           <select
             value={sucursalFiltro}
             onChange={(e) => setSucursalFiltro(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
           >
             <option value="">Todas las sucursales</option>
             {sucursales.map((s) => (
@@ -352,27 +352,27 @@ export default function PaginaContabilidadPyL() {
           </select>
           <button
             type="button"
-            onClick={() => setModalResumenWa(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-xs font-bold cursor-pointer shadow-xs"
-          >
-            <MessageCircle className="w-3.5 h-3.5" />
-            Resumen Ejecutivo WhatsApp
-          </button>
-          <button
-            type="button"
             onClick={() => void descargarPdfApi(`/api/finanzas/estado-resultados/pdf?${qsExport}`, `Estado_Resultados_${fechaInicio}.pdf`)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E85A28]/40 bg-[#FDF0EB] text-[#E85A28] text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
           >
-            <FileDown className="w-3.5 h-3.5" />
+            <FileDown className="w-3.5 h-3.5 text-[#E85A28]" />
             P&L PDF
           </button>
           <button
             type="button"
             onClick={() => void descargarPdfApi(`/api/finanzas/estado-resultados/xlsx?${qsExport}`, `Estado_Resultados_${fechaInicio}.xlsx`)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#191818] text-white text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             P&L Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalResumenWa(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer shadow-xs"
+          >
+            <MessageCircle className="w-4 h-4" />
+            Resumen Ejecutivo WhatsApp
           </button>
         </div>
       </div>
@@ -589,23 +589,25 @@ export default function PaginaContabilidadPyL() {
                       -{formatearUsd(g.monto_usd)}
                     </td>
                     {esDireccion && (
-                      <td className="px-3 py-2 text-right whitespace-nowrap space-x-1.5">
-                        <button
-                          type="button"
-                          onClick={() => abrirEditarGasto(g)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-[#191818] text-[11px] font-bold cursor-pointer"
-                        >
-                          <Pencil className="w-3 h-3 text-[#E85A28]" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void eliminarGasto(g)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          Eliminar
-                        </button>
+                      <td className="px-3 py-2 text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => abrirEditarGasto(g)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void eliminarGasto(g)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Eliminar
+                          </button>
+                        </div>
                       </td>
                     )}
                   </tr>

@@ -498,7 +498,7 @@ export default function PaginaInventario() {
           <button
             type="button"
             onClick={() => void exportarEquiposExcel()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4" />
             Exportar Excel
@@ -546,10 +546,10 @@ export default function PaginaInventario() {
                 tab.id as "equipos" | "kardex" | "trazabilidad" | "ajustes"
               )
             }
-            className={`px-4 py-2 rounded-xl text-sm font-bold cursor-pointer ${
+            className={`px-4 py-2 rounded-xl text-sm font-bold transition cursor-pointer ${
               pestana === tab.id
-                ? "bg-[#E85A28] text-white"
-                : "bg-white border border-slate-200 text-slate-700"
+                ? "bg-[#E85A28] text-white shadow-xs"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
             }`}
           >
             {tab.label}
@@ -758,24 +758,26 @@ export default function PaginaInventario() {
                             </td>
                           </>
                         )}
-                        <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
-                          {puedeEditarInventario && (
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {puedeEditarInventario && (
+                              <button
+                                type="button"
+                                onClick={() => abrirModalEditarEquipo(eq)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                                Editar
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => abrirModalEditarEquipo(eq)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 hover:border-[#E85A28] text-xs font-bold text-slate-700 cursor-pointer"
+                              onClick={() => void buscarTrazabilidad(eq.serial)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E85A28]/30 bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white text-xs font-bold transition-colors cursor-pointer"
                             >
-                              <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
-                              Editar
+                              Ver línea de tiempo
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void buscarTrazabilidad(eq.serial)}
-                            className="text-xs font-bold text-[#E85A28] hover:underline cursor-pointer"
-                          >
-                            Ver línea de tiempo
-                          </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -893,30 +895,32 @@ export default function PaginaInventario() {
                         <td className="px-4 py-3 text-right font-black tabular-nums text-slate-900">
                           {s.stock_actual}
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
-                          {puedeEditarInventario && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCompEditar(s);
-                                setNuevoStockComp(String(s.stock_actual));
-                                setMotivoStockComp("");
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 hover:border-[#E85A28] text-xs font-bold text-slate-700 cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
-                              Editar Stock
-                            </button>
-                          )}
-                          {permisos.puedeRegistrarTraslados && s.stock_actual > 0 && (
-                            <Link
-                              href="/dashboard/logistica/traslados"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E85A28]/10 hover:bg-[#E85A28]/20 text-xs font-bold text-[#E85A28]"
-                            >
-                              <Truck className="w-3.5 h-3.5" />
-                              Trasladar
-                            </Link>
-                          )}
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {puedeEditarInventario && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCompEditar(s);
+                                  setNuevoStockComp(String(s.stock_actual));
+                                  setMotivoStockComp("");
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                                Editar Stock
+                              </button>
+                            )}
+                            {permisos.puedeRegistrarTraslados && s.stock_actual > 0 && (
+                              <Link
+                                href="/dashboard/logistica/traslados"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E85A28]/30 bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white text-xs font-bold transition-colors"
+                              >
+                                <Truck className="w-3.5 h-3.5" />
+                                Trasladar
+                              </Link>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1124,35 +1128,37 @@ export default function PaginaInventario() {
                           {a.estado}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right space-x-2">
-                        {esDireccion && a.estado === "PENDIENTE" ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void revisarAjuste(a.id, "APROBADO")
-                              }
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              Aprobar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void revisarAjuste(a.id, "RECHAZADO")
-                              }
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-300 text-red-700 text-xs font-bold cursor-pointer"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              Rechazar
-                            </button>
-                          </>
-                        ) : (
-                          <span className="text-xs text-slate-400">
-                            {a.revisado_por || "Esperando Dirección"}
-                          </span>
-                        )}
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {esDireccion && a.estado === "PENDIENTE" ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void revisarAjuste(a.id, "APROBADO")
+                                }
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Aprobar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void revisarAjuste(a.id, "RECHAZADO")
+                                }
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                Rechazar
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-xs text-slate-500">
+                              {a.revisado_por || "Esperando Dirección"}
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
