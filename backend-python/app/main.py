@@ -1443,6 +1443,39 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                     if n_pagos or n_gastos:
                         acciones_we.append(f"UNIFICADO_EFECTIVO:pagos={n_pagos},gastos={n_gastos}->inst={caja_unica.id}")
 
+                # 3) Cargar saldo inicial al 30/11/2026 ($3.727,00) en Efectivo divisas (idempotente)
+                ya_ap_ef = (
+                    bd.query(_PG3)
+                    .filter(
+                        _PG3.instrumento_id == caja_unica.id,
+                        _PG3.referencia == "APERTURA-SALDOS-2026-12-01",
+                        _PG3.anulado.is_(False),
+                    )
+                    .first()
+                )
+                if ya_ap_ef is None:
+                    bd.add(
+                        _PG3(
+                            venta_id=None,
+                            instrumento_id=caja_unica.id,
+                            fecha=_d3(2026, 12, 1),
+                            tipo_movimiento=_TMP3.INGRESO.value,
+                            tipo_documento="APERTURA",
+                            monto_moneda_origen=_D3("3727.00"),
+                            moneda="USD",
+                            tasa_bcv_dia=_D3("0"),
+                            tasa_usdt_dia=_D3("0"),
+                            usd_nominal=_D3("3727.00"),
+                            usd_real=_D3("3727.00"),
+                            cubre_promo_usd=_D3("0.00"),
+                            referencia="APERTURA-SALDOS-2026-12-01",
+                            estado_verificacion=_EVP3.CONFIRMADO.value,
+                            nota="Saldo inicial directo · Efectivo divisas al 30/11/2026",
+                        )
+                    )
+                    bd.flush()
+                    acciones_we.append("APERTURA_EFECTIVO_DIVISAS:3727.00")
+
                 # Calcular saldo actual de Efectivo divisas para log de verificación
                 pagos_ef = (
                     bd.query(_PG3)
