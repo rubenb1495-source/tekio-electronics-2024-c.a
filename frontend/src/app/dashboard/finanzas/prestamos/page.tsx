@@ -6,10 +6,16 @@ import {
   CalendarClock,
   CheckCircle2,
   CreditCard,
+  FileSpreadsheet,
+  Pencil,
   Plus,
+  Trash2,
   Wallet,
+  X,
 } from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
 import {
+  descargarPdfApi,
   extraerMensajeError,
   fechaHoyCaracas,
   formatearUsd,
@@ -60,11 +66,26 @@ interface PrestamoResumen {
 type ModalidadPagoCuota = "SOLO_INTERES" | "CUOTA_COMPLETA" | "ABONO_CAPITAL";
 
 export default function PaginaPrestamos() {
+  const { usuario } = usarSesion();
+  const esDireccion = usuario?.rol === "DIRECCION";
+
   const [prestamos, setPrestamos] = useState<PrestamoResumen[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+
+  // Modal editar préstamo (DIRECCION)
+  const [prestamoEditar, setPrestamoEditar] = useState<PrestamoResumen | null>(null);
+  const [editAcreedor, setEditAcreedor] = useState("");
+  const [editEstado, setEditEstado] = useState<"ACTIVO" | "PAGADO" | "ANULADO">("ACTIVO");
+  const [editNotas, setEditNotas] = useState("");
+  const [editMontoPrincipal, setEditMontoPrincipal] = useState("");
+  const [editTasaMensual, setEditTasaMensual] = useState("");
+  const [editPlazoMeses, setEditPlazoMeses] = useState("");
+  const [editFechaInicio, setEditFechaInicio] = useState("");
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false);
+  const [eliminandoId, setEliminandoId] = useState<number | null>(null);
 
   // Formulario nuevo préstamo
   const [acreedor, setAcreedor] = useState("");
@@ -211,6 +232,88 @@ export default function PaginaPrestamos() {
     }
   };
 
+  const exportarPrestamosExcel = async () => {
+    setError(null);
+    try {
+      await descargarPdfApi("/api/finanzas/prestamos/excel", "Prestamos_Tekio.xlsx");
+    } catch (err) {
+      setError(extraerMensajeError(err, "No se pudo exportar los préstamos a Excel."));
+    }
+  };
+
+  const abrirModalEditarPrestamo = (p: PrestamoResumen) => {
+    setPrestamoEditar(p);
+    setEditAcreedor(p.acreedor);
+    setEditEstado(
+      p.estado === "PAGADO" || p.estado === "ANULADO" ? p.estado : "ACTIVO"
+    );
+    setEditNotas(p.notas || "");
+    setEditMontoPrincipal(String(p.monto_principal_usd));
+    const tasaMensualCalc =
+      p.tasa_interes_mensual_pct ??
+      Math.round((p.tasa_interes_anual_pct / 12) * 100) / 100;
+    setEditTasaMensual(String(tasaMensualCalc));
+    setEditPlazoMeses(String(p.plazo_meses));
+    setEditFechaInicio(p.fecha_inicio);
+    setError(null);
+    setExito(null);
+  };
+
+  const guardarEdicionPrestamo = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!prestamoEditar) return;
+    setGuardandoEdicion(true);
+    setError(null);
+    setExito(null);
+    try {
+      const payload: Record<string, unknown> = {
+        acreedor: editAcreedor.trim(),
+        estado: editEstado,
+        notas: editNotas.trim(),
+      };
+      if (prestamoEditar.cuotas_pagadas === 0) {
+        payload.monto_principal_usd = Number(editMontoPrincipal);
+        payload.tasa_interes_mensual_pct = Number(editTasaMensual || 0);
+        payload.plazo_meses = Number(editPlazoMeses);
+        payload.fecha_inicio = editFechaInicio;
+      }
+      await solicitarApi(`/api/finanzas/prestamos/${prestamoEditar.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      setExito(`Préstamo #${prestamoEditar.id} (${editAcreedor.trim()}) actualizado correctamente.`);
+      setPrestamoEditar(null);
+      await cargarTodo();
+    } catch (err) {
+      setError(extraerMensajeError(err, "No se pudo actualizar el préstamo."));
+    } finally {
+      setGuardandoEdicion(false);
+    }
+  };
+
+  const eliminarPrestamo = async (p: PrestamoResumen) => {
+    const ok = window.confirm(
+      `¿Seguro que deseas eliminar el préstamo #${p.id} de ${p.acreedor} (${formatearUsd(
+        p.monto_principal_usd
+      )})? Esta acción eliminará sus cuotas y revertirá el desembolso si existía.`
+    );
+    if (!ok) return;
+    setEliminandoId(p.id);
+    setError(null);
+    setExito(null);
+    try {
+      await solicitarApi(`/api/finanzas/prestamos/${p.id}`, {
+        method: "DELETE",
+      });
+      setExito(`Préstamo #${p.id} (${p.acreedor}) eliminado correctamente.`);
+      await cargarTodo();
+    } catch (err) {
+      setError(extraerMensajeError(err, "No se pudo eliminar el préstamo."));
+    } finally {
+      setEliminandoId(null);
+    }
+  };
+
   const totalActivos = prestamos.filter((p) => p.estado === "ACTIVO").length;
   const totalCapitalPendiente = prestamos.reduce(
     (acc, p) => acc + p.saldo_capital_usd,
@@ -223,13 +326,23 @@ export default function PaginaPrestamos() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-black text-[#191818]">
-          Préstamos y Tabla de Amortización
-        </h2>
-        <p className="text-sm text-neutral-500">
-          Control de financiamientos, cuotas con vencimientos en alertas inteligentes y contabilización automática por partida doble.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-black text-[#191818]">
+            Préstamos y Tabla de Amortización
+          </h2>
+          <p className="text-sm text-neutral-500">
+            Control de financiamientos, cuotas con vencimientos en alertas inteligentes y contabilización automática por partida doble.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void exportarPrestamosExcel()}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          Exportar Excel
+        </button>
       </div>
 
       {/* KPIs */}
@@ -651,6 +764,8 @@ export default function PaginaPrestamos() {
                       className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                         p.estado === "PAGADO"
                           ? "bg-emerald-100 text-emerald-800"
+                          : p.estado === "ANULADO"
+                          ? "bg-red-100 text-red-800"
                           : "bg-amber-100 text-amber-800"
                       }`}
                     >
@@ -666,7 +781,7 @@ export default function PaginaPrestamos() {
                     % · Cuotas: {p.cuotas_pagadas}/{p.cuotas_totales}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-6 text-right tabular-nums">
+                <div className="flex flex-wrap items-center gap-5 text-right tabular-nums">
                   <div>
                     <p className="text-[11px] uppercase font-bold text-neutral-400">
                       Principal
@@ -683,6 +798,29 @@ export default function PaginaPrestamos() {
                       {formatearUsd(p.saldo_capital_usd)}
                     </p>
                   </div>
+                  {esDireccion && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => abrirModalEditarPrestamo(p)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:border-[#E85A28] text-xs font-bold text-[#191818] cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                        Editar
+                      </button>
+                      {p.cuotas_pagadas === 0 && (
+                        <button
+                          type="button"
+                          disabled={eliminandoId === p.id}
+                          onClick={() => void eliminarPrestamo(p)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-bold text-red-700 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {eliminandoId === p.id ? "Eliminando..." : "Eliminar"}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -759,6 +897,163 @@ export default function PaginaPrestamos() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Modal editar préstamo (DIRECCION) */}
+      {prestamoEditar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-black text-[#191818]">
+                  Editar Préstamo #{prestamoEditar.id}
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  {prestamoEditar.cuotas_pagadas === 0
+                    ? "Sin cuotas pagadas: puedes ajustar también las condiciones financieras."
+                    : `Cuotas pagadas: ${prestamoEditar.cuotas_pagadas}/${prestamoEditar.cuotas_totales}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrestamoEditar(null)}
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 cursor-pointer"
+                aria-label="Cerrar modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {prestamoEditar.cuotas_pagadas > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                Este préstamo ya tiene cuotas pagadas, por lo que solo se pueden editar{" "}
+                <strong>acreedor</strong>, <strong>estado</strong> y <strong>notas</strong>.
+              </div>
+            )}
+
+            <form onSubmit={guardarEdicionPrestamo} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Acreedor / Institución
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={editAcreedor}
+                  onChange={(e) => setEditAcreedor(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Estado
+                </label>
+                <select
+                  value={editEstado}
+                  onChange={(e) =>
+                    setEditEstado(e.target.value as "ACTIVO" | "PAGADO" | "ANULADO")
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
+                >
+                  <option value="ACTIVO">ACTIVO</option>
+                  <option value="PAGADO">PAGADO</option>
+                  <option value="ANULADO">ANULADO</option>
+                </select>
+              </div>
+
+              {prestamoEditar.cuotas_pagadas === 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 mb-1">
+                      Monto Principal (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="1"
+                      required
+                      value={editMontoPrincipal}
+                      onChange={(e) => setEditMontoPrincipal(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 mb-1">
+                      Tasa Interés Mensual (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      value={editTasaMensual}
+                      onChange={(e) => setEditTasaMensual(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 mb-1">
+                      Plazo (Meses)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="120"
+                      required
+                      value={editPlazoMeses}
+                      onChange={(e) => setEditPlazoMeses(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 mb-1">
+                      Fecha de inicio
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editFechaInicio}
+                      onChange={(e) => setEditFechaInicio(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Notas
+                </label>
+                <textarea
+                  rows={2}
+                  value={editNotas}
+                  onChange={(e) => setEditNotas(e.target.value)}
+                  placeholder="Observaciones del préstamo..."
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPrestamoEditar(null)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 text-sm font-semibold text-neutral-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEdicion}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {guardandoEdicion ? "Guardando..." : "Guardar Cambios"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

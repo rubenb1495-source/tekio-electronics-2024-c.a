@@ -7,11 +7,13 @@ import {
   Boxes,
   CheckCircle2,
   Clock,
+  FileSpreadsheet,
   Pencil,
   Plus,
   Search,
   ShieldCheck,
   Truck,
+  X,
   XCircle,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
@@ -20,6 +22,7 @@ import BarraListaPrecios from "@/components/BarraListaPrecios";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
 import {
   ErrorApi,
+  descargarPdfApi,
   extraerMensajeError,
   formatearUsd,
   puedeVerCostos,
@@ -185,6 +188,21 @@ export default function PaginaInventario() {
     }
   };
 
+  // Modal edición rápida de equipo
+  const [equipoEditar, setEquipoEditar] = useState<EquipoInventario | null>(null);
+  const [editSerial, setEditSerial] = useState("");
+  const [editModelo, setEditModelo] = useState("");
+  const [editConfiguracion, setEditConfiguracion] = useState("");
+  const [editCategoria, setEditCategoria] = useState("");
+  const [editUbicacionId, setEditUbicacionId] = useState("");
+  const [editEstadoEq, setEditEstadoEq] = useState<EstadoEquipo>("LISTO");
+  const [editPrecioPromo, setEditPrecioPromo] = useState("");
+  const [editCostoCompra, setEditCostoCompra] = useState("");
+  const [editCostoFlete, setEditCostoFlete] = useState("");
+  const [editCostoTaller, setEditCostoTaller] = useState("");
+  const [editNotaEq, setEditNotaEq] = useState("");
+  const [guardandoEquipo, setGuardandoEquipo] = useState(false);
+
   // Modal ajuste
   const [modalAjuste, setModalAjuste] = useState(false);
   const [tipoAjuste, setTipoAjuste] = useState<TipoAjuste>("BAJA_EQUIPO");
@@ -243,6 +261,94 @@ export default function PaginaInventario() {
   }, [cargarTodo]);
 
   usarAutoRefresco(cargarTodo);
+
+  const exportarEquiposExcel = async () => {
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (busqueda.trim()) params.set("busqueda", busqueda.trim());
+      if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+      if (filtroEstado) params.set("estado", filtroEstado);
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      await descargarPdfApi(
+        `/api/inventario/equipos/excel${qs}`,
+        "Inventario_Equipos_Tekio.xlsx"
+      );
+    } catch (err) {
+      setError(
+        extraerMensajeError(err, "No se pudo exportar el inventario a Excel.")
+      );
+    }
+  };
+
+  const abrirModalEditarEquipo = (eq: EquipoInventario) => {
+    setEquipoEditar(eq);
+    setEditSerial(eq.serial);
+    setEditModelo(eq.modelo || "");
+    setEditConfiguracion(eq.configuracion || "");
+    setEditCategoria(eq.categoria || "");
+    setEditUbicacionId(String(eq.ubicacion_id));
+    setEditEstadoEq(eq.estado);
+    setEditPrecioPromo(String(eq.precio_promo_usd ?? 0));
+    setEditCostoCompra(
+      eq.costo_compra_usd !== undefined ? String(eq.costo_compra_usd) : ""
+    );
+    setEditCostoFlete(
+      eq.costo_flete_usd !== undefined ? String(eq.costo_flete_usd) : ""
+    );
+    setEditCostoTaller(
+      eq.costo_taller_usd !== undefined ? String(eq.costo_taller_usd) : ""
+    );
+    setEditNotaEq(eq.nota || "");
+    setError(null);
+    setExito(null);
+  };
+
+  const manejarGuardarEdicionEquipo = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
+    e.preventDefault();
+    if (!equipoEditar) return;
+    setGuardandoEquipo(true);
+    setError(null);
+    setExito(null);
+    try {
+      const payload: Record<string, unknown> = {
+        serial: editSerial.trim(),
+        modelo: editModelo.trim(),
+        configuracion: editConfiguracion.trim(),
+        categoria: editCategoria.trim(),
+        ubicacion_id: editUbicacionId ? Number(editUbicacionId) : undefined,
+        estado: editEstadoEq,
+        precio_promo_usd: Number(editPrecioPromo || 0),
+        nota: editNotaEq.trim(),
+      };
+      if (verCostos) {
+        if (editCostoCompra.trim() !== "") {
+          payload.costo_compra_usd = Number(editCostoCompra);
+        }
+        if (editCostoFlete.trim() !== "") {
+          payload.costo_flete_usd = Number(editCostoFlete);
+        }
+        if (editCostoTaller.trim() !== "") {
+          payload.costo_taller_usd = Number(editCostoTaller);
+        }
+      }
+      await solicitarApi(`/api/inventario/equipos/${equipoEditar.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      setExito(`Equipo ${editSerial.trim().toUpperCase()} actualizado correctamente.`);
+      setEquipoEditar(null);
+      await cargarTodo();
+    } catch (err) {
+      setError(
+        extraerMensajeError(err, "No se pudo actualizar el equipo.")
+      );
+    } finally {
+      setGuardandoEquipo(false);
+    }
+  };
 
   const buscarTrazabilidad = async (serialParam?: string) => {
     const objetivo = (serialParam ?? serialBuscar).trim();
@@ -388,16 +494,26 @@ export default function PaginaInventario() {
           </p>
         </div>
 
-        {puedeSolicitarAjuste && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setModalAjuste(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
+            onClick={() => void exportarEquiposExcel()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            Solicitar ajuste
+            <FileSpreadsheet className="w-4 h-4" />
+            Exportar Excel
           </button>
-        )}
+          {puedeSolicitarAjuste && (
+            <button
+              type="button"
+              onClick={() => setModalAjuste(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Solicitar ajuste
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Lista de precios exportable (solo LISTO, sin costos) */}
@@ -642,7 +758,17 @@ export default function PaginaInventario() {
                             </td>
                           </>
                         )}
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                          {puedeEditarInventario && (
+                            <button
+                              type="button"
+                              onClick={() => abrirModalEditarEquipo(eq)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 hover:border-[#E85A28] text-xs font-bold text-slate-700 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                              Editar
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void buscarTrazabilidad(eq.serial)}
@@ -1034,6 +1160,211 @@ export default function PaginaInventario() {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal edición rápida de equipo */}
+      {equipoEditar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-black text-[#191818]">
+                  Editar Equipo · {equipoEditar.serial}
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Edición rápida auditable de ficha técnica, ubicación, estado y precios.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEquipoEditar(null)}
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 cursor-pointer"
+                aria-label="Cerrar modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={manejarGuardarEdicionEquipo} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Serial
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={editSerial}
+                    onChange={(e) => setEditSerial(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Modelo
+                  </label>
+                  <input
+                    type="text"
+                    value={editModelo}
+                    onChange={(e) => setEditModelo(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Configuración
+                  </label>
+                  <input
+                    type="text"
+                    value={editConfiguracion}
+                    onChange={(e) => setEditConfiguracion(e.target.value)}
+                    placeholder="Ej: i5 11va · 16GB · 512GB SSD"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Categoría
+                  </label>
+                  <input
+                    type="text"
+                    value={editCategoria}
+                    onChange={(e) => setEditCategoria(e.target.value)}
+                    placeholder="Ej: Laptop"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Sucursal / Ubicación
+                  </label>
+                  <select
+                    required
+                    value={editUbicacionId}
+                    onChange={(e) => setEditUbicacionId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    {sucursales.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Estado
+                  </label>
+                  <select
+                    value={editEstadoEq}
+                    onChange={(e) => setEditEstadoEq(e.target.value as EstadoEquipo)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    {ESTADOS_EQUIPO.map((est) => (
+                      <option key={est} value={est}>
+                        {est}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Precio Promo (USD)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editPrecioPromo}
+                    onChange={(e) => setEditPrecioPromo(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {verCostos && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Costo Compra (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editCostoCompra}
+                      onChange={(e) => setEditCostoCompra(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Costo Flete (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editCostoFlete}
+                      onChange={(e) => setEditCostoFlete(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Costo Taller (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editCostoTaller}
+                      onChange={(e) => setEditCostoTaller(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nota / Observaciones
+                </label>
+                <textarea
+                  rows={2}
+                  value={editNotaEq}
+                  onChange={(e) => setEditNotaEq(e.target.value)}
+                  placeholder="Detalles adicionales del equipo..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEquipoEditar(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEquipo}
+                  className="px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
+                >
+                  {guardandoEquipo ? "Guardando..." : "Guardar Cambios"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

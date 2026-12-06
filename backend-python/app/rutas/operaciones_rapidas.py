@@ -16,11 +16,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
-from app.modelos import RolUsuario, Sucursal, TasaDiaria, Usuario
+from app.core.permisos import Permiso, require_permiso
+from app.modelos import (
+    CatalogoArticulo,
+    RolUsuario,
+    Sucursal,
+    TasaDiaria,
+    TipoArticulo,
+    Usuario,
+)
 from app.modelos_admin_finanzas import GastoOperativo
+from app.modelos_contabilidad import Prestamo, PrestamoCuota
 from app.modelos_finanzas import (
     CuentaPorCobrar,
     EstadoCuentaPorCobrar,
@@ -35,9 +45,24 @@ from app.modelos_finanzas import (
     TipoMovimientoPago,
     Venta,
 )
-from app.modelos_logistica import Tercero, TipoTercero
+from app.modelos_logistica import Equipo, EstadoEquipo, Tercero, TipoTercero
+from app.modelos_operaciones import CierreCaja
+from app.rutas.catalogo import (
+    construir_articulo_salida,
+    obtener_contexto_tasa,
+    obtener_precio_vigente,
+)
+from app.rutas.contabilidad_prestamos import (
+    _generar_tabla_amortizacion,
+    _serializar_prestamo,
+)
 from app.rutas.tasas import obtener_fecha_hoy
-from app.seguridad import ROLES_ADMINISTRATIVOS, requerir_roles
+from app.seguridad import (
+    ROLES_ADMINISTRATIVOS,
+    obtener_usuario_actual,
+    puede_ver_costos,
+    requerir_roles,
+)
 from app.servicios.auditoria_service import registrar_auditoria
 
 enrutador = APIRouter(prefix="/api", tags=["Operaciones Rápidas y Correcciones"])
@@ -887,3 +912,771 @@ def registrar_y_conciliar_desde_extracto(
         "pago_id": pago.id,
         "mensaje": f"Movimiento registrado y conciliado automáticamente (Ref {ext.referencia or ext.id}).",
     }
+
+
+# ==============================================================================
+# 6. PRÉSTAMOS (PRIORIDAD 2): Editar, Eliminar y Exportar Excel
+# ==============================================================================
+
+class PrestamoEditarEntrada(BaseModel):
+    acreedor: str | None = Field(default=None, min_length=2, max_length=160)
+    monto_principal_usd: Decimal | None = Field(default=None, gt=0)
+    tasa_interes_mensual_pct: Decimal | None = Field(default=None, ge=0, le=100)
+    plazo_meses: int | None = Field(default=None, ge=1, le=120)
+    fecha_inicio: date | None = None
+    estado: Literal["ACTIVO", "PAGADO", "ANULADO"] | None = None
+    notas: str | None = Field(default=None, max_length=1000)
+
+
+@enrutador.get("/finanzas/prestamos/excel")
+def exportar_prestamos_excel(
+    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    prestamos = (
+        bd.query(Prestamo)
+        .options(
+            joinedload(Prestamo.cuotas),
+            joinedload(Prestamo.instrumento_desembolso),
+        )
+        .order_by(Prestamo.id.desc())
+        .all()
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Préstamos"
+    _estilo_encabezado_xlsx(
+        ws,
+        [
+            "ID",
+            "Acreedor",
+            "Fecha Inicio",
+            "Monto Principal (USD)",
+            "Tasa Mensual (%)",
+            "Plazo (Meses)",
+            "Capital Pagado (USD)",
+            "Intereses Pagados (USD)",
+            "Saldo Capital (USD)",
+            "Cuotas Pagadas",
+            "Estado",
+            "Instrumento Desembolso",
+            "Notas",
+        ],
+    )
+
+    ws_cuotas = wb.create_sheet("Cuotas")
+    _estilo_encabezado_xlsx(
+        ws_cuotas,
+        [
+            "Préstamo ID",
+            "Acreedor",
+            "Cuota #",
+            "Vencimiento",
+            "Capital (USD)",
+            "Interés (USD)",
+            "Total Cuota (USD)",
+            "Estado",
+            "Fecha Pago",
+            "Referencia",
+        ],
+    )
+
+    for p in prestamos:
+        s = _serializar_prestamo(p)
+        ws.append(
+            [
+                s["id"],
+                s["acreedor"],
+                s["fecha_inicio"],
+                float(s["monto_principal_usd"]),
+                float(s["tasa_interes_mensual_pct"]),
+                int(s["plazo_meses"]),
+                float(s["capital_pagado_usd"]),
+                float(s["intereses_pagados_usd"]),
+                float(s["saldo_capital_usd"]),
+                f"{s['cuotas_pagadas']}/{s['cuotas_totales']}",
+                s["estado"],
+                s["instrumento_desembolso"] or "—",
+                s["notas"] or "",
+            ]
+        )
+        for c in s["cuotas"]:
+            ws_cuotas.append(
+                [
+                    s["id"],
+                    s["acreedor"],
+                    c["nro_cuota"],
+                    c["fecha_vencimiento"],
+                    float(c["capital_usd"]),
+                    float(c["interes_usd"]),
+                    float(c["cuota_total_usd"]),
+                    c["estado"],
+                    c["fecha_pago"] or "",
+                    c["referencia_pago"] or "",
+                ]
+            )
+
+    _autoajustar_xlsx(ws)
+    _autoajustar_xlsx(ws_cuotas)
+    buf = BytesIO()
+    wb.save(buf)
+    hoy_str = obtener_fecha_hoy().isoformat()
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="prestamos_{hoy_str}.xlsx"'},
+    )
+
+
+@enrutador.patch("/finanzas/prestamos/{prestamo_id}")
+def editar_prestamo_direccion(
+    prestamo_id: int,
+    datos: PrestamoEditarEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    prestamo = (
+        bd.query(Prestamo)
+        .options(joinedload(Prestamo.cuotas), joinedload(Prestamo.instrumento_desembolso))
+        .filter(Prestamo.id == prestamo_id)
+        .first()
+    )
+    if prestamo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Préstamo no encontrado.")
+
+    tiene_pagadas = any(c.estado == "PAGADA" for c in prestamo.cuotas)
+    antes = {
+        "acreedor": prestamo.acreedor,
+        "monto_principal_usd": float(prestamo.monto_principal_usd),
+        "tasa_interes_anual_pct": float(prestamo.tasa_interes_anual_pct),
+        "plazo_meses": prestamo.plazo_meses,
+        "fecha_inicio": prestamo.fecha_inicio.isoformat(),
+        "estado": prestamo.estado,
+        "notas": prestamo.notas,
+    }
+
+    recalcular_tabla = False
+    if datos.acreedor is not None:
+        prestamo.acreedor = datos.acreedor.strip()
+    if datos.notas is not None:
+        prestamo.notas = datos.notas.strip()
+    if datos.estado is not None:
+        prestamo.estado = datos.estado
+
+    cambia_condiciones = (
+        datos.monto_principal_usd is not None
+        or datos.tasa_interes_mensual_pct is not None
+        or datos.plazo_meses is not None
+        or datos.fecha_inicio is not None
+    )
+    if cambia_condiciones:
+        if tiene_pagadas:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Este préstamo ya tiene cuotas pagadas. Solo puedes editar acreedor, estado y notas.",
+            )
+        if datos.monto_principal_usd is not None:
+            prestamo.monto_principal_usd = _r2(datos.monto_principal_usd)
+        if datos.tasa_interes_mensual_pct is not None:
+            prestamo.tasa_interes_anual_pct = _r2(datos.tasa_interes_mensual_pct * Decimal("12"))
+        if datos.plazo_meses is not None:
+            prestamo.plazo_meses = datos.plazo_meses
+        if datos.fecha_inicio is not None:
+            prestamo.fecha_inicio = datos.fecha_inicio
+        recalcular_tabla = True
+
+    if recalcular_tabla:
+        for cuota_vieja in list(prestamo.cuotas):
+            bd.delete(cuota_vieja)
+        bd.flush()
+        tabla = _generar_tabla_amortizacion(
+            monto_principal=prestamo.monto_principal_usd,
+            tasa_anual_pct=prestamo.tasa_interes_anual_pct,
+            plazo_meses=prestamo.plazo_meses,
+            fecha_inicio=prestamo.fecha_inicio,
+        )
+        for fila in tabla:
+            bd.add(
+                PrestamoCuota(
+                    prestamo_id=prestamo.id,
+                    nro_cuota=fila["nro_cuota"],
+                    fecha_vencimiento=fila["fecha_vencimiento"],
+                    capital_usd=fila["capital_usd"],
+                    interes_usd=fila["interes_usd"],
+                    cuota_total_usd=fila["cuota_total_usd"],
+                    estado="PENDIENTE",
+                )
+            )
+        # Sincronizar pago de desembolso si existía
+        pago_des = (
+            bd.query(Pago)
+            .filter(
+                Pago.tipo_documento == "PRESTAMO_DESEMBOLSO",
+                Pago.referencia == f"PREST-{prestamo.id}",
+            )
+            .first()
+        )
+        if pago_des is not None:
+            bcv, usdt = _obtener_tasa_bcv_fecha(bd, prestamo.fecha_inicio)
+            pago_des.fecha = prestamo.fecha_inicio
+            pago_des.usd_nominal = prestamo.monto_principal_usd
+            if pago_des.moneda == MonedaInstrumento.BS.value and bcv > 0:
+                pago_des.monto_moneda_origen = _r2(prestamo.monto_principal_usd * bcv)
+                pago_des.usd_real = _r2(pago_des.monto_moneda_origen / usdt) if usdt > 0 else prestamo.monto_principal_usd
+            else:
+                pago_des.monto_moneda_origen = prestamo.monto_principal_usd
+                pago_des.usd_real = prestamo.monto_principal_usd
+            pago_des.nota = f"Desembolso de préstamo #{prestamo.id} · {prestamo.acreedor}"
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "PRESTAMOS",
+        "EDITAR_PRESTAMO",
+        f"PREST-{prestamo.id}",
+        antes,
+        {
+            "acreedor": prestamo.acreedor,
+            "monto_principal_usd": float(prestamo.monto_principal_usd),
+            "tasa_interes_anual_pct": float(prestamo.tasa_interes_anual_pct),
+            "plazo_meses": prestamo.plazo_meses,
+            "fecha_inicio": prestamo.fecha_inicio.isoformat(),
+            "estado": prestamo.estado,
+            "notas": prestamo.notas,
+        },
+    )
+    bd.commit()
+
+    actualizado = (
+        bd.query(Prestamo)
+        .options(joinedload(Prestamo.cuotas), joinedload(Prestamo.instrumento_desembolso))
+        .filter(Prestamo.id == prestamo.id)
+        .first()
+    )
+    return _serializar_prestamo(actualizado)
+
+
+@enrutador.delete("/finanzas/prestamos/{prestamo_id}")
+def eliminar_prestamo_direccion(
+    prestamo_id: int,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    prestamo = (
+        bd.query(Prestamo)
+        .options(joinedload(Prestamo.cuotas))
+        .filter(Prestamo.id == prestamo_id)
+        .first()
+    )
+    if prestamo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Préstamo no encontrado.")
+
+    if any(c.estado == "PAGADA" for c in prestamo.cuotas):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se puede eliminar un préstamo que ya tiene cuotas pagadas. Márcalo como ANULADO o PAGADO.",
+        )
+
+    pago_des = (
+        bd.query(Pago)
+        .filter(
+            Pago.tipo_documento == "PRESTAMO_DESEMBOLSO",
+            Pago.referencia == f"PREST-{prestamo.id}",
+        )
+        .first()
+    )
+    if pago_des is not None:
+        bd.delete(pago_des)
+
+    antes = {
+        "id": prestamo.id,
+        "acreedor": prestamo.acreedor,
+        "monto_principal_usd": float(prestamo.monto_principal_usd),
+    }
+    for c in list(prestamo.cuotas):
+        bd.delete(c)
+    bd.delete(prestamo)
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "PRESTAMOS",
+        "ELIMINAR_PRESTAMO",
+        f"PREST-{prestamo_id}",
+        antes,
+        {"eliminado": True},
+    )
+    bd.commit()
+    return {"ok": True, "id": prestamo_id, "mensaje": f"Préstamo #{prestamo_id} eliminado correctamente."}
+
+
+# ==============================================================================
+# 7. CIERRE DE CAJA (PRIORIDAD 2): Exportar Historial a Excel
+# ==============================================================================
+
+@enrutador.get("/finanzas/cierre-caja/excel")
+def exportar_cierre_caja_excel(
+    sucursal_id: int | None = Query(default=None),
+    _usuario: Usuario = Depends(require_permiso(Permiso.CIERRE_CAJA)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    import json
+
+    q = (
+        bd.query(CierreCaja)
+        .options(joinedload(CierreCaja.sucursal), joinedload(CierreCaja.usuario))
+        .order_by(CierreCaja.fecha.desc(), CierreCaja.id.desc())
+    )
+    if sucursal_id is not None:
+        q = q.filter(CierreCaja.sucursal_id == sucursal_id)
+    cierres = q.limit(500).all()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Cierres de Caja"
+    _estilo_encabezado_xlsx(
+        ws,
+        [
+            "ID",
+            "Fecha",
+            "Sucursal",
+            "Responsable",
+            "Efectivo Esperado (USD)",
+            "Efectivo Declarado (USD)",
+            "Diferencia (USD)",
+            "Total Ventas (USD)",
+            "Recibido en Administración",
+            "Observaciones",
+        ],
+    )
+
+    for c in cierres:
+        try:
+            resumen = json.loads(getattr(c, "resumen_operativo_json", "{}") or "{}")
+        except Exception:
+            resumen = {}
+        rec = resumen.get("recepcion_administracion") or {}
+        estado_rec = (
+            f"Recibido ({rec.get('fecha_recepcion') or ''})"
+            if rec.get("recibido")
+            else "Pendiente"
+        )
+        esperado = float(c.efectivo_esperado_usd or 0)
+        declarado = float(c.efectivo_declarado_usd or 0)
+        diferencia = round(declarado - esperado, 2)
+        total_ventas = float(
+            resumen.get("total_ventas_usd")
+            or getattr(c, "total_ventas_usd", 0)
+            or 0
+        )
+        ws.append(
+            [
+                c.id,
+                c.fecha.isoformat(),
+                c.sucursal.nombre if c.sucursal else f"Sucursal #{c.sucursal_id}",
+                c.usuario.nombre if c.usuario else "—",
+                esperado,
+                declarado,
+                diferencia,
+                total_ventas,
+                estado_rec,
+                c.observaciones or "",
+            ]
+        )
+
+    _autoajustar_xlsx(ws)
+    buf = BytesIO()
+    wb.save(buf)
+    hoy_str = obtener_fecha_hoy().isoformat()
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="cierres_caja_{hoy_str}.xlsx"'},
+    )
+
+
+# ==============================================================================
+# 8. INVENTARIO DE EQUIPOS (PRIORIDAD 2): Edición Rápida y Exportar Excel
+# ==============================================================================
+
+class EquipoEditarRapidoEntrada(BaseModel):
+    serial: str | None = Field(default=None, min_length=2, max_length=100)
+    modelo: str | None = Field(default=None, max_length=160)
+    configuracion: str | None = Field(default=None, max_length=255)
+    categoria: str | None = Field(default=None, max_length=100)
+    ubicacion_id: int | None = None
+    estado: str | None = None
+    precio_promo_usd: Decimal | None = Field(default=None, ge=0)
+    costo_compra_usd: Decimal | None = Field(default=None, ge=0)
+    costo_flete_usd: Decimal | None = Field(default=None, ge=0)
+    costo_taller_usd: Decimal | None = Field(default=None, ge=0)
+    nota: str | None = Field(default=None, max_length=1000)
+
+
+@enrutador.get("/inventario/equipos/excel")
+def exportar_inventario_equipos_excel(
+    busqueda: str | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    estado: str | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    ver_costos = puede_ver_costos(usuario_actual.rol)
+    q = bd.query(Equipo).options(joinedload(Equipo.ubicacion))
+    if sucursal_id is not None:
+        q = q.filter(Equipo.ubicacion_id == sucursal_id)
+    if estado and estado.strip():
+        q = q.filter(Equipo.estado == estado.strip().upper())
+    if busqueda and busqueda.strip():
+        texto = f"%{busqueda.strip()}%"
+        q = q.filter(
+            or_(
+                Equipo.serial.ilike(texto),
+                Equipo.modelo.ilike(texto),
+                Equipo.configuracion.ilike(texto),
+                Equipo.categoria.ilike(texto),
+            )
+        )
+    equipos = q.order_by(Equipo.id.desc()).limit(2000).all()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Inventario Equipos"
+    columnas = [
+        "ID",
+        "Serial",
+        "Modelo",
+        "Configuración",
+        "Categoría",
+        "Sucursal",
+        "Estado",
+        "Precio Promo (USD)",
+    ]
+    if ver_costos:
+        columnas.extend(["Costo Compra (USD)", "Flete (USD)", "Taller (USD)", "Costo Final (USD)"])
+    columnas.extend(["Condición", "Cargador", "Nota"])
+    _estilo_encabezado_xlsx(ws, columnas)
+
+    for eq in equipos:
+        fila: list[Any] = [
+            eq.id,
+            eq.serial,
+            eq.modelo,
+            eq.configuracion,
+            eq.categoria,
+            eq.ubicacion.nombre if eq.ubicacion else "",
+            eq.estado,
+            float(eq.precio_promo_usd or 0),
+        ]
+        if ver_costos:
+            fila.extend(
+                [
+                    float(eq.costo_compra_usd or 0),
+                    float(eq.costo_flete_usd or 0),
+                    float(eq.costo_taller_usd or 0),
+                    float(eq.costo_final_usd or 0),
+                ]
+            )
+        fila.extend([eq.condicion_llegada or "", "Sí" if eq.incluye_cargador else "No", eq.nota or ""])
+        ws.append(fila)
+
+    _autoajustar_xlsx(ws)
+    buf = BytesIO()
+    wb.save(buf)
+    hoy_str = obtener_fecha_hoy().isoformat()
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="inventario_equipos_{hoy_str}.xlsx"'},
+    )
+
+
+@enrutador.patch("/inventario/equipos/{equipo_id}")
+def editar_equipo_rapido(
+    equipo_id: int,
+    datos: EquipoEditarRapidoEntrada,
+    usuario_actual: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION, RolUsuario.LOGISTICA)
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    eq = (
+        bd.query(Equipo)
+        .options(joinedload(Equipo.ubicacion))
+        .filter(Equipo.id == equipo_id)
+        .first()
+    )
+    if eq is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Equipo no encontrado.")
+
+    antes = {
+        "serial": eq.serial,
+        "modelo": eq.modelo,
+        "configuracion": eq.configuracion,
+        "categoria": eq.categoria,
+        "ubicacion_id": eq.ubicacion_id,
+        "estado": eq.estado,
+        "precio_promo_usd": float(eq.precio_promo_usd or 0),
+        "nota": eq.nota,
+    }
+
+    if datos.serial is not None:
+        serial_norm = datos.serial.strip().upper()
+        if serial_norm != eq.serial:
+            dup = bd.query(Equipo).filter(Equipo.serial == serial_norm, Equipo.id != eq.id).first()
+            if dup is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"El serial '{serial_norm}' ya pertenece a otro equipo.",
+                )
+            eq.serial = serial_norm
+    if datos.modelo is not None:
+        eq.modelo = datos.modelo.strip()
+    if datos.configuracion is not None:
+        eq.configuracion = datos.configuracion.strip()
+    if datos.categoria is not None:
+        eq.categoria = datos.categoria.strip() or "Laptop"
+    if datos.ubicacion_id is not None:
+        suc = bd.query(Sucursal).filter(Sucursal.id == datos.ubicacion_id).first()
+        if suc is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sucursal no encontrada.")
+        eq.ubicacion_id = suc.id
+    if datos.estado is not None:
+        est_norm = datos.estado.strip().upper()
+        validos = {e.value for e in EstadoEquipo}
+        if est_norm not in validos:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Estado de equipo inválido.")
+        eq.estado = est_norm
+    if datos.precio_promo_usd is not None:
+        eq.precio_promo_usd = _r2(datos.precio_promo_usd)
+    if datos.nota is not None:
+        eq.nota = datos.nota.strip()
+
+    ver_costos = puede_ver_costos(usuario_actual.rol)
+    if ver_costos:
+        recalc_costo = False
+        if datos.costo_compra_usd is not None:
+            eq.costo_compra_usd = _r2(datos.costo_compra_usd)
+            recalc_costo = True
+        if datos.costo_flete_usd is not None:
+            eq.costo_flete_usd = _r2(datos.costo_flete_usd)
+            recalc_costo = True
+        if datos.costo_taller_usd is not None:
+            eq.costo_taller_usd = _r2(datos.costo_taller_usd)
+            recalc_costo = True
+        if recalc_costo:
+            eq.costo_final_usd = _r2(
+                (eq.costo_compra_usd or Decimal("0"))
+                + (eq.costo_flete_usd or Decimal("0"))
+                + (eq.costo_taller_usd or Decimal("0"))
+                + (eq.comision_preparacion_usd or Decimal("0"))
+            )
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "INVENTARIO",
+        "EDITAR_EQUIPO",
+        eq.serial,
+        antes,
+        {
+            "serial": eq.serial,
+            "modelo": eq.modelo,
+            "configuracion": eq.configuracion,
+            "categoria": eq.categoria,
+            "ubicacion_id": eq.ubicacion_id,
+            "estado": eq.estado,
+            "precio_promo_usd": float(eq.precio_promo_usd or 0),
+            "nota": eq.nota,
+        },
+    )
+    bd.commit()
+    bd.refresh(eq)
+
+    resp: dict[str, Any] = {
+        "ok": True,
+        "id": eq.id,
+        "serial": eq.serial,
+        "modelo": eq.modelo,
+        "configuracion": eq.configuracion,
+        "categoria": eq.categoria,
+        "ubicacion_id": eq.ubicacion_id,
+        "estado": eq.estado,
+        "precio_promo_usd": float(eq.precio_promo_usd or 0),
+        "nota": eq.nota,
+    }
+    if ver_costos:
+        resp["costo_compra_usd"] = float(eq.costo_compra_usd or 0)
+        resp["costo_flete_usd"] = float(eq.costo_flete_usd or 0)
+        resp["costo_taller_usd"] = float(eq.costo_taller_usd or 0)
+        resp["costo_final_usd"] = float(eq.costo_final_usd or 0)
+    return resp
+
+
+# ==============================================================================
+# 9. CATÁLOGO (PRIORIDAD 2): Editar Artículo y Exportar Excel
+# ==============================================================================
+
+class ArticuloCatalogoEditarEntrada(BaseModel):
+    sku: str | None = Field(default=None, min_length=2, max_length=80)
+    descripcion: str | None = Field(default=None, min_length=2, max_length=255)
+    tipo: TipoArticulo | None = None
+    categoria: str | None = Field(default=None, max_length=100)
+    activo: bool | None = None
+
+
+@enrutador.get("/catalogo/excel")
+def exportar_catalogo_excel(
+    busqueda: str | None = Query(default=None),
+    tipo: TipoArticulo | None = Query(default=None),
+    categoria: str | None = Query(default=None),
+    incluir_inactivos: bool = Query(default=False),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    hoy = obtener_fecha_hoy()
+    recargo_pct, tasa_bcv_hoy = obtener_contexto_tasa(bd, hoy)
+    incluir_costo = puede_ver_costos(usuario_actual.rol)
+
+    q = bd.query(CatalogoArticulo).options(joinedload(CatalogoArticulo.precios))
+    if not incluir_inactivos:
+        q = q.filter(CatalogoArticulo.activo.is_(True))
+    if tipo is not None:
+        q = q.filter(CatalogoArticulo.tipo == tipo.value)
+    if categoria and categoria.strip():
+        q = q.filter(CatalogoArticulo.categoria.ilike(f"%{categoria.strip()}%"))
+    if busqueda and busqueda.strip():
+        txt = f"%{busqueda.strip()}%"
+        q = q.filter(or_(CatalogoArticulo.sku.ilike(txt), CatalogoArticulo.descripcion.ilike(txt)))
+    articulos = q.order_by(CatalogoArticulo.sku.asc()).all()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Catálogo"
+    cols = [
+        "SKU",
+        "Descripción",
+        "Tipo",
+        "Categoría",
+        "Precio Promo (USD)",
+        "Precio Regular (USD)",
+        "Precio Regular (Bs)",
+    ]
+    if incluir_costo:
+        cols.append("Costo Referencia (USD)")
+    cols.append("Estado")
+    _estilo_encabezado_xlsx(ws, cols)
+
+    for art in articulos:
+        item = construir_articulo_salida(
+            articulo=art,
+            precio=obtener_precio_vigente(art, hoy),
+            recargo_pct=recargo_pct,
+            tasa_bcv_hoy=tasa_bcv_hoy,
+            incluir_costo=incluir_costo,
+        )
+        fila: list[Any] = [
+            item["sku"],
+            item["descripcion"],
+            item["tipo"].value if hasattr(item["tipo"], "value") else str(item["tipo"]),
+            item["categoria"],
+            float(item["precio_promo_usd"] or 0),
+            float(item["precio_regular_usd"] or 0),
+            float(item["precio_regular_bs"]) if item["precio_regular_bs"] is not None else "",
+        ]
+        if incluir_costo:
+            fila.append(
+                float(item["costo_referencia_usd"])
+                if item.get("costo_referencia_usd") is not None
+                else ""
+            )
+        fila.append("Activo" if item["activo"] else "Inactivo")
+        ws.append(fila)
+
+    _autoajustar_xlsx(ws)
+    buf = BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="catalogo_{hoy.isoformat()}.xlsx"'},
+    )
+
+
+@enrutador.patch("/catalogo/{articulo_id}")
+def editar_articulo_catalogo(
+    articulo_id: int,
+    datos: ArticuloCatalogoEditarEntrada,
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.GESTIONAR_CATALOGO)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    art = (
+        bd.query(CatalogoArticulo)
+        .options(joinedload(CatalogoArticulo.precios))
+        .filter(CatalogoArticulo.id == articulo_id)
+        .first()
+    )
+    if art is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Artículo no encontrado en el catálogo.",
+        )
+
+    antes = {
+        "sku": art.sku,
+        "descripcion": art.descripcion,
+        "tipo": art.tipo,
+        "categoria": art.categoria,
+        "activo": art.activo,
+    }
+
+    if datos.sku is not None:
+        sku_norm = datos.sku.strip().upper().replace(" ", "-")
+        if sku_norm != art.sku:
+            dup = (
+                bd.query(CatalogoArticulo)
+                .filter(CatalogoArticulo.sku == sku_norm, CatalogoArticulo.id != art.id)
+                .first()
+            )
+            if dup is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"El SKU '{sku_norm}' ya existe en otro artículo del catálogo.",
+                )
+            art.sku = sku_norm
+    if datos.descripcion is not None:
+        art.descripcion = datos.descripcion.strip()
+    if datos.tipo is not None:
+        art.tipo = datos.tipo.value
+    if datos.categoria is not None:
+        art.categoria = datos.categoria.strip() or "General"
+    if datos.activo is not None:
+        art.activo = datos.activo
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "CATALOGO",
+        "EDITAR_ARTICULO",
+        art.sku,
+        antes,
+        {
+            "sku": art.sku,
+            "descripcion": art.descripcion,
+            "tipo": art.tipo,
+            "categoria": art.categoria,
+            "activo": art.activo,
+        },
+    )
+    bd.commit()
+    bd.refresh(art)
+
+    hoy = obtener_fecha_hoy()
+    recargo_pct, tasa_bcv_hoy = obtener_contexto_tasa(bd, hoy)
+    return construir_articulo_salida(
+        articulo=art,
+        precio=obtener_precio_vigente(art, hoy),
+        recargo_pct=recargo_pct,
+        tasa_bcv_hoy=tasa_bcv_hoy,
+        incluir_costo=puede_ver_costos(usuario_actual.rol),
+    )

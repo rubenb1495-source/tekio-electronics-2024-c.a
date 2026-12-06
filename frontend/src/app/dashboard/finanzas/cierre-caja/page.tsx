@@ -8,12 +8,15 @@ import {
   CheckCircle2,
   Copy,
   FileDown,
+  FileSpreadsheet,
   Landmark,
   Loader2,
   Receipt,
   Save,
+  Trash2,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import {
   copiarTextoPortapapeles,
@@ -63,6 +66,8 @@ interface TableroSaldosCierre {
 }
 
 export default function PaginaCierreCajaDiario() {
+  const { usuario } = usarSesion();
+  const esDireccion = usuario?.rol === "DIRECCION";
   const permisos = usePermisos();
   const [vistaAmbito, setVistaAmbito] = useState<"TIENDA" | "ADMIN_GENERAL">("TIENDA");
   const [tableroSaldos, setTableroSaldos] = useState<TableroSaldosCierre | null>(null);
@@ -93,6 +98,7 @@ export default function PaginaCierreCajaDiario() {
   const [busqueda, setBusqueda] = useState("");
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
   const [recibiendoId, setRecibiendoId] = useState<number | null>(null);
+  const [eliminandoId, setEliminandoId] = useState<number | null>(null);
   const [mensajeRecepcion, setMensajeRecepcion] = useState<string | null>(null);
 
   useEffect(() => {
@@ -218,6 +224,50 @@ export default function PaginaCierreCajaDiario() {
       );
     } finally {
       setGuardando(false);
+    }
+  };
+
+  const eliminarCierre = async (c: CierreCajaResumen) => {
+    const ok = window.confirm(
+      `¿Seguro que deseas eliminar el cierre de caja #${c.id} (${c.fecha} · ${c.sucursal})? Esta acción permitirá volver a generar el cierre para esa fecha.`
+    );
+    if (!ok) return;
+    setEliminandoId(c.id);
+    setError(null);
+    setMensajeRecepcion(null);
+    try {
+      await solicitarApi(`/api/finanzas/cierre-caja/${c.id}`, {
+        method: "DELETE",
+      });
+      setMensajeRecepcion(`Cierre de caja #${c.id} (${c.fecha} · ${c.sucursal}) eliminado correctamente.`);
+      if (cierreReciente?.id === c.id) {
+        setCierreReciente(null);
+      }
+      await cargarTodo();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo eliminar el cierre de caja."
+      );
+    } finally {
+      setEliminandoId(null);
+    }
+  };
+
+  const exportarCierresExcel = async () => {
+    setError(null);
+    try {
+      await descargarPdfApi(
+        "/api/finanzas/cierre-caja/excel" + (sucursalId ? `?sucursal_id=${sucursalId}` : ""),
+        "Cierres_Caja_Tekio.xlsx"
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo exportar los cierres de caja a Excel."
+      );
     }
   };
 
@@ -921,12 +971,22 @@ export default function PaginaCierreCajaDiario() {
           <h3 className="text-base font-bold text-[#191818]">
             Historial de Cierres de Caja ({cierresFiltrados.length})
           </h3>
-          <div className="w-full sm:w-80">
-            <BuscadorTabla
-              valor={busqueda}
-              alCambiar={setBusqueda}
-              placeholder="Buscar por fecha, sucursal o responsable..."
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="w-full sm:w-72">
+              <BuscadorTabla
+                valor={busqueda}
+                alCambiar={setBusqueda}
+                placeholder="Buscar por fecha, sucursal o responsable..."
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void exportarCierresExcel()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer shrink-0"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Exportar Excel
+            </button>
           </div>
         </div>
 
@@ -1045,6 +1105,18 @@ export default function PaginaCierreCajaDiario() {
                         )}
                         WA
                       </button>
+                      {esDireccion && !rec?.recibido && (
+                        <button
+                          type="button"
+                          disabled={eliminandoId === c.id}
+                          onClick={() => void eliminarCierre(c)}
+                          title="Eliminar cierre de caja"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {eliminandoId === c.id ? "..." : "Eliminar"}
+                        </button>
+                      )}
                     </td>
                   </tr>
                   );
