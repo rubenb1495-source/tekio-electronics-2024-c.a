@@ -240,8 +240,73 @@ export default function PaginaCierreCajaDiario() {
     );
   }, [cierres, busqueda]);
 
+  const cierresPendientesAdmin = useMemo(
+    () => cierres.filter((c) => !c.recepcion_administracion?.recibido),
+    [cierres]
+  );
+
+  const totalPendienteAdminUsd = useMemo(
+    () =>
+      cierresPendientesAdmin.reduce(
+        (acc, c) => acc + Number(c.efectivo_declarado_usd || 0),
+        0
+      ),
+    [cierresPendientesAdmin]
+  );
+
   return (
     <div className="space-y-6">
+      {permisos.esAdmin && cierresPendientesAdmin.length > 0 && (
+        <div className="bg-amber-50/90 border border-amber-300 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <Landmark className="w-5 h-5 text-[#E85A28] shrink-0" />
+              <div>
+                <h3 className="text-sm font-black text-[#191818]">
+                  Efectivo de Cierres Pendiente por Recibir en Administración ({cierresPendientesAdmin.length})
+                </h3>
+                <p className="text-xs text-amber-900">
+                  Al confirmar la recepción física al día siguiente, el efectivo pasa automáticamente de{" "}
+                  <strong>Efectivo Tienda (Por Entregar)</strong> a <strong>Efectivo divisas (Administración)</strong>.
+                </p>
+              </div>
+            </div>
+            <div className="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-black text-[#E85A28] tabular-nums">
+              Total por recibir: {formatearUsd(totalPendienteAdminUsd)}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {cierresPendientesAdmin.slice(0, 6).map((c) => (
+              <div
+                key={`pend-${c.id}`}
+                className="bg-white rounded-xl border border-amber-200 p-3 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-[#191818] truncate">
+                    {c.fecha} · {c.sucursal}
+                  </p>
+                  <p className="text-[11px] text-neutral-500 truncate">
+                    Resp.: {c.usuario} · Efectivo:{" "}
+                    <strong className="text-emerald-700 tabular-nums">
+                      {formatearUsd(c.efectivo_declarado_usd)}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={recibiendoId === c.id}
+                  onClick={() => void recibirCajaEnAdmin(c)}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {recibiendoId === c.id ? "Confirmando..." : "Confirmar"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-black text-[#191818] flex items-center gap-2">
@@ -925,9 +990,7 @@ export default function PaginaCierreCajaDiario() {
                       {formatearUsd(c.diferencia_usd)}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      {c.sucursal_id === null ? (
-                        <span className="text-[11px] text-neutral-400">Consolidado</span>
-                      ) : rec?.recibido ? (
+                      {rec?.recibido ? (
                         <div>
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                             <CheckCircle2 className="w-3 h-3" />
@@ -946,7 +1009,7 @@ export default function PaginaCierreCajaDiario() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                      {permisos.esAdmin && c.sucursal_id !== null && !rec?.recibido && (
+                      {permisos.esAdmin && !rec?.recibido && (
                         <button
                           type="button"
                           disabled={recibiendoId === c.id}

@@ -40,8 +40,9 @@ RENOMBRES_INSTRUMENTOS: dict[str, str] = {
 INSTRUMENTOS_INICIALES: list[
     tuple[str, str, str, bool, bool, str, str, str | None, Decimal]
 ] = [
-    # 1. Cajas Principales (Efectivo USD unificado + Efectivo Bs por sede y administración)
-    ("Efectivo divisas", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, False, False, "Efectivo", "Caja principal", None, Decimal("0.00")),
+    # 1. Cajas Principales (Efectivo USD Administración + Puente Tienda por entregar + Efectivo Bs)
+    ("Efectivo divisas", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, False, False, "Efectivo", "Caja principal Administración", None, Decimal("0.00")),
+    ("Efectivo Tienda (Por Entregar a Admin)", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, False, False, "Efectivo", "Efectivo en tienda por entregar", None, Decimal("0.00")),
     ("Efectivo bolívares Tekio Central", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, False, True, "Efectivo", "Caja principal", "Tekio Central", Decimal("0.00")),
     ("Efectivo bolívares Tekio Gran Bazar", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, False, True, "Efectivo", "Caja principal", "Tekio Gran Bazar", Decimal("0.00")),
     ("Efectivo bolívares Administración", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, False, True, "Efectivo", "Caja principal", None, Decimal("0.00")),

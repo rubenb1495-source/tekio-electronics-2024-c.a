@@ -1024,11 +1024,6 @@ def recibir_caja_cierre_en_administracion(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Cierre de caja no encontrado.",
         )
-    if cierre.sucursal_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Solo se puede recibir en Administración un cierre individual de tienda.",
-        )
 
     try:
         resumen_op = json.loads(getattr(cierre, "resumen_operativo_json", "{}") or "{}")
@@ -1055,33 +1050,34 @@ def recibir_caja_cierre_en_administracion(
         .order_by(InstrumentoFinanciero.id.asc())
         .all()
     )
+    insts_sin_caja_chica = [
+        i for i in insts_usd if "caja chica" not in (i.nombre or "").lower()
+    ]
 
+    # Origen: priorizar "Efectivo Tienda (Por Entregar a Admin)" (o caja de efectivo de la sucursal), nunca Caja Chica
     inst_origen = None
     if datos_in.instrumento_origen_id:
         inst_origen = next((i for i in insts_usd if i.id == datos_in.instrumento_origen_id), None)
     if inst_origen is None:
-        # Priorizar Efectivo divisas asignado a la sucursal del cierre (evitando Caja Chica)
         inst_origen = next(
             (
                 i
-                for i in insts_usd
-                if i.sucursal_id == cierre.sucursal_id
-                and "caja chica" not in i.nombre.lower()
-                and "efectivo" in i.nombre.lower()
+                for i in insts_sin_caja_chica
+                if "efectivo tienda" in i.nombre.lower() or "por entregar" in i.nombre.lower()
             ),
             None,
         )
-    if inst_origen is None:
+    if inst_origen is None and cierre.sucursal_id is not None:
         inst_origen = next(
-            (i for i in insts_usd if i.sucursal_id == cierre.sucursal_id),
+            (
+                i
+                for i in insts_sin_caja_chica
+                if i.sucursal_id == cierre.sucursal_id and "efectivo" in i.nombre.lower()
+            ),
             None,
         )
-    if inst_origen is None:
-        inst_origen = next(
-            (i for i in insts_usd if "efectivo" in i.nombre.lower()),
-            insts_usd[0] if insts_usd else None,
-        )
 
+    # Destino: caja unificada de Administración ("Efectivo divisas")
     inst_destino = None
     if datos_in.instrumento_destino_id:
         inst_destino = next((i for i in insts_usd if i.id == datos_in.instrumento_destino_id), None)
@@ -1089,10 +1085,8 @@ def recibir_caja_cierre_en_administracion(
         inst_destino = next(
             (
                 i
-                for i in insts_usd
-                if i.sucursal_id is None
-                and "efectivo" in i.nombre.lower()
-                and "admin" in i.nombre.lower()
+                for i in insts_sin_caja_chica
+                if i.nombre.strip().lower() == "efectivo divisas"
             ),
             None,
         )
@@ -1100,17 +1094,12 @@ def recibir_caja_cierre_en_administracion(
         inst_destino = next(
             (
                 i
-                for i in insts_usd
+                for i in insts_sin_caja_chica
                 if i.sucursal_id is None
                 and "efectivo" in i.nombre.lower()
                 and (inst_origen is None or i.id != inst_origen.id)
             ),
             None,
-        )
-    if inst_destino is None:
-        inst_destino = next(
-            (i for i in insts_usd if inst_origen is None or i.id != inst_origen.id),
-            inst_origen,
         )
 
     hoy = obtener_fecha_hoy()
@@ -1123,7 +1112,7 @@ def recibir_caja_cierre_en_administracion(
     tasa_bcv = tasa.tasa_bcv if tasa and tasa.tasa_bcv else Decimal("1")
     tasa_usdt = tasa.tasa_usdt if tasa and tasa.tasa_usdt else tasa_bcv
     ref = f"REC-CIERRE-{cierre.id}"
-    suc_nombre = cierre.sucursal.nombre if cierre.sucursal else f"Sucursal #{cierre.sucursal_id}"
+    suc_nombre = cierre.sucursal.nombre if cierre.sucursal else "Consolidado"
 
     if monto > Decimal("0.00") and inst_origen is not None and inst_destino is not None and inst_origen.id != inst_destino.id:
         bd.add(
@@ -1143,7 +1132,7 @@ def recibir_caja_cierre_en_administracion(
                 referencia=ref,
                 estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
                 verificado_por_id=usuario_actual.id,
-                nota=f"Entrega caja cierre #{cierre.id} ({suc_nombre}) -> {inst_destino.nombre}",
+                nota=f"Entrega efectivo cierre #{cierre.id} ({cierre.fecha} · {suc_nombre}) -> {inst_destino.nombre}",
             )
         )
         bd.add(
@@ -1163,7 +1152,7 @@ def recibir_caja_cierre_en_administracion(
                 referencia=ref,
                 estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
                 verificado_por_id=usuario_actual.id,
-                nota=f"Recepción caja cierre #{cierre.id} desde {inst_origen.nombre} ({suc_nombre})",
+                nota=f"Recepción efectivo cierre #{cierre.id} ({cierre.fecha} · {suc_nombre}) en Administración",
             )
         )
 
@@ -1171,6 +1160,7 @@ def recibir_caja_cierre_en_administracion(
         "recibido": True,
         "recibido_por": usuario_actual.nombre,
         "recibido_en": datetime.now(timezone.utc).isoformat(),
+        "fecha_recepcion": hoy.isoformat(),
         "monto_usd": float(monto),
         "origen": inst_origen.nombre if inst_origen else "",
         "destino": inst_destino.nombre if inst_destino else "",
