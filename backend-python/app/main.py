@@ -1677,6 +1677,134 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[CONC-BM] ERROR {_exc_cbm}", flush=True)
             bd.rollback()
 
+        # Registro idempotente y conciliación 1:1 de comisiones bancarias, mantenimiento POS e intereses (Mercantil y Banesco)
+        try:
+            from decimal import Decimal as _DB, ROUND_HALF_UP as _RHU
+            from app.modelos import Usuario as _UB
+            from app.modelos_admin_finanzas import GastoOperativo as _GOB
+            from app.modelos_finanzas import (
+                EstadoVerificacionPago as _EVPB,
+                ExtractoBancario as _EXTB,
+                Pago as _PGB,
+                TipoDocumentoPago as _TDPB,
+                TipoMovimientoPago as _TMPB,
+            )
+
+            usu_dir_b = (
+                bd.query(_UB)
+                .filter(_UB.rol == "DIRECCION", _UB.activo.is_(True))
+                .order_by(_UB.id.asc())
+                .first()
+            )
+            uid_b = usu_dir_b.id if usu_dir_b else 1
+            tasa_ref_b = _DB("935.48")
+            com_reg = 0
+
+            exts_bco = (
+                bd.query(_EXTB)
+                .filter(_EXTB.instrumento_id.in_((8, 9)), _EXTB.conciliado.is_(False))
+                .order_by(_EXTB.instrumento_id.asc(), _EXTB.fecha.asc(), _EXTB.id.asc())
+                .all()
+            )
+            for ex in exts_bco:
+                desc_u = (ex.descripcion or "").upper()
+                es_comision = any(
+                    k in desc_u
+                    for k in ("COMISION", "USO DE CANAL", "SERV MTTO POSNATIVA")
+                )
+                es_interes = "INTERESES" in desc_u and ex.monto_con_signo > 0
+                if not (es_comision or es_interes):
+                    continue
+                if bd.query(_PGB).filter(_PGB.extracto_id == ex.id, _PGB.anulado.is_(False)).first():
+                    ex.conciliado = True
+                    continue
+
+                banco_nom = "Banco Mercantil" if ex.instrumento_id == 9 else "Banco Banesco"
+                monto_abs = abs(ex.monto_con_signo)
+                monto_usd = (monto_abs / tasa_ref_b).quantize(_DB("0.01"), rounding=_RHU)
+
+                if es_comision and ex.monto_con_signo < 0:
+                    cod_g = f"COM-BCO-{ex.id}"
+                    pago_c = _PGB(
+                        venta_id=None,
+                        instrumento_id=ex.instrumento_id,
+                        fecha=ex.fecha,
+                        tipo_movimiento=_TMPB.EGRESO.value,
+                        tipo_documento=_TDPB.GASTO_OPERATIVO.value,
+                        monto_moneda_origen=monto_abs,
+                        moneda="BS",
+                        tasa_bcv_dia=tasa_ref_b,
+                        tasa_usdt_dia=tasa_ref_b,
+                        usd_nominal=monto_usd,
+                        usd_real=monto_usd,
+                        cubre_promo_usd=_DB("0.00"),
+                        referencia=ex.referencia,
+                        estado_verificacion=_EVPB.CONFIRMADO.value,
+                        conciliado=True,
+                        extracto_id=ex.id,
+                        nota=f"{cod_g} · COMISIONES_BANCARIAS · {banco_nom} · {ex.descripcion}",
+                    )
+                    bd.add(pago_c)
+                    bd.flush()
+                    if not bd.query(_GOB).filter(_GOB.codigo == cod_g).first():
+                        bd.add(
+                            _GOB(
+                                codigo=cod_g,
+                                fecha=ex.fecha,
+                                categoria="COMISIONES_BANCARIAS",
+                                sucursal_id=2,
+                                proveedor=banco_nom,
+                                factura_comprobante=ex.referencia,
+                                referencia_pago=ex.referencia,
+                                descripcion=f"{banco_nom} · {ex.descripcion}",
+                                moneda="BS",
+                                monto_origen=monto_abs,
+                                tasa_bcv=tasa_ref_b,
+                                monto_usd=monto_usd,
+                                instrumento_id=ex.instrumento_id,
+                                pago_egreso_id=pago_c.id,
+                                usuario_id=uid_b,
+                            )
+                        )
+                    ex.conciliado = True
+                    com_reg += 1
+                elif es_interes:
+                    pago_i = _PGB(
+                        venta_id=None,
+                        instrumento_id=ex.instrumento_id,
+                        fecha=ex.fecha,
+                        tipo_movimiento=_TMPB.INGRESO.value,
+                        tipo_documento=_TDPB.TESORERIA.value,
+                        monto_moneda_origen=monto_abs,
+                        moneda="BS",
+                        tasa_bcv_dia=tasa_ref_b,
+                        tasa_usdt_dia=tasa_ref_b,
+                        usd_nominal=monto_usd,
+                        usd_real=monto_usd,
+                        cubre_promo_usd=_DB("0.00"),
+                        referencia=ex.referencia,
+                        estado_verificacion=_EVPB.CONFIRMADO.value,
+                        conciliado=True,
+                        extracto_id=ex.id,
+                        nota=f"Intereses bancarios abonados · {banco_nom}",
+                    )
+                    bd.add(pago_i)
+                    ex.conciliado = True
+                    com_reg += 1
+
+            bd.flush()
+            m_ok = bd.query(_EXTB).filter(_EXTB.instrumento_id == 9, _EXTB.conciliado.is_(True)).count()
+            m_pend = bd.query(_EXTB).filter(_EXTB.instrumento_id == 9, _EXTB.conciliado.is_(False)).count()
+            b_ok = bd.query(_EXTB).filter(_EXTB.instrumento_id == 8, _EXTB.conciliado.is_(True)).count()
+            b_pend = bd.query(_EXTB).filter(_EXTB.instrumento_id == 8, _EXTB.conciliado.is_(False)).count()
+            print(
+                f"[SYNC-COMISIONES-BANCARIAS] OK reg={com_reg} MERCANTIL(ok={m_ok},pend={m_pend}) BANESCO(ok={b_ok},pend={b_pend})",
+                flush=True,
+            )
+        except Exception as _exc_cb:
+            print(f"[SYNC-COMISIONES-BANCARIAS] ERROR {_exc_cb}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
