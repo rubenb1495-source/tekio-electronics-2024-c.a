@@ -1553,8 +1553,9 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             ]
 
             insertados_ext = 0
+            eliminados_dup = 0
             for inst_e, f_e, ref_e, desc_e, monto_e, reps in filas_extractos:
-                existentes = (
+                filas_ex = (
                     bd.query(_EXT)
                     .filter(
                         _EXT.instrumento_id == inst_e,
@@ -1562,20 +1563,27 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         _EXT.referencia == ref_e,
                         _EXT.monto_con_signo == monto_e,
                     )
-                    .count()
+                    .order_by(_EXT.conciliado.desc(), _EXT.id.asc())
+                    .all()
                 )
-                for _ in range(max(0, reps - existentes)):
-                    bd.add(
-                        _EXT(
-                            instrumento_id=inst_e,
-                            fecha=f_e,
-                            referencia=ref_e,
-                            descripcion=desc_e,
-                            monto_con_signo=monto_e,
-                            conciliado=False,
+                if len(filas_ex) > reps:
+                    for extra in filas_ex[reps:]:
+                        if not extra.conciliado:
+                            bd.delete(extra)
+                            eliminados_dup += 1
+                elif len(filas_ex) < reps:
+                    for _ in range(reps - len(filas_ex)):
+                        bd.add(
+                            _EXT(
+                                instrumento_id=inst_e,
+                                fecha=f_e,
+                                referencia=ref_e,
+                                descripcion=desc_e,
+                                monto_con_signo=monto_e,
+                                conciliado=False,
+                            )
                         )
-                    )
-                    insertados_ext += 1
+                        insertados_ext += 1
             bd.flush()
 
             # Conciliación automática inteligente (por sufijo de referencia + monto, y luego monto exacto ±3 días)
