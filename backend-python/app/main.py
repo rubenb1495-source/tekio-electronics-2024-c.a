@@ -1496,6 +1496,179 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-WORKSPACE-EFECTIVO] ERROR {_exc_we}", flush=True)
             bd.rollback()
 
+        # Carga idempotente y conciliación automática de extractos Mercantil (inst=9) y Banesco (inst=8) Dic 2026
+        try:
+            from datetime import date as _dc
+            from decimal import Decimal as _DC
+            from app.modelos_finanzas import (
+                ExtractoBancario as _EXT,
+                Pago as _PGC,
+                TipoMovimientoPago as _TMPC,
+            )
+
+            # (inst_id, fecha, referencia, descripcion, monto_con_signo, repeticiones_esperadas)
+            filas_extractos = [
+                # --- MERCANTIL (inst=9, 35 movimientos del 01/12/2026 al 07/12/2026) ---
+                (9, _dc(2026, 12, 1), "000084731654471", "PAGO MOVIL INTERBANCARIO", _DC("117000.00"), 1),
+                (9, _dc(2026, 12, 1), "000082557854584", "PAGO MOVIL COMERCIAL INTERBANCARIO", _DC("-80249.98"), 1),
+                (9, _dc(2026, 12, 1), "000084739140766", "PAGO MOVIL INTERBANCARIO", _DC("36270.00"), 1),
+                (9, _dc(2026, 12, 1), "000084739649113", "PAGO MOVIL INTERBANCARIO", _DC("169260.00"), 1),
+                (9, _dc(2026, 12, 1), "000084735784448", "PAGO MOVIL INTERBANCARIO", _DC("-104860.00"), 1),
+                (9, _dc(2026, 12, 1), "000084435784448", "COMISION PAGO MOVIL INTERBANCARIO", _DC("-314.58"), 1),
+                (9, _dc(2026, 12, 2), "000085906255506", "PAGO DE SERVICIOS VIA INTERNET", _DC("-44465.24"), 1),
+                (9, _dc(2026, 12, 2), "000075000022213", "CONSUMO TARJETA DE DEBITO", _DC("-35600.53"), 1),
+                (9, _dc(2026, 12, 2), "000075000022214", "CONSUMO TARJETA DE DEBITO", _DC("-32364.10"), 1),
+                (9, _dc(2026, 12, 2), "000002777537701", "TRANSF.ENTRE CUENTAS MISMO TITULAR-EXENTO IT", _DC("-9320.90"), 1),
+                (9, _dc(2026, 12, 2), "000010777537701", "COMISION POR TRANSFERENCIA DE FONDOS", _DC("-27.96"), 1),
+                (9, _dc(2026, 12, 2), "000084735014815", "PAGO MOVIL INTERBANCARIO", _DC("72702.74"), 1),
+                (9, _dc(2026, 12, 2), "000084736734480", "PAGO MOVIL INTERBANCARIO", _DC("230225.34"), 1),
+                (9, _dc(2026, 12, 3), "688628000112026", "USO DE CANAL ELECTRONICO", _DC("-684.00"), 1),
+                (9, _dc(2026, 12, 3), "000084732074810", "PAGO MOVIL INTERBANCARIO", _DC("-9455.00"), 1),
+                (9, _dc(2026, 12, 3), "000084432074810", "COMISION PAGO MOVIL INTERBANCARIO", _DC("-28.36"), 1),
+                (9, _dc(2026, 12, 3), "000084733277716", "PAGO MOVIL INTERBANCARIO", _DC("-6000.00"), 1),
+                (9, _dc(2026, 12, 3), "000084433277716", "COMISION PAGO MOVIL INTERBANCARIO", _DC("-18.00"), 1),
+                (9, _dc(2026, 12, 4), "000020478994360", "CREDITO INMEDIATO CAMARA DE COMPENSACION", _DC("-65230.80"), 1),
+                (9, _dc(2026, 12, 4), "000010778994360", "COMISION POR TRANSFERENCIA DE FONDOS", _DC("-195.69"), 1),
+                (9, _dc(2026, 12, 4), "000020479050575", "CREDITO INMEDIATO CAMARA DE COMPENSACION", _DC("-5631.60"), 1),
+                (9, _dc(2026, 12, 4), "000010779050575", "COMISION POR TRANSFERENCIA DE FONDOS", _DC("-16.89"), 1),
+                (9, _dc(2026, 12, 4), "000085948598478", "PAGO DE SERVICIOS VIA INTERNET", _DC("-14296.32"), 1),
+                (9, _dc(2026, 12, 4), "000081268162075", "PAGOS A BANAVIH APORTES AHORRO HABITACIONAL", _DC("-14296.32"), 1),
+                (9, _dc(2026, 12, 4), "000084735332580", "PAGO MOVIL INTERBANCARIO", _DC("128160.76"), 1),
+                (9, _dc(2026, 12, 4), "000084739004109", "PAGO MOVIL INTERBANCARIO", _DC("14269.54"), 1),
+                (9, _dc(2026, 12, 7), "000082550463077", "PAGO MOVIL COMERCIAL INTERBANCARIO", _DC("-17079.96"), 1),
+                (9, _dc(2026, 12, 7), "000084734471632", "PAGO MOVIL INTERBANCARIO", _DC("73035.44"), 1),
+                (9, _dc(2026, 12, 7), "000084730009393", "PAGO MOVIL INTERBANCARIO", _DC("-12859.97"), 1),
+                (9, _dc(2026, 12, 7), "000084430009393", "COMISION PAGO MOVIL INTERBANCARIO", _DC("-38.57"), 1),
+                (9, _dc(2026, 12, 7), "000084730016675", "PAGO MOVIL INTERBANCARIO", _DC("-109688.01"), 1),
+                (9, _dc(2026, 12, 7), "000084430016675", "COMISION PAGO MOVIL INTERBANCARIO", _DC("-329.06"), 1),
+                (9, _dc(2026, 12, 7), "000084730021678", "PAGO MOVIL INTERBANCARIO", _DC("-17993.16"), 1),
+                (9, _dc(2026, 12, 7), "000084430021678", "COMISION PAGO MOVIL INTERBANCARIO", _DC("-53.97"), 1),
+                # --- BANESCO (inst=8, 9 movimientos del 01/12/2026 al 04/12/2026) ---
+                (8, _dc(2026, 12, 1), "00020261201", "SERV MTTO POSNATIVA", _DC("-798.31"), 2),
+                (8, _dc(2026, 12, 1), "00020261130", "INTERESES", _DC("37.24"), 1),
+                (8, _dc(2026, 12, 2), "00020261202", "SERV MTTO POSNATIVA", _DC("-800.11"), 2),
+                (8, _dc(2026, 12, 2), "00030112026", "Comision Servicio SMS", _DC("-54.00"), 1),
+                (8, _dc(2026, 12, 3), "00020261203", "SERV MTTO POSNATIVA", _DC("-802.00"), 2),
+                (8, _dc(2026, 12, 4), "00901945382", "Uso de Canal Electronico", _DC("-684.00"), 1),
+            ]
+
+            insertados_ext = 0
+            for inst_e, f_e, ref_e, desc_e, monto_e, reps in filas_extractos:
+                existentes = (
+                    bd.query(_EXT)
+                    .filter(
+                        _EXT.instrumento_id == inst_e,
+                        _EXT.fecha == f_e,
+                        _EXT.referencia == ref_e,
+                        _EXT.monto_con_signo == monto_e,
+                    )
+                    .count()
+                )
+                for _ in range(max(0, reps - existentes)):
+                    bd.add(
+                        _EXT(
+                            instrumento_id=inst_e,
+                            fecha=f_e,
+                            referencia=ref_e,
+                            descripcion=desc_e,
+                            monto_con_signo=monto_e,
+                            conciliado=False,
+                        )
+                    )
+                    insertados_ext += 1
+            bd.flush()
+
+            # Conciliación automática inteligente (por sufijo de referencia + monto, y luego monto exacto ±3 días)
+            conciliados_nuevos = 0
+            for inst_id_c in (9, 8):
+                exts_pend = (
+                    bd.query(_EXT)
+                    .filter(_EXT.instrumento_id == inst_id_c, _EXT.conciliado.is_(False))
+                    .order_by(_EXT.fecha.asc(), _EXT.id.asc())
+                    .all()
+                )
+                pagos_pend = (
+                    bd.query(_PGC)
+                    .filter(
+                        _PGC.instrumento_id == inst_id_c,
+                        _PGC.anulado.is_(False),
+                        _PGC.conciliado.is_(False),
+                        _PGC.tipo_documento != "APERTURA",
+                    )
+                    .order_by(_PGC.fecha.asc(), _PGC.id.asc())
+                    .all()
+                )
+                usados_p: set[int] = set()
+
+                def _monto_firmado(pg: _PGC) -> _DC:
+                    return pg.monto_moneda_origen if pg.tipo_movimiento == _TMPC.INGRESO.value else -pg.monto_moneda_origen
+
+                # Pasada 1: sufijo de referencia (>=4 dígitos) + tolerancia monto <= 1.00 Bs
+                for ex in exts_pend:
+                    if ex.conciliado:
+                        continue
+                    ref_ex = (ex.referencia or "").strip().lstrip("0")
+                    for pg in pagos_pend:
+                        if pg.id in usados_p:
+                            continue
+                        ref_pg = (pg.referencia or "").strip().lstrip("0")
+                        if len(ref_pg) >= 4 and (ref_ex.endswith(ref_pg) or ref_pg.endswith(ref_ex)):
+                            if abs(_monto_firmado(pg) - ex.monto_con_signo) <= _DC("1.00"):
+                                ex.conciliado = True
+                                pg.conciliado = True
+                                pg.extracto_id = ex.id
+                                usados_p.add(pg.id)
+                                conciliados_nuevos += 1
+                                break
+
+                # Pasada 2: monto exacto (±0.60 Bs) y fecha dentro de ±3 días
+                for ex in exts_pend:
+                    if ex.conciliado:
+                        continue
+                    for pg in pagos_pend:
+                        if pg.id in usados_p:
+                            continue
+                        if abs(_monto_firmado(pg) - ex.monto_con_signo) <= _DC("0.60") and abs((ex.fecha - pg.fecha).days) <= 3:
+                            ex.conciliado = True
+                            pg.conciliado = True
+                            pg.extracto_id = ex.id
+                            usados_p.add(pg.id)
+                            conciliados_nuevos += 1
+                            break
+
+            # Reporte de diagnóstico conciso por banco
+            for inst_id_c, nom_b in ((9, "MERCANTIL"), (8, "BANESCO")):
+                tot_ext = bd.query(_EXT).filter(_EXT.instrumento_id == inst_id_c).all()
+                ok_ext = [e for e in tot_ext if e.conciliado]
+                pend_ext = [e for e in tot_ext if not e.conciliado]
+                pagos_sin_conc = (
+                    bd.query(_PGC)
+                    .filter(
+                        _PGC.instrumento_id == inst_id_c,
+                        _PGC.anulado.is_(False),
+                        _PGC.conciliado.is_(False),
+                        _PGC.tipo_documento != "APERTURA",
+                    )
+                    .all()
+                )
+                print(
+                    f"[CONC-BM] {nom_b}: insertados={insertados_ext} conc_nuevos={conciliados_nuevos} total_ext={len(tot_ext)} conciliados={len(ok_ext)} sin_conc_banco={len(pend_ext)} sin_conc_sistema={len(pagos_sin_conc)}",
+                    flush=True,
+                )
+                for pe in pend_ext:
+                    print(
+                        f"[CONC-BM] {nom_b}_PEND_BANCO: {pe.fecha} | ref={pe.referencia} | {pe.monto_con_signo} | {pe.descripcion}",
+                        flush=True,
+                    )
+                for ps in pagos_sin_conc:
+                    print(
+                        f"[CONC-BM] {nom_b}_PEND_SISTEMA: id={ps.id} | {ps.fecha} | {ps.tipo_documento} | ref={ps.referencia} | {ps.monto_moneda_origen} | {(ps.nota or '')[:45]}",
+                        flush=True,
+                    )
+        except Exception as _exc_cbm:
+            print(f"[CONC-BM] ERROR {_exc_cbm}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
