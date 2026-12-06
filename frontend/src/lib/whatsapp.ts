@@ -539,7 +539,7 @@ export function formatearWhatsAppComisionIndividual(
 
   if (persona.ventas_promo_usd > 0 || persona.comision_ventas_1_usd > 0 || !esTecnico) {
     lineas.push(
-      `• Ventas propias (${cantVentas}): Base ${formatearUsd(persona.ventas_promo_usd)} → *1%: ${formatearUsd(persona.comision_ventas_1_usd)}*`
+      `• Ventas propias (${cantVentas}): Base ${formatearUsd(persona.ventas_promo_usd)} → *2%: ${formatearUsd(persona.comision_ventas_1_usd)}*`
     );
   }
 
@@ -596,7 +596,7 @@ export function formatearWhatsAppComisionesGeneral(
   for (const c of comisiones) {
     const partes: string[] = [];
     if (c.comision_ventas_1_usd > 0) {
-      partes.push(`1% Ventas: ${formatearUsd(c.comision_ventas_1_usd)}`);
+      partes.push(`2% Ventas: ${formatearUsd(c.comision_ventas_1_usd)}`);
     }
     if (c.comision_lider_05_usd > 0) {
       partes.push(`0,5% Líder: ${formatearUsd(c.comision_lider_05_usd)}`);

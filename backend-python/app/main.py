@@ -2103,6 +2103,40 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-COMISIONES-0512-DELIVERY] ERROR {_exc_0512}", flush=True)
             bd.rollback()
 
+        # Nivelación idempotente de porcentaje de comisiones comerciales de 1% -> 2%
+        try:
+            from decimal import Decimal as _D2pct
+            from app.modelos import Usuario as _U2pct
+            from app.modelos_admin_finanzas import NominaEmpleado as _NE2pct
+
+            _roles_com = {"ASESORA", "LIDER", "LIDER_VENTAS", "ENCARGADO"}
+            _u_roles = {u.id: (u.rol or "").upper() for u in bd.query(_U2pct).all()}
+            _actualizados_2pct = 0
+            for _emp in bd.query(_NE2pct).all():
+                if _u_roles.get(_emp.usuario_id) not in _roles_com:
+                    continue
+                _cambio = False
+                if _emp.porcentaje_comision is not None and _D2pct(str(_emp.porcentaje_comision)) == _D2pct("1"):
+                    _emp.porcentaje_comision = _D2pct("2.00")
+                    _cambio = True
+                if _emp.comision_pasillo_pct is not None and _D2pct(str(_emp.comision_pasillo_pct)) == _D2pct("1"):
+                    _emp.comision_pasillo_pct = _D2pct("2.00")
+                    _cambio = True
+                if _emp.comision_leads_pct is not None and _D2pct(str(_emp.comision_leads_pct)) == _D2pct("1"):
+                    _emp.comision_leads_pct = _D2pct("2.00")
+                    _cambio = True
+                if _emp.esquema_comision and "1%" in _emp.esquema_comision:
+                    _emp.esquema_comision = _emp.esquema_comision.replace("1%", "2%")
+                    _cambio = True
+                if _cambio:
+                    _actualizados_2pct += 1
+            if _actualizados_2pct:
+                bd.flush()
+                print(f"[SYNC-COMISIONES-2PCT] Actualizados {_actualizados_2pct} colaboradores de 1% a 2%", flush=True)
+        except Exception as _exc_2pct:
+            print(f"[SYNC-COMISIONES-2PCT] ERROR {_exc_2pct}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()

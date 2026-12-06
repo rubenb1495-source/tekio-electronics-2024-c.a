@@ -1090,7 +1090,7 @@ def _esquema_comision_por_defecto(rol: str) -> tuple[str, Decimal]:
     if r == "TECNICO":
         return ("Comisión Servicio Técnico (50% mano de obra)", Decimal("50.00"))
     if r in ("ENCARGADO", "LIDER", "LIDER_VENTAS"):
-        return ("Comisión Supervisión / Tienda (1%)", Decimal("1.00"))
+        return ("Comisión Supervisión / Tienda (2% ventas propias + 0,5% equipo)", Decimal("2.00"))
     return ("Sin esquema de comisiones (Sueldo fijo)", Decimal("0.00"))
 
 

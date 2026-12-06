@@ -418,7 +418,7 @@ export default function PaginaComisionesYCierre() {
             Reporte de Comisiones y Tablero Financiero
           </h2>
           <p className="text-sm text-neutral-500">
-            Cálculo exacto sobre Precio Promo USD (1% Asesores · 0,5% Líder
+            Cálculo exacto sobre Precio Promo USD (2% Asesores · 0,5% Líder
             multi-tienda · 50% ST Técnico), excluyendo ventas anuladas o
             devueltas.
           </p>
@@ -723,7 +723,7 @@ export default function PaginaComisionesYCierre() {
                   <th className="px-4 py-3">Colaborador</th>
                   <th className="px-4 py-3 text-center">Ventas</th>
                   <th className="px-4 py-3 text-right">Base Promo</th>
-                  <th className="px-4 py-3 text-right">1% Ventas</th>
+                  <th className="px-4 py-3 text-right">2% Ventas</th>
                   <th className="px-4 py-3 text-right">0,5% Líder</th>
                   <th className="px-4 py-3 text-right">50% ST</th>
                   <th className="px-4 py-3 text-right">Preps</th>

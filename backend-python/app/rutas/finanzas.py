@@ -981,7 +981,7 @@ def calcular_reporte_comisiones_rango(
                         "usuario_id": v.asesor_id,
                         "usuario_nombre": u_as.nombre if u_as else (v.asesor.nombre if v.asesor else "Asesor"),
                         "rol": u_as.rol if u_as else "",
-                        "tipo": "VENTA_1%",
+                        "tipo": f"VENTA_{float(pct_aplicado):g}%",
                         "origen_venta": origen_norm,
                         "porcentaje_aplicado": float(pct_aplicado),
                         "base_promo_usd": redondear_usd(v.total_promo_usd),
@@ -1027,7 +1027,7 @@ def calcular_reporte_comisiones_rango(
                     "usuario_id": v.asesor_id,
                     "usuario_nombre": u_as.nombre if u_as else (v.asesor.nombre if v.asesor else "Asesor"),
                     "rol": u_as.rol if u_as else "",
-                    "tipo": "VENTA_1%",
+                    "tipo": f"VENTA_{float(pct_aplicado):g}%",
                     "origen_venta": origen_norm,
                     "porcentaje_aplicado": float(pct_aplicado),
                     "base_promo_usd": redondear_usd(base_prod_venta),
@@ -1099,7 +1099,13 @@ def calcular_reporte_comisiones_rango(
             )
             cantidad_ops_usuario[vta.asesor_id] = cantidad_ops_usuario.get(vta.asesor_id, 0) + 1
             _registrar_nota(vta.asesor_id, dev.numero_operacion)
-            com_dif = (dif * Decimal("0.01")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            origen_dev = normalizar_origen_venta(getattr(vta, "origen_venta", "") or vta.canal_visita)
+            pct_dev = resolver_porcentaje_comision_venta(nomina_emp_map.get(vta.asesor_id), origen_dev)
+            com_dif = (dif * pct_dev / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            comision_ventas_por_asesor[vta.asesor_id] = max(
+                Decimal("0"),
+                comision_ventas_por_asesor.get(vta.asesor_id, Decimal("0")) + com_dif,
+            )
             u_as = usuarios_map.get(vta.asesor_id)
             operaciones_detalle.append(
                 {
@@ -1110,7 +1116,8 @@ def calcular_reporte_comisiones_rango(
                     "usuario_id": vta.asesor_id,
                     "usuario_nombre": u_as.nombre if u_as else "Asesor",
                     "rol": u_as.rol if u_as else "",
-                    "tipo": "UPGRADE_1%" if dif >= 0 else "DOWNGRADE_1%",
+                    "tipo": f"{'UPGRADE' if dif >= 0 else 'DOWNGRADE'}_{float(pct_dev):g}%",
+                    "porcentaje_aplicado": float(pct_dev),
                     "base_promo_usd": redondear_usd(dif),
                     "comision_usd": redondear_usd(com_dif),
                 }
@@ -1261,11 +1268,22 @@ def calcular_reporte_comisiones_rango(
         uid_op = int(op["usuario_id"])
         tipo_op = str(op["tipo"])
         ref_op = str(op.get("numero_nota") or "")
-        cod_liq = (
-            pagadas_por_venta.get((vid, uid_op, tipo_op))
-            if vid is not None
-            else None
-        ) or pagadas_por_ref.get((ref_op, uid_op, tipo_op))
+        tipos_compat = [tipo_op]
+        if tipo_op.startswith("VENTA_") and "VENTA_1%" not in tipos_compat:
+            tipos_compat.append("VENTA_1%")
+        elif tipo_op.startswith("UPGRADE_") and "UPGRADE_1%" not in tipos_compat:
+            tipos_compat.append("UPGRADE_1%")
+        elif tipo_op.startswith("DOWNGRADE_") and "DOWNGRADE_1%" not in tipos_compat:
+            tipos_compat.append("DOWNGRADE_1%")
+        cod_liq = None
+        for t_cand in tipos_compat:
+            cod_liq = (
+                pagadas_por_venta.get((vid, uid_op, t_cand))
+                if vid is not None
+                else None
+            ) or pagadas_por_ref.get((ref_op, uid_op, t_cand))
+            if cod_liq:
+                break
         if cod_liq:
             op["estado_comision"] = "PAGADA"
             op["liquidacion_codigo"] = cod_liq
@@ -1285,7 +1303,7 @@ def calcular_reporte_comisiones_rango(
             continue
         ventas_propias = ventas_por_asesor.get(uid, Decimal("0"))
         com_ventas_1 = comision_ventas_por_asesor.get(
-            uid, (ventas_propias * Decimal("0.01")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            uid, (ventas_propias * Decimal("0.02")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         )
         emp_n = nomina_emp_map.get(uid)
 

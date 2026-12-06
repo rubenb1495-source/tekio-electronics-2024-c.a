@@ -15,14 +15,14 @@ ORIGENES_VENTA_LEADS: frozenset[str] = frozenset({"LEAD", "WHATSAPP", "INSTAGRAM
 def resolver_porcentaje_comision_venta(
     emp: Any | None,
     origen_venta_norm: str,
-    default_pct: Decimal = Decimal("1.00"),
+    default_pct: Decimal = Decimal("2.00"),
 ) -> Decimal:
     """
     Resuelve dinámicamente el % de comisión desde la ficha del empleado (`NominaEmpleado`):
     - Si tiene configurada la doble escala (`comision_pasillo_pct > 0` o `comision_leads_pct > 0`):
       - Usa `comision_leads_pct` cuando `origen_venta_norm` corresponde a Leads / canales digitales.
       - Usa `comision_pasillo_pct` cuando `origen_venta_norm` es Pasillo / Tienda u otro.
-    - Si no tiene doble escala aún, usa `porcentaje_comision` si es > 0, o `default_pct` (1%).
+    - Si no tiene doble escala aún, usa `porcentaje_comision` si es > 0, o `default_pct` (2%).
     """
     if emp is None:
         return _d2(default_pct)

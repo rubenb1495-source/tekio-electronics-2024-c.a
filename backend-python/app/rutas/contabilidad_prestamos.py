@@ -766,7 +766,7 @@ def _calcular_pl_escalonado(
                 ing_equipos_comp += sub
                 base_com += sub
         if v.asesor_id is not None:
-            comisiones_devengadas += (base_com * Decimal("0.01")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            comisiones_devengadas += (base_com * Decimal("0.02")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         comisiones_devengadas += (base_com * Decimal("0.005")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         if v.tecnico_id is not None:
             comisiones_devengadas += (base_serv * Decimal("0.50")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
