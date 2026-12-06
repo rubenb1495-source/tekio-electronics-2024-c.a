@@ -1805,6 +1805,174 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-COMISIONES-BANCARIAS] ERROR {_exc_cb}", flush=True)
             bd.rollback()
 
+        # Registro idempotente y conciliación 1:1 de BANAVIH, IVSS y Reintegro IVSS (04/12/2026 · chat Contabilidad)
+        try:
+            from datetime import date as _d4
+            from decimal import Decimal as _D4
+            from app.modelos import Usuario as _U4
+            from app.modelos_admin_finanzas import GastoOperativo as _GO4
+            from app.modelos_finanzas import (
+                EstadoVerificacionPago as _EVP4,
+                ExtractoBancario as _EXT4,
+                Pago as _PG4,
+                TipoDocumentoPago as _TDP4,
+                TipoMovimientoPago as _TMP4,
+            )
+
+            usu_dir4 = (
+                bd.query(_U4)
+                .filter(_U4.rol == "DIRECCION", _U4.activo.is_(True))
+                .order_by(_U4.id.asc())
+                .first()
+            )
+            uid4 = usu_dir4.id if usu_dir4 else 1
+            tasa4 = _D4("935.48")
+            creados_c04: list[str] = []
+
+            # 1) GAS-0012: BANAVIH / FAOV Nov 2026 (-14.296,32 Bs · Ref 000081268162075)
+            ext_banavih = (
+                bd.query(_EXT4)
+                .filter(_EXT4.instrumento_id == 9, _EXT4.referencia == "000081268162075")
+                .first()
+            )
+            if not bd.query(_GO4).filter(_GO4.codigo == "GAS-0012").first():
+                pg_b = _PG4(
+                    venta_id=None,
+                    instrumento_id=9,
+                    fecha=_d4(2026, 12, 4),
+                    tipo_movimiento=_TMP4.EGRESO.value,
+                    tipo_documento=_TDP4.GASTO_OPERATIVO.value,
+                    monto_moneda_origen=_D4("14296.32"),
+                    moneda="BS",
+                    tasa_bcv_dia=tasa4,
+                    tasa_usdt_dia=tasa4,
+                    usd_nominal=_D4("15.28"),
+                    usd_real=_D4("15.28"),
+                    cubre_promo_usd=_D4("0.00"),
+                    referencia="000081268162075",
+                    estado_verificacion=_EVP4.CONFIRMADO.value,
+                    conciliado=bool(ext_banavih),
+                    extracto_id=ext_banavih.id if ext_banavih else None,
+                    nota="GAS-0012 · IMPUESTOS · BANAVIH / FAOV Noviembre 2026 (Ref chat 528348)",
+                )
+                bd.add(pg_b)
+                bd.flush()
+                bd.add(
+                    _GO4(
+                        codigo="GAS-0012",
+                        fecha=_d4(2026, 12, 4),
+                        categoria="IMPUESTOS",
+                        sucursal_id=2,
+                        proveedor="BANAVIH / FAOV",
+                        factura_comprobante="528348",
+                        referencia_pago="000081268162075",
+                        descripcion="Aporte FAOV / BANAVIH Noviembre 2026",
+                        moneda="BS",
+                        monto_origen=_D4("14296.32"),
+                        tasa_bcv=tasa4,
+                        monto_usd=_D4("15.28"),
+                        instrumento_id=9,
+                        pago_egreso_id=pg_b.id,
+                        usuario_id=uid4,
+                    )
+                )
+                if ext_banavih:
+                    ext_banavih.conciliado = True
+                creados_c04.append("GAS-0012:BANAVIH")
+
+            # 2) GAS-0013: IVSS Nov 2026 (-14.296,32 Bs · Ref 000085948598478)
+            ext_ivss = (
+                bd.query(_EXT4)
+                .filter(_EXT4.instrumento_id == 9, _EXT4.referencia == "000085948598478")
+                .first()
+            )
+            if not bd.query(_GO4).filter(_GO4.codigo == "GAS-0013").first():
+                pg_i = _PG4(
+                    venta_id=None,
+                    instrumento_id=9,
+                    fecha=_d4(2026, 12, 4),
+                    tipo_movimiento=_TMP4.EGRESO.value,
+                    tipo_documento=_TDP4.GASTO_OPERATIVO.value,
+                    monto_moneda_origen=_D4("14296.32"),
+                    moneda="BS",
+                    tasa_bcv_dia=tasa4,
+                    tasa_usdt_dia=tasa4,
+                    usd_nominal=_D4("15.28"),
+                    usd_real=_D4("15.28"),
+                    cubre_promo_usd=_D4("0.00"),
+                    referencia="000085948598478",
+                    estado_verificacion=_EVP4.CONFIRMADO.value,
+                    conciliado=bool(ext_ivss),
+                    extracto_id=ext_ivss.id if ext_ivss else None,
+                    nota="GAS-0013 · IMPUESTOS · IVSS Noviembre 2026 (diferencia Bs 14.269,54 reintegrada Ref 4109)",
+                )
+                bd.add(pg_i)
+                bd.flush()
+                bd.add(
+                    _GO4(
+                        codigo="GAS-0013",
+                        fecha=_d4(2026, 12, 4),
+                        categoria="IMPUESTOS",
+                        sucursal_id=2,
+                        proveedor="IVSS",
+                        factura_comprobante="598478",
+                        referencia_pago="000085948598478",
+                        descripcion="Pago IVSS Noviembre 2026 (neto Bs 26,78 tras reintegro Ref 4109)",
+                        moneda="BS",
+                        monto_origen=_D4("14296.32"),
+                        tasa_bcv=tasa4,
+                        monto_usd=_D4("15.28"),
+                        instrumento_id=9,
+                        pago_egreso_id=pg_i.id,
+                        usuario_id=uid4,
+                    )
+                )
+                if ext_ivss:
+                    ext_ivss.conciliado = True
+                creados_c04.append("GAS-0013:IVSS")
+
+            # 3) Ingreso Reintegro IVSS por Maye Anaya (+14.269,54 Bs · Ref 000084739004109)
+            ext_reint = (
+                bd.query(_EXT4)
+                .filter(_EXT4.instrumento_id == 9, _EXT4.referencia == "000084739004109")
+                .first()
+            )
+            if not bd.query(_PG4).filter(_PG4.referencia == "000084739004109", _PG4.anulado.is_(False)).first():
+                pg_r = _PG4(
+                    venta_id=None,
+                    instrumento_id=9,
+                    fecha=_d4(2026, 12, 4),
+                    tipo_movimiento=_TMP4.INGRESO.value,
+                    tipo_documento=_TDP4.TESORERIA.value,
+                    monto_moneda_origen=_D4("14269.54"),
+                    moneda="BS",
+                    tasa_bcv_dia=tasa4,
+                    tasa_usdt_dia=tasa4,
+                    usd_nominal=_D4("15.25"),
+                    usd_real=_D4("15.25"),
+                    cubre_promo_usd=_D4("0.00"),
+                    referencia="000084739004109",
+                    estado_verificacion=_EVP4.CONFIRMADO.value,
+                    conciliado=bool(ext_reint),
+                    extracto_id=ext_reint.id if ext_reint else None,
+                    nota="Reintegro Maye Anaya por diferencia pagada de más en IVSS Noviembre 2026 (Ref 4109)",
+                )
+                bd.add(pg_r)
+                if ext_reint:
+                    ext_reint.conciliado = True
+                creados_c04.append("REINTEGRO:IVSS_4109")
+
+            bd.flush()
+            m_ok4 = bd.query(_EXT4).filter(_EXT4.instrumento_id == 9, _EXT4.conciliado.is_(True)).count()
+            m_pend4 = bd.query(_EXT4).filter(_EXT4.instrumento_id == 9, _EXT4.conciliado.is_(False)).count()
+            print(
+                f"[SYNC-CONTABILIDAD-0412] OK creados={creados_c04} MERCANTIL(ok={m_ok4},pend={m_pend4})",
+                flush=True,
+            )
+        except Exception as _exc_c04:
+            print(f"[SYNC-CONTABILIDAD-0412] ERROR {_exc_c04}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
