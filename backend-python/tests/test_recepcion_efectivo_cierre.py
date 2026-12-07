@@ -67,6 +67,30 @@ def test_confirmacion_recepcion_efectivo_cierre_pasa_a_efectivo_divisas() -> Non
                     tiene_acceso=True,
                 )
                 db.add(admin)
+                inst_t = (
+                    db.query(InstrumentoFinanciero)
+                    .filter(InstrumentoFinanciero.nombre == "Efectivo Tienda (Por Entregar a Admin)")
+                    .first()
+                )
+                assert inst_t is not None
+                db.add(
+                    Pago(
+                        venta_id=None,
+                        instrumento_id=inst_t.id,
+                        fecha=date(2026, 12, 5),
+                        tipo_movimiento=TipoMovimientoPago.INGRESO.value,
+                        tipo_documento="VENTA",
+                        monto_moneda_origen=Decimal("250.00"),
+                        moneda="USD",
+                        tasa_bcv_dia=Decimal("1"),
+                        tasa_usdt_dia=Decimal("1"),
+                        usd_nominal=Decimal("250.00"),
+                        usd_real=Decimal("250.00"),
+                        cubre_promo_usd=Decimal("250.00"),
+                        referencia="VENTA-EF-250",
+                        estado_verificacion="CONFIRMADO",
+                    )
+                )
                 db.commit()
                 tok_admin = crear_token_acceso(admin)
                 suc_id = suc.id
@@ -135,6 +159,36 @@ def test_confirmacion_recepcion_efectivo_cierre_pasa_a_efectivo_divisas() -> Non
                 json={},
             )
             assert r_dup.status_code == 409
+
+            # 5. Cierre histórico sin saldo en Efectivo Tienda NO debe dejarlo negativo
+            r_cierre2 = cliente.post(
+                "/api/finanzas/cierre-caja",
+                headers=h_admin,
+                json={
+                    "fecha": date(2026, 12, 4).isoformat(),
+                    "sucursal_id": suc_id,
+                    "efectivo_declarado_usd": 150.0,
+                    "observaciones": "Cierre histórico ya en Efectivo divisas",
+                },
+            )
+            assert r_cierre2.status_code == 201, r_cierre2.text
+            cierre2_id = r_cierre2.json()["id"]
+            r_rec2 = cliente.post(
+                f"/api/finanzas/cierre-caja/{cierre2_id}/recibir-administracion",
+                headers=h_admin,
+                json={},
+            )
+            assert r_rec2.status_code == 200, r_rec2.text
+            with TestingSession() as db:
+                pagos_tras2 = (
+                    db.query(Pago)
+                    .filter(
+                        Pago.tipo_documento == "TRASLADO_CAJA_ADMIN",
+                        Pago.referencia == f"REC-CIERRE-{cierre2_id}",
+                    )
+                    .all()
+                )
+                assert len(pagos_tras2) == 0
         finally:
             main_mod.app.dependency_overrides.clear()
             main_mod.motor = motor_orig
