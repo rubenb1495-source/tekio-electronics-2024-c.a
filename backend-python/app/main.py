@@ -2204,6 +2204,101 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-FIX-EFECTIVO-TIENDA-NEG] ERROR {_exc_ef}", flush=True)
             bd.rollback()
 
+        # Alta idempotente solicitada por Dirección (07/12/2026):
+        # 1x Cargador HP Punta Azul 230W (costo $25, venta $90) y 1x Cargador Lenovo Punta Cuadrada 135W (costo $65, venta $90) en Tekio Central
+        try:
+            from datetime import date as _d_carg
+            from decimal import Decimal as _D_carg
+            from app.modelos import (
+                CatalogoArticulo as _ArtCarg,
+                CatalogoPrecio as _PreCarg,
+                Sucursal as _SucCarg,
+                TipoArticulo as _TipoCarg,
+                Usuario as _UsrCarg,
+            )
+            from app.modelos_logistica import (
+                MovimientoInventario as _MovCarg,
+                TipoMovimientoInventario as _TipMovCarg,
+            )
+
+            _suc_tc = bd.query(_SucCarg).filter(_SucCarg.nombre.ilike("%Tekio Central%")).first()
+            _u_dir_c = bd.query(_UsrCarg).filter(_UsrCarg.rol == "DIRECCION").first()
+            if _suc_tc is not None:
+                _cargadores_alta = [
+                    (
+                        "CARG-HP-PA-230W",
+                        "Cargador HP Punta Azul 230W",
+                        _D_carg("25.00"),
+                        _D_carg("90.00"),
+                        "ALTA-CARG-HP230W-0712",
+                    ),
+                    (
+                        "CARG-LEN-PC-135W",
+                        "Cargador Lenovo Punta Cuadrada 135W",
+                        _D_carg("65.00"),
+                        _D_carg("90.00"),
+                        "ALTA-CARG-LEN135W-0712",
+                    ),
+                ]
+                _creados_carg: list[str] = []
+                for _sku_c, _desc_c, _costo_c, _venta_c, _doc_c in _cargadores_alta:
+                    _art_c = bd.query(_ArtCarg).filter(_ArtCarg.sku == _sku_c).first()
+                    if _art_c is None:
+                        _art_c = _ArtCarg(
+                            sku=_sku_c,
+                            descripcion=_desc_c,
+                            tipo=_TipoCarg.ACCESORIO.value,
+                            categoria="Cargadores",
+                            activo=True,
+                        )
+                        bd.add(_art_c)
+                        bd.flush()
+                    _pre_ex = (
+                        bd.query(_PreCarg)
+                        .filter(
+                            _PreCarg.articulo_id == _art_c.id,
+                            _PreCarg.precio_promo_usd == _venta_c,
+                            _PreCarg.costo_referencia_usd == _costo_c,
+                        )
+                        .first()
+                    )
+                    if _pre_ex is None:
+                        bd.add(
+                            _PreCarg(
+                                articulo_id=_art_c.id,
+                                precio_promo_usd=_venta_c,
+                                costo_referencia_usd=_costo_c,
+                                fecha_vigencia=_d_carg(2026, 12, 7),
+                                creado_por_id=_u_dir_c.id if _u_dir_c else None,
+                            )
+                        )
+                    _mov_ex = (
+                        bd.query(_MovCarg)
+                        .filter(_MovCarg.documento_ref == _doc_c)
+                        .first()
+                    )
+                    if _mov_ex is None:
+                        bd.add(
+                            _MovCarg(
+                                tipo=_TipMovCarg.AJUSTE_POSITIVO.value,
+                                articulo_id=_art_c.id,
+                                equipo_id=None,
+                                sucursal_id=_suc_tc.id,
+                                cantidad=1,
+                                costo_unitario_usd=_costo_c,
+                                documento_ref=_doc_c,
+                                motivo=f"Ingreso inicial solicitado por Dirección · {_desc_c}",
+                                usuario_id=_u_dir_c.id if _u_dir_c else None,
+                            )
+                        )
+                        _creados_carg.append(_sku_c)
+                if _creados_carg:
+                    bd.flush()
+                    print(f"[SYNC-CARGADORES-0712] Ingresados en Tekio Central: {_creados_carg}", flush=True)
+        except Exception as _exc_carg:
+            print(f"[SYNC-CARGADORES-0712] ERROR {_exc_carg}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
