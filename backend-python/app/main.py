@@ -2311,8 +2311,8 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             if _suc_af_tc is not None:
                 # (codigo, ubicacion_interna, categoria, descripcion, marca, modelo, serial, cantidad, costo_unit, fecha_adq, responsable, obs)
                 _activos_tc = [
-                    ("AF-TC-0001", "Caja / Recepción", "MOBILIARIO_EQUIPO", "MOBILIARIO DE RECEPCIÓN NEGRO CON LOGO", "Genérica", "GENÉRICO", "N/A", 1, "0.00", _d_af(2025, 10, 1), "ENCARGADO", ""),
-                    ("AF-TC-0002", "Caja / Recepción", "MOBILIARIO_EQUIPO", "MUEBLE EXHIBIDOR DE LAPTOPS BLANCO", "Genérica", "GENÉRICO", "N/A", 1, "0.00", _d_af(2025, 10, 1), "ENCARGADO", ""),
+                    ("AF-TC-0001", "Caja / Recepción", "MOBILIARIO_EQUIPO", "MOBILIARIO DE RECEPCIÓN NEGRO CON LOGO", "Genérica", "GENÉRICO", "N/A", 1, "500.00", _d_af(2025, 10, 1), "ENCARGADO", ""),
+                    ("AF-TC-0002", "Caja / Recepción", "MOBILIARIO_EQUIPO", "MUEBLE EXHIBIDOR DE LAPTOPS BLANCO", "Genérica", "GENÉRICO", "N/A", 1, "500.00", _d_af(2025, 10, 1), "ENCARGADO", ""),
                     ("AF-TC-0003", "Caja / Recepción", "COMPUTACION_OFICINA", "LAPTOP CHUWI I3 10TH 8GB 256GB", "CHUWI", "LAPTOP", "ZCOBI3CN2H251001731", 1, "289.00", _d_af(2026, 8, 1), "ENCARGADO", ""),
                     ("IMEI863481070972920", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO CENTRAL 04125284961", "HONOR", "HONOR X7C", "AG5HBB5413111233", 1, "100.00", None, "ALEJANDRA", ""),
                     ("IMEI864299085981606", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO LOG 04220329720", "REDMI", "REDMI 15C", "67514/66NP04315", 1, "120.00", None, "ALEJANDRA", ""),
@@ -2365,10 +2365,13 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 _af_creados = 0
                 for _cod, _ubi, _cat, _desc, _mar, _mod, _ser, _cant, _cu_s, _fadq, _resp, _obs in _activos_tc:
                     _ex_af = bd.query(_Af).filter(_Af.codigo_activo == _cod).first()
-                    if _ex_af is not None:
-                        continue
                     _cu = _D_af(_cu_s)
                     _vt = (_cu * _D_af(str(_cant))).quantize(_D_af("0.01"))
+                    if _ex_af is not None:
+                        if _cod in ("AF-TC-0001", "AF-TC-0002") and _D_af(str(_ex_af.costo_unitario_usd or 0)) == _D_af("0.00"):
+                            _ex_af.costo_unitario_usd = _cu
+                            _ex_af.valor_total_usd = _vt
+                        continue
                     _nuevo_af = _Af(
                         codigo_activo=_cod,
                         sucursal_id=_suc_af_tc.id,
