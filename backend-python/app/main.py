@@ -2299,6 +2299,115 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-CARGADORES-0712] ERROR {_exc_carg}", flush=True)
             bd.rollback()
 
+        # Carga idempotente de Activos Fijos de Tekio Central (50 activos / 57 unidades / $5,690.00)
+        try:
+            from datetime import date as _d_af
+            from decimal import Decimal as _D_af
+            from app.modelos import Sucursal as _SucAf, Usuario as _UsrAf
+            from app.modelos_activos_fijos import ActivoFijo as _Af, ActivoFijoMovimiento as _AfMov
+
+            _suc_af_tc = bd.query(_SucAf).filter(_SucAf.nombre.ilike("%Tekio Central%")).first()
+            _u_af_dir = bd.query(_UsrAf).filter(_UsrAf.rol == "DIRECCION").first()
+            if _suc_af_tc is not None:
+                # (codigo, ubicacion_interna, categoria, descripcion, marca, modelo, serial, cantidad, costo_unit, fecha_adq, responsable, obs)
+                _activos_tc = [
+                    ("AF-TC-0001", "Caja / Recepción", "MOBILIARIO_EQUIPO", "MOBILIARIO DE RECEPCIÓN NEGRO CON LOGO", "Genérica", "GENÉRICO", "N/A", 1, "0.00", _d_af(2025, 10, 1), "ENCARGADO", ""),
+                    ("AF-TC-0002", "Caja / Recepción", "MOBILIARIO_EQUIPO", "MUEBLE EXHIBIDOR DE LAPTOPS BLANCO", "Genérica", "GENÉRICO", "N/A", 1, "0.00", _d_af(2025, 10, 1), "ENCARGADO", ""),
+                    ("AF-TC-0003", "Caja / Recepción", "COMPUTACION_OFICINA", "LAPTOP CHUWI I3 10TH 8GB 256GB", "CHUWI", "LAPTOP", "ZCOBI3CN2H251001731", 1, "289.00", _d_af(2026, 8, 1), "ENCARGADO", ""),
+                    ("IMEI863481070972920", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO CENTRAL 04125284961", "HONOR", "HONOR X7C", "AG5HBB5413111233", 1, "100.00", None, "ALEJANDRA", ""),
+                    ("IMEI864299085981606", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO LOG 04220329720", "REDMI", "REDMI 15C", "67514/66NP04315", 1, "120.00", None, "ALEJANDRA", ""),
+                    ("IMEI352169180464734", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO SOPORTE 04225284961", "SAMSUNG", "GALAXY A07", "R8YY811L8HJ", 1, "150.00", None, "CRISTIHAN", ""),
+                    ("IMEI862118083829322", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO ADMIN 04242231879", "HONOR", "HONOR X7D", "A3DTJV6127G00744", 1, "200.00", None, "MAYERLY", ""),
+                    ("IMEI864299085981945", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO ASESOR SIN NÚMERO", "REDMI", "REDMI 15C", "67514/66NP04332", 1, "120.00", None, "ENCARGADO", ""),
+                    ("IMEI351407083661407", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO ASESOR 04226633885", "INFINIX", "INFINIX SMART 20", "3226224000001130", 1, "120.00", None, "ENCARGADO", "Verificar últimos dígitos de serial (notación científica en planilla)"),
+                    ("IMEI354066781786143", "Caja / Recepción", "COMPUTACION_OFICINA", "CELULAR TEKIO REDES SIN NÚMERO", "IPHONE", "IPHONE 13", "89049032007008882600094924844391", 1, "240.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0011", "Caja / Recepción", "TV_SENALIZACION", 'TELEVISOR 43" DE SHOW ROOM', "SONEVIEW", "SONEVIEW", "", 1, "200.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0012", "OFICINA TEKIO", "AIRE_REFRIGERACION", "FILTRO DE AGUA", "CONDESA", "CONDESA", "", 1, "120.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0013", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "ESTANTE DE ALMACENAMIENTO", "Genérica", "GENÉRICO", "", 1, "170.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0014", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "MICROONDAS", "OSTER", "OSTER", "", 1, "120.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0015", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "CAFETERA", "ACCI", "ACCI 12 TZAS", "", 1, "25.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0016", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "CORNETA SANKEY", "SANKEY", "SANKEY", "", 1, "130.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0017", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "MUEBLE DE TRABAJO SERVICIO TÉCNICO", "Genérica", "GENÉRICO", "", 1, "700.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0018", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "MUEBLE DE CRUZ ROJA", "Genérica", "GENÉRICO", "", 1, "100.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0019", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "MUEBLE DE ALMACENAJE CARPETAS Y PR LIMPIEZA", "Genérica", "GENÉRICO", "", 1, "200.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0020", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "SILLA DE OFICINA BLANCA PRESIDENCIAL", "Genérica", "GENÉRICO", "", 1, "120.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0021", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "SILLA DE OFICINA NEGRA PRESIDENCIAL", "Genérica", "GENÉRICO", "", 1, "120.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0022", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "SILLA SECRETARIAL NEGRA", "Genérica", "GENÉRICO", "", 1, "45.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0023", "Caja / Recepción", "MOBILIARIO_EQUIPO", "SILLA DE BARRA NEGRA", "Genérica", "GENÉRICO", "", 2, "70.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0024", "OFICINA TEKIO", "HERRAMIENTAS_TALLER", "ESCALERA BLANCA", "Genérica", "GENÉRICO", "", 1, "70.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0025", "Caja / Recepción", "COMPUTACION_OFICINA", "IMPRESORA CANON", "CANON", "CANON 6030W", "TLZ-NM383", 1, "140.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0026", "Caja / Recepción", "MOBILIARIO_EQUIPO", "PROBADOR DE BILLETE", "BANK NOTE", "AL-103A", "", 1, "50.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0027", "Caja / Recepción", "COMPUTACION_OFICINA", "PUNTO DE VENTA BANESCO", "SUNMI", "SUNMI P3", "P3442587J0252", 1, "200.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0028", "Caja / Recepción", "MOBILIARIO_EQUIPO", "CAJA CHICA METÁLICA", "Genérica", "GENÉRICO", "", 1, "10.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0029", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", "DISCO M.2 CON CASE 128GB", "Genérica", "GENÉRICO", "", 2, "35.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0030", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", "DISCOS 2,5 CON CASE", "Genérica", "GENÉRICO", "", 3, "35.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0031", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", "CASE 2,5 SIN DISCO", "Genérica", "GENÉRICO", "", 1, "10.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0032", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", "PROGRAMADOR DE BIOS XGECU PRO T76", "XGECU", "XGECU", "", 1, "320.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0033", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", "PENDRIVE 64GB", "Genérica", "GENÉRICO", "", 2, "20.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0034", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", "ETIQUETADORA NIIMBOT", "NIIMBOT", "ETIQUETADORA NIIMBOT", "", 1, "80.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0035", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", 'MONITOR ACER 24"', "ACER", 'ACER 24"', "", 1, "70.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0036", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", 'MONITOR DELL 20"', "DELL", 'DELL 20"', "", 1, "30.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0037", "HERRAMIENTAS", "HERRAMIENTAS_TALLER", "JUEGO DE DESTORNILLADORES", "Genérica", "GENÉRICO", "", 1, "10.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0038", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "MESA BLANCA PEQUEÑA", "Genérica", "GENÉRICO", "", 1, "50.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0039", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "ESCRITORIO", "Genérica", "GENÉRICO", "", 1, "70.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0040", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "ARTURITO 3 GAVETAS", "Genérica", "GENÉRICO", "", 1, "70.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0041", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "PIZARRA BLANCA", "Genérica", "GENÉRICO", "", 1, "80.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0042", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "CAJA PLÁSTICA PARA CARGADORES", "Genérica", "GENÉRICO", "", 1, "30.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0043", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "GAVETERO PLÁSTICO", "Genérica", "GENÉRICO", "", 1, "15.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0044", "OFICINA TEKIO", "COMPUTACION_OFICINA", "ROUTER LINKSYS", "LINKSYS", "ROUTER", "", 1, "70.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0045", "OFICINA TEKIO", "SEGURIDAD_CAMARAS", "NVR Y 4 CÁMARAS", "Genérica", "GENÉRICO", "", 1, "140.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0046", "OFICINA TEKIO", "COMPUTACION_OFICINA", "MINI UPS OLAX", "OLAX", "OLAX 20MHP", "", 1, "72.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0047", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "CAJA FUERTE ELECTRÓNICA", "Genérica", "GENÉRICO", "", 1, "50.00", None, "ADMINISTRACIÓN", ""),
+                    ("AF-TC-0048", "OFICINA TEKIO", "MOBILIARIO_EQUIPO", "BOTELLONES DE AGUA POTABLE", "Genérica", "GENÉRICO", "", 3, "5.00", None, "ENCARGADO", ""),
+                    ("AF-TC-0049", "OFICINA TEKIO", "COMPUTACION_OFICINA", "HP 430 G8 I3 11TH 8GB 128GB", "HP", "HP 430 G8", "5CD138D1XJ", 1, "120.00", None, "TÉCNICO", ""),
+                    ("AF-TC-0050", "OFICINA TEKIO", "COMPUTACION_OFICINA", "DELL PRECISION 3551 I5 10TH 8GB RAM 256GB", "DELL", "PRECISION 3551", "", 1, "174.00", None, "MAYERLY", ""),
+                ]
+                _af_creados = 0
+                for _cod, _ubi, _cat, _desc, _mar, _mod, _ser, _cant, _cu_s, _fadq, _resp, _obs in _activos_tc:
+                    _ex_af = bd.query(_Af).filter(_Af.codigo_activo == _cod).first()
+                    if _ex_af is not None:
+                        continue
+                    _cu = _D_af(_cu_s)
+                    _vt = (_cu * _D_af(str(_cant))).quantize(_D_af("0.01"))
+                    _nuevo_af = _Af(
+                        codigo_activo=_cod,
+                        sucursal_id=_suc_af_tc.id,
+                        sucursal=_suc_af_tc.nombre,
+                        ubicacion_interna=_ubi,
+                        categoria=_cat,
+                        descripcion=_desc,
+                        marca=_mar,
+                        modelo=_mod,
+                        serial=_ser,
+                        cantidad=_cant,
+                        costo_unitario_usd=_cu,
+                        valor_total_usd=_vt,
+                        estado="OPERATIVO",
+                        fecha_adquisicion=_fadq,
+                        responsable=_resp,
+                        es_apertura_inicial=True,
+                        observaciones=_obs,
+                    )
+                    bd.add(_nuevo_af)
+                    bd.flush()
+                    bd.add(
+                        _AfMov(
+                            activo_id=_nuevo_af.id,
+                            tipo_movimiento="ALTA",
+                            sucursal_origen="",
+                            sucursal_destino=_suc_af_tc.nombre,
+                            usuario_id=_u_af_dir.id if _u_af_dir else None,
+                            motivo="Carga inicial de inventario de Activos Fijos · Tekio Central",
+                        )
+                    )
+                    _af_creados += 1
+                if _af_creados:
+                    bd.flush()
+                    print(f"[SYNC-ACTIVOS-FIJOS-TEKIO-CENTRAL-0712] Cargados {_af_creados} activos fijos en Tekio Central", flush=True)
+        except Exception as _exc_af:
+            print(f"[SYNC-ACTIVOS-FIJOS-TEKIO-CENTRAL-0712] ERROR {_exc_af}", flush=True)
+            bd.rollback()
+
         bd.commit()
     finally:
         bd.close()
