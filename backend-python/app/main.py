@@ -20,7 +20,7 @@ from app import modelos_lider as _modelos_lider  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, contabilidad_prestamos, direccion_tesoreria, finanzas, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -2554,6 +2554,7 @@ app.include_router(logistica.enrutador_inventario)
 app.include_router(auditoria_inventario.enrutador)
 app.include_router(recepcion_compras.enrutador)
 app.include_router(taller.enrutador)
+app.include_router(recepcion_tecnica.enrutador)
 app.include_router(lider_ventas.enrutador)
 app.include_router(ventas.enrutador)
 app.include_router(finanzas.enrutador)

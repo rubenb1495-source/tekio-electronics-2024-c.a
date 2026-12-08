@@ -19,6 +19,7 @@ import { usarSesion } from "@/contexto/SesionContexto";
 import type { Sucursal } from "@/tipos/dominio";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
+import PanelRecepcionTecnicaCompleta from "@/componentes/PanelRecepcionTecnicaCompleta";
 interface RecepcionItem {
   id: number;
   numero_caso: string;
@@ -49,6 +50,7 @@ interface UsuarioOperativo {
 
 export default function PaginaRecepcionTaller() {
   const { usuario } = usarSesion();
+  const [modoVista, setModoVista] = useState<"completa" | "rapida">("completa");
   const [recepciones, setRecepciones] = useState<RecepcionItem[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [tecnicos, setTecnicos] = useState<UsuarioOperativo[]>([]);
@@ -184,7 +186,36 @@ export default function PaginaRecepcionTaller() {
         <p className="text-sm text-neutral-500">
           Registro formal de equipos recibidos por Líder/Encargado hacia Taller con comprobante PDF imprimible y cláusulas automáticas.
         </p>
+        <div className="mt-3 inline-flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-[#F6F6F6] border border-neutral-200/80">
+          <button
+            type="button"
+            onClick={() => setModoVista("completa")}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              modoVista === "completa"
+                ? "bg-[#191818] text-white shadow-xs"
+                : "text-neutral-600 hover:text-[#191818]"
+            }`}
+          >
+            Recepción Técnica Completa (Garantía + Checklists + PDF)
+          </button>
+          <button
+            type="button"
+            onClick={() => setModoVista("rapida")}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              modoVista === "rapida"
+                ? "bg-[#191818] text-white shadow-xs"
+                : "text-neutral-600 hover:text-[#191818]"
+            }`}
+          >
+            Recepción Rápida (Casos Taller)
+          </button>
+        </div>
       </div>
+
+      {modoVista === "completa" ? (
+        <PanelRecepcionTecnicaCompleta />
+      ) : (
+        <div className="space-y-6">
 
       {error && (
         <div className="flex items-center gap-2.5 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
@@ -500,6 +531,8 @@ export default function PaginaRecepcionTaller() {
           </div>
         )}
       </div>
+        </div>
+      )}
     </div>
   );
 }
