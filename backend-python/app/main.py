@@ -561,6 +561,37 @@ def asegurar_columnas_compatibles() -> None:
                     conexion.execute(
                         text(f"ALTER TABLE ordenes_recepcion_tecnica ADD COLUMN {nombre_col} {ddl_col}")
                     )
+    if inspector.has_table("equipos"):
+        columnas_eq_et = {col["name"] for col in inspector.get_columns("equipos")}
+        tipo_ts_eq = "TIMESTAMPTZ" if motor.dialect.name == "postgresql" else "DATETIME"
+        nuevas_eq_et = [
+            ("marca", "VARCHAR(100) NOT NULL DEFAULT ''"),
+            ("serial_provisional", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("especificaciones_verificadas", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("version_etiqueta", "INTEGER NOT NULL DEFAULT 1"),
+            ("etiqueta_impresa_en", f"{tipo_ts_eq} NULL"),
+        ]
+        for nombre_col, ddl_col in nuevas_eq_et:
+            if nombre_col not in columnas_eq_et:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE equipos ADD COLUMN {nombre_col} {ddl_col}")
+                    )
+    if inspector.has_table("compra_recepcion_unidades"):
+        columnas_cru = {col["name"] for col in inspector.get_columns("compra_recepcion_unidades")}
+        tipo_ts_cru = "TIMESTAMPTZ" if motor.dialect.name == "postgresql" else "DATETIME"
+        nuevas_cru = [
+            ("serial_provisional", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("especificaciones_verificadas", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("version_etiqueta", "INTEGER NOT NULL DEFAULT 1"),
+            ("etiqueta_impresa_en", f"{tipo_ts_cru} NULL"),
+        ]
+        for nombre_col, ddl_col in nuevas_cru:
+            if nombre_col not in columnas_cru:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE compra_recepcion_unidades ADD COLUMN {nombre_col} {ddl_col}")
+                    )
 
 
 @asynccontextmanager

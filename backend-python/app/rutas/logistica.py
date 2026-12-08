@@ -143,6 +143,19 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
         "guia_id": equipo.guia_id,
         "numero_guia": equipo.guia.numero_guia if equipo.guia else None,
         "modelo": equipo.modelo,
+        "marca": getattr(equipo, "marca", "") or "",
+        "procesador": getattr(equipo, "procesador", "") or "",
+        "ram_detectada": getattr(equipo, "ram_detectada", "") or "",
+        "disco_detectado": getattr(equipo, "disco_detectado", "") or "",
+        "incluye_cargador": bool(getattr(equipo, "incluye_cargador", True)),
+        "serial_provisional": bool(getattr(equipo, "serial_provisional", False)),
+        "especificaciones_verificadas": bool(getattr(equipo, "especificaciones_verificadas", False)),
+        "version_etiqueta": int(getattr(equipo, "version_etiqueta", 1) or 1),
+        "etiqueta_impresa_en": (
+            equipo.etiqueta_impresa_en.isoformat()
+            if getattr(equipo, "etiqueta_impresa_en", None)
+            else None
+        ),
         "configuracion": equipo.configuracion,
         "categoria": equipo.categoria,
         "ubicacion_id": equipo.ubicacion_id,

@@ -233,6 +233,7 @@ class Equipo(Base):
     articulo_id: Mapped[int | None] = mapped_column(ForeignKey("catalogo_articulos.id"), nullable=True)
     compra_id: Mapped[int | None] = mapped_column(ForeignKey("compras.id"), index=True, nullable=True)
     guia_id: Mapped[int | None] = mapped_column(ForeignKey("guias_importacion.id"), index=True, nullable=True)
+    marca: Mapped[str] = mapped_column(String(100), default="", nullable=False)
     modelo: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     configuracion: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     categoria: Mapped[str] = mapped_column(String(100), default="Laptop", nullable=False)
@@ -266,6 +267,10 @@ class Equipo(Base):
     observaciones_tecnico: Mapped[str] = mapped_column(Text, default="", nullable=False)
     fecha_revision_tecnica: Mapped[date | None] = mapped_column(Date, nullable=True)
     tecnico_revision: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    serial_provisional: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    especificaciones_verificadas: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    version_etiqueta: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    etiqueta_impresa_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

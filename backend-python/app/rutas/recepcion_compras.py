@@ -95,14 +95,21 @@ def _parse_bool(valor: Any, default: bool = True) -> bool:
 
 
 class EquipoRecepcionEntrada(ModeloEntradaLimpio):
-    serial: str = Field(min_length=2, max_length=100)
+    serial: str = Field(default="", max_length=100)
+    serial_provisional: bool = False
+    generar_serial_provisional: bool = False
+    marca: str = Field(default="", max_length=100)
     modelo: str = Field(default="", max_length=160)
+    descripcion: str = Field(default="", max_length=255)
     articulo_id: int | None = None
+    procesador: str = Field(default="", max_length=160)
     ram: str = Field(default="", max_length=60)
     almacenamiento: str = Field(default="", max_length=60)
     categoria: str = Field(default="Laptop", max_length=100)
     condicion_llegada: Literal["EXCELENTE", "BUENO", "CON_DETALLES", "CON_FALLA"] = "BUENO"
     incluye_cargador: bool = True
+    trae_cargador: bool | None = None
+    especificaciones_verificadas: bool | None = None
     observaciones_llegada: str = Field(default="", max_length=500)
     estado_inicial: Literal[
         "EN_REVISION", "POR_PREPARAR", "EN_PREPARACION", "HOSPITAL", "CEMENTERIO", "LISTO"
@@ -315,11 +322,40 @@ def _ejecutar_recepcion_compra_atomica(
 
     hoy = obtener_fecha_hoy()
 
-    # Validar seriales duplicados en lote y contra la BD
+    # Validar seriales duplicados en lote y contra la BD (normalizados en mayúsculas y sin espacios)
+    prefijo_prov = f"PROV-{hoy.strftime('%Y%m')}-"
+    existentes_prov = {
+        r[0].upper()
+        for r in bd.query(Equipo.serial)
+        .filter(func.upper(Equipo.serial).like(f"{prefijo_prov}%"))
+        .all()
+        if r[0]
+    }
+    contador_prov = len(existentes_prov)
+
     seriales_lote: set[str] = set()
     seriales_norm: list[str] = []
+    es_provisional_flags: list[bool] = []
     for eq_in in datos.equipos:
-        sn = normalizar_serial(eq_in.serial)
+        quiere_prov = bool(eq_in.serial_provisional or eq_in.generar_serial_provisional)
+        sn_raw = re.sub(r"\s+", "", (eq_in.serial or "")).upper()
+        if quiere_prov and not sn_raw:
+            while True:
+                contador_prov += 1
+                cand = f"{prefijo_prov}{contador_prov:04d}"
+                if cand not in existentes_prov and cand not in seriales_lote:
+                    sn = cand
+                    existentes_prov.add(cand)
+                    break
+            es_prov = True
+        else:
+            if len(sn_raw) < 2:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cada equipo recibido requiere un serial válido (o activar 'Sin serial legible' para generar provisional).",
+                )
+            sn = normalizar_serial(sn_raw)
+            es_prov = quiere_prov or sn.startswith("PROV-")
         if sn in seriales_lote:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -327,6 +363,7 @@ def _ejecutar_recepcion_compra_atomica(
             )
         seriales_lote.add(sn)
         seriales_norm.append(sn)
+        es_provisional_flags.append(es_prov)
 
     if seriales_norm:
         existentes = (
@@ -396,14 +433,32 @@ def _ejecutar_recepcion_compra_atomica(
     valor_total_componentes = Decimal("0.00")
 
     try:
-        for eq_in, sn in zip(datos.equipos, seriales_norm):
+        for eq_in, sn, es_prov in zip(datos.equipos, seriales_norm, es_provisional_flags):
             art: CatalogoArticulo | None = None
             if eq_in.articulo_id is not None:
                 art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == eq_in.articulo_id).first()
 
-            modelo_final = eq_in.modelo.strip() or (art.descripcion if art else sn)
-            specs_partes = [p for p in [eq_in.ram.strip(), eq_in.almacenamiento.strip()] if p]
+            modelo_final = (
+                eq_in.modelo.strip()
+                or eq_in.descripcion.strip()
+                or (art.descripcion if art else "")
+                or sn
+            )
+            marca_final = eq_in.marca.strip()
+            cpu_final = eq_in.procesador.strip()
+            ram_final = eq_in.ram.strip()
+            disco_final = eq_in.almacenamiento.strip()
+            specs_partes = [p for p in [cpu_final, ram_final, disco_final] if p]
             config_final = " / ".join(specs_partes)
+            incluye_carg = (
+                bool(eq_in.trae_cargador)
+                if eq_in.trae_cargador is not None
+                else bool(eq_in.incluye_cargador)
+            )
+            if eq_in.especificaciones_verificadas is not None:
+                specs_verif = bool(eq_in.especificaciones_verificadas)
+            else:
+                specs_verif = bool(cpu_final and ram_final and disco_final)
 
             if eq_in.primer_costo_usd is not None:
                 primer_costo_eq = _d2(eq_in.primer_costo_usd)
@@ -419,9 +474,16 @@ def _ejecutar_recepcion_compra_atomica(
             estado_resuelto = MAPA_PROCESO_A_ESTADO.get(proc_txt, eq_in.estado_inicial)
             estado_dest = (
                 EstadoEquipo.LISTO.value
-                if (compra.llega_preparada and estado_resuelto == EstadoEquipo.POR_PREPARAR.value and not proc_txt)
+                if (
+                    compra.llega_preparada
+                    and estado_resuelto == EstadoEquipo.POR_PREPARAR.value
+                    and not proc_txt
+                    and not es_prov
+                )
                 else estado_resuelto
             )
+            if es_prov and estado_dest == EstadoEquipo.LISTO.value:
+                estado_dest = EstadoEquipo.POR_PREPARAR.value
             proceso_guardado = proc_txt or (
                 "REVISION"
                 if estado_dest == EstadoEquipo.EN_REVISION.value
@@ -436,8 +498,12 @@ def _ejecutar_recepcion_compra_atomica(
                 serial=sn,
                 articulo_id=art.id if art else None,
                 compra_id=compra.id,
+                marca=marca_final,
                 modelo=modelo_final,
                 configuracion=config_final,
+                procesador=cpu_final,
+                ram_detectada=ram_final,
+                disco_detectado=disco_final,
                 categoria=eq_in.categoria.strip() or "Laptop",
                 ubicacion_id=sucursal.id,
                 estado=estado_dest,
@@ -452,7 +518,10 @@ def _ejecutar_recepcion_compra_atomica(
                 recibido_por_id=usuario_actual.id,
                 fecha_recepcion=hoy,
                 condicion_llegada=eq_in.condicion_llegada,
-                incluye_cargador=bool(eq_in.incluye_cargador),
+                incluye_cargador=incluye_carg,
+                serial_provisional=es_prov,
+                especificaciones_verificadas=specs_verif,
+                version_etiqueta=1,
                 observaciones_llegada=eq_in.observaciones_llegada.strip(),
                 nota=eq_in.observaciones_llegada.strip(),
             )
@@ -693,13 +762,20 @@ def _ejecutar_recepcion_compra_atomica(
             {
                 "id": e.id,
                 "serial": e.serial,
+                "marca": e.marca,
                 "modelo": e.modelo,
+                "procesador": e.procesador,
+                "ram_detectada": e.ram_detectada,
+                "disco_detectado": e.disco_detectado,
                 "configuracion": e.configuracion,
                 "estado": e.estado,
                 "proceso_inicial": e.proceso_inicial,
                 "condicion_llegada": e.condicion_llegada,
                 "incluye_cargador": e.incluye_cargador,
                 "observaciones_llegada": e.observaciones_llegada,
+                "serial_provisional": bool(e.serial_provisional),
+                "especificaciones_verificadas": bool(e.especificaciones_verificadas),
+                "version_etiqueta": int(e.version_etiqueta or 1),
                 **(
                     {
                         "costo_compra_usd": _r2(e.costo_compra_usd),

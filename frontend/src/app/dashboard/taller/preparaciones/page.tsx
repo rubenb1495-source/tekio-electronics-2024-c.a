@@ -8,11 +8,13 @@ import {
   Download,
   FileSpreadsheet,
   Plus,
+  Printer,
   Trash2,
   Wrench,
 } from "lucide-react";
 import ModalCargaMasivaPreparacion from "@/components/ModalCargaMasivaPreparacion";
 import {
+  abrirPdfEnPestanaApi,
   descargarPdfApi,
   ErrorApi,
   extraerMensajeError,
@@ -460,6 +462,34 @@ export default function PaginaPreparaciones() {
                   </option>
                 ))}
               </select>
+              {equipoId && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void abrirPdfEnPestanaApi(
+                        `/api/inventario/equipos/${equipoId}/etiqueta-pdf?formato=termica`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#FDF0EB] border border-[#E85A28]/30 text-[#E85A28] hover:bg-[#E85A28] hover:text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Reimprimir Etiqueta (Térmica)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void abrirPdfEnPestanaApi(
+                        `/api/inventario/equipos/${equipoId}/etiqueta-pdf?formato=carta`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-[#191818] text-xs font-bold cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Etiqueta (Carta)
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

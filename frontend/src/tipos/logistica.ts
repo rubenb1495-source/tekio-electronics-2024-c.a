@@ -133,6 +133,7 @@ export interface ResultadoRecepcionGuia {
 export interface EquipoInventario {
   id: number;
   serial: string;
+  marca?: string | null;
   articulo_id: number | null;
   sku: string | null;
   compra_id: number | null;
@@ -140,6 +141,14 @@ export interface EquipoInventario {
   guia_id: number | null;
   numero_guia: string | null;
   modelo: string;
+  procesador?: string | null;
+  ram_detectada?: string | null;
+  disco_detectado?: string | null;
+  incluye_cargador?: boolean;
+  serial_provisional?: boolean;
+  especificaciones_verificadas?: boolean;
+  version_etiqueta?: number;
+  etiqueta_impresa_en?: string | null;
   configuracion: string;
   categoria: string;
   ubicacion_id: number;

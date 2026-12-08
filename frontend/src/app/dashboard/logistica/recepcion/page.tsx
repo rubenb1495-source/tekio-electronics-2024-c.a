@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   PackagePlus,
   Plus,
+  Printer,
   ScanBarcode,
   ShieldCheck,
   Trash2,
@@ -17,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  abrirPdfEnPestanaApi,
   descargarPdfApi,
   ErrorApi,
   fechaHoyCaracas,
@@ -67,7 +69,10 @@ interface CompraPendienteRecepcion {
 interface FilaEquipoEscaneado {
   uid: string;
   serial: string;
+  generar_serial_provisional?: boolean;
+  marca: string;
   modelo: string;
+  procesador: string;
   articulo_id: string;
   ram: string;
   almacenamiento: string;
@@ -76,6 +81,22 @@ interface FilaEquipoEscaneado {
   observaciones_llegada: string;
   estado_inicial: EstadoInicialEquipo;
   primer_costo_usd: string;
+}
+
+interface EquipoRecibidoEtiqueta {
+  id: number;
+  serial: string;
+  marca?: string | null;
+  modelo: string;
+  serial_provisional?: boolean;
+  especificaciones_verificadas?: boolean;
+  version_etiqueta?: number;
+}
+
+interface UltimaRecepcionEtiquetas {
+  compra_id: number;
+  numero_compra: string;
+  equipos: EquipoRecibidoEtiqueta[];
 }
 
 interface FilaComponenteRecepcion {
@@ -147,6 +168,8 @@ function ContenidoRecepcionUnificada() {
   // Modo 1: Uno a Uno (Escáner / Manual)
   const [inputEscaner, setInputEscaner] = useState("");
   const [modeloDefault, setModeloDefault] = useState("");
+  const [completarEnPreparacion, setCompletarEnPreparacion] = useState(true);
+  const [ultimaRecepcion, setUltimaRecepcion] = useState<UltimaRecepcionEtiquetas | null>(null);
   const [equiposLista, setEquiposLista] = useState<FilaEquipoEscaneado[]>([]);
   const [componentesLista, setComponentesLista] = useState<FilaComponenteRecepcion[]>([]);
   const [procesandoCompra, setProcesandoCompra] = useState(false);
@@ -250,7 +273,10 @@ function ContenidoRecepcionUnificada() {
       {
         uid: `${Date.now()}-${Math.random()}`,
         serial: sn,
+        generar_serial_provisional: false,
+        marca: "",
         modelo: modeloDefault.trim(),
+        procesador: "",
         articulo_id: "",
         ram: "",
         almacenamiento: "",
@@ -271,7 +297,10 @@ function ContenidoRecepcionUnificada() {
       {
         uid: `${Date.now()}-${Math.random()}`,
         serial: "",
+        generar_serial_provisional: false,
+        marca: "",
         modelo: modeloDefault.trim(),
+        procesador: "",
         articulo_id: "",
         ram: "",
         almacenamiento: "",
@@ -282,6 +311,52 @@ function ContenidoRecepcionUnificada() {
         primer_costo_usd: "",
       },
     ]);
+  };
+
+  const agregarEquipoProvisional = () => {
+    setEquiposLista((prev) => [
+      ...prev,
+      {
+        uid: `${Date.now()}-${Math.random()}`,
+        serial: "",
+        generar_serial_provisional: true,
+        marca: "",
+        modelo: modeloDefault.trim(),
+        procesador: "",
+        articulo_id: "",
+        ram: "",
+        almacenamiento: "",
+        condicion_llegada: "BUENO",
+        incluye_cargador: true,
+        observaciones_llegada: "Etiqueta física borrada / ilegible en recepción",
+        estado_inicial: "POR_PREPARAR",
+        primer_costo_usd: "",
+      },
+    ]);
+  };
+
+  const imprimirEtiquetaEquipo = async (serial: string, formato: "termica" | "carta") => {
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi ? err.message : "No se pudo abrir la etiqueta PDF."
+      );
+    }
+  };
+
+  const imprimirEtiquetasLote = async (cId: number, formato: "termica" | "carta") => {
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/compras/${cId}/etiquetas-pdf?formato=${formato}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi ? err.message : "No se pudo abrir el lote de etiquetas PDF."
+      );
+    }
   };
 
   const confirmarRecepcionUnoAUno = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -296,26 +371,30 @@ function ContenidoRecepcionUnificada() {
       setError("Selecciona la sede destino.");
       return;
     }
-    const eqValidos = equiposLista.filter((eq) => eq.serial.trim().length >= 2);
+    const eqValidos = equiposLista.filter(
+      (eq) => Boolean(eq.generar_serial_provisional) || eq.serial.trim().length >= 2
+    );
     const compValidos = componentesLista.filter(
       (c) =>
         (Boolean(c.articulo_id) || c.descripcion.trim().length >= 2) &&
         Number(c.cantidad) > 0
     );
     if (eqValidos.length === 0 && compValidos.length === 0) {
-      setError("Escanea o agrega al menos un equipo serializado o un componente.");
+      setError("Escanea o agrega al menos un equipo serializado (o provisional) o un componente.");
       return;
     }
 
     setProcesandoCompra(true);
     try {
       const resp = await solicitarApi<{
+        compra_id: number;
         numero_compra: string;
         estado_compra: string;
         equipos_recibidos: number;
         componentes_recibidos: number;
         sucursal_destino: string;
-      }>(`/api/logistica/compras/${compraId}/recibir`, {
+        equipos: EquipoRecibidoEtiqueta[];
+      }>(`/api/compras/${compraId}/recepcion-confirmar`, {
         method: "POST",
         body: JSON.stringify({
           sucursal_destino_id: Number(sucursalDestinoId),
@@ -325,11 +404,15 @@ function ContenidoRecepcionUnificada() {
             : null,
           cerrar_compra: cerrarCompra,
           equipos: eqValidos.map((eq) => ({
-            serial: eq.serial.trim().toUpperCase(),
+            serial: eq.generar_serial_provisional ? "" : eq.serial.trim().replace(/\s+/g, "").toUpperCase(),
+            generar_serial_provisional: Boolean(eq.generar_serial_provisional),
+            marca: eq.marca.trim(),
             modelo: eq.modelo.trim(),
+            procesador: eq.procesador.trim(),
             articulo_id: eq.articulo_id ? Number(eq.articulo_id) : null,
             ram: eq.ram.trim(),
             almacenamiento: eq.almacenamiento.trim(),
+            especificaciones_verificadas: !completarEnPreparacion,
             condicion_llegada: eq.condicion_llegada,
             incluye_cargador: eq.incluye_cargador,
             observaciones_llegada: eq.observaciones_llegada.trim(),
@@ -359,6 +442,13 @@ function ContenidoRecepcionUnificada() {
       setExito(
         `Compra ${resp.numero_compra} recibida (${resp.estado_compra}): ${resp.equipos_recibidos} equipo(s) y ${resp.componentes_recibidos} componente(s) ingresados en ${resp.sucursal_destino}.`
       );
+      if (Array.isArray(resp.equipos) && resp.equipos.length > 0) {
+        setUltimaRecepcion({
+          compra_id: resp.compra_id,
+          numero_compra: resp.numero_compra,
+          equipos: resp.equipos,
+        });
+      }
       setEquiposLista([]);
       setComponentesLista([]);
       setCerrarCompra(false);
@@ -603,6 +693,107 @@ function ContenidoRecepcionUnificada() {
         </div>
       )}
 
+      {ultimaRecepcion && ultimaRecepcion.equipos.length > 0 && (
+        <div className="bg-white border-2 border-[#E85A28]/35 rounded-2xl p-5 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-black text-[#191818] flex items-center gap-2">
+                <Printer className="w-4 h-4 text-[#E85A28]" />
+                Etiquetas por Serial listas · {ultimaRecepcion.numero_compra} ({ultimaRecepcion.equipos.length} equipo(s))
+              </h3>
+              <p className="text-xs text-neutral-500">
+                Imprime las etiquetas adhesivas (Code128 + QR) para identificar cada unidad antes de pasar a Preparación.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void imprimirEtiquetasLote(ultimaRecepcion.compra_id, "termica")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Imprimir Todas (Térmica)
+              </button>
+              <button
+                type="button"
+                onClick={() => void imprimirEtiquetasLote(ultimaRecepcion.compra_id, "carta")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#191818]/20 bg-[#F6F6F6] hover:bg-neutral-200 text-[#191818] text-xs font-bold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Imprimir Todas (Carta)
+              </button>
+              <button
+                type="button"
+                onClick={() => setUltimaRecepcion(null)}
+                className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 cursor-pointer"
+                title="Ocultar panel de etiquetas"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-neutral-200 rounded-xl">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-[#F6F6F6] border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
+                <tr>
+                  <th className="px-3 py-2">Serial (Cédula)</th>
+                  <th className="px-3 py-2">Modelo</th>
+                  <th className="px-3 py-2">Estado Ficha</th>
+                  <th className="px-3 py-2 text-right">Etiqueta Individual</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100">
+                {ultimaRecepcion.equipos.map((eq) => (
+                  <tr key={eq.id} className="bg-white">
+                    <td className="px-3 py-2 font-mono font-bold text-[#191818]">
+                      {eq.serial}
+                    </td>
+                    <td className="px-3 py-2 text-neutral-700">
+                      {[eq.marca, eq.modelo].filter(Boolean).join(" ") || "—"}
+                    </td>
+                    <td className="px-3 py-2">
+                      {eq.serial_provisional ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">
+                          Serial provisional
+                        </span>
+                      ) : eq.especificaciones_verificadas ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                          Verificado
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          Pendiente verificar
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void imprimirEtiquetaEquipo(eq.serial, "termica")}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF0EB] border border-[#E85A28]/30 text-[#E85A28] hover:bg-[#E85A28] hover:text-white font-bold cursor-pointer"
+                        >
+                          <Printer className="w-3 h-3" />
+                          Térmica
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void imprimirEtiquetaEquipo(eq.serial, "carta")}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-[#191818] font-bold cursor-pointer"
+                        >
+                          Carta
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {cargando ? (
         <div className="h-40 rounded-2xl bg-white/70 animate-pulse border border-neutral-200" />
       ) : origen === "COMPRA" ? (
@@ -749,17 +940,39 @@ function ContenidoRecepcionUnificada() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-neutral-600">
-                    Equipos en esta recepción: <strong className="text-[#E85A28]">{equiposLista.length}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={agregarEquipoManual}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E85A28]/40 bg-[#FDF0EB] text-[#E85A28] text-xs font-bold cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Agregar equipo manualmente
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-xs font-bold text-neutral-600">
+                      Equipos en esta recepción: <strong className="text-[#E85A28]">{equiposLista.length}</strong>
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#191818] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={completarEnPreparacion}
+                        onChange={(e) => setCompletarEnPreparacion(e.target.checked)}
+                        className="accent-[#E85A28]"
+                      />
+                      Completar specs en preparación
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={agregarEquipoProvisional}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-bold cursor-pointer hover:bg-red-100"
+                      title="Usar solo si la etiqueta física del equipo vino borrada o ilegible"
+                    >
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      Sin serial legible (Provisional)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={agregarEquipoManual}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E85A28]/40 bg-[#FDF0EB] text-[#E85A28] text-xs font-bold cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Agregar equipo manualmente
+                    </button>
+                  </div>
                 </div>
 
                 {equiposLista.length > 0 && (
@@ -781,17 +994,56 @@ function ContenidoRecepcionUnificada() {
                         {equiposLista.map((eq, idx) => (
                           <tr key={eq.uid} className="bg-white">
                             <td className="px-2 py-2">
-                              <input
-                                type="text"
-                                required
-                                value={eq.serial}
-                                onChange={(e) => {
-                                  const copia = [...equiposLista];
-                                  copia[idx] = { ...eq, serial: e.target.value.toUpperCase() };
-                                  setEquiposLista(copia);
-                                }}
-                                className="w-32 px-2 py-1 rounded-lg border border-neutral-300 font-mono font-bold text-xs"
-                              />
+                              {eq.generar_serial_provisional ? (
+                                <div className="flex flex-col gap-1">
+                                  <span className="inline-flex items-center px-2 py-1 rounded-lg bg-red-50 border border-red-200 font-mono font-bold text-[11px] text-red-700">
+                                    PROV-AUTO
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const copia = [...equiposLista];
+                                      copia[idx] = { ...eq, generar_serial_provisional: false };
+                                      setEquiposLista(copia);
+                                    }}
+                                    className="text-[10px] text-neutral-500 underline text-left cursor-pointer"
+                                  >
+                                    Ingresar serial real
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex flex-col gap-1">
+                                  <input
+                                    type="text"
+                                    required
+                                    value={eq.serial}
+                                    placeholder="Serial / Cédula"
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        refEscanerCompra.current?.focus();
+                                      }
+                                    }}
+                                    onChange={(e) => {
+                                      const copia = [...equiposLista];
+                                      copia[idx] = { ...eq, serial: e.target.value.replace(/\s+/g, "").toUpperCase() };
+                                      setEquiposLista(copia);
+                                    }}
+                                    className="w-32 px-2 py-1 rounded-lg border border-neutral-300 font-mono font-bold text-xs"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const copia = [...equiposLista];
+                                      copia[idx] = { ...eq, serial: "", generar_serial_provisional: true };
+                                      setEquiposLista(copia);
+                                    }}
+                                    className="text-[10px] text-red-600 hover:underline text-left cursor-pointer"
+                                  >
+                                    Sin serial legible
+                                  </button>
+                                </div>
+                              )}
                             </td>
                             <td className="px-2 py-2">
                               <input

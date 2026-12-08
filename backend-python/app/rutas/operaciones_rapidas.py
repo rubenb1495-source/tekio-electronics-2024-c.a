@@ -7,10 +7,12 @@
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
+import re
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from openpyxl import Workbook
@@ -45,7 +47,7 @@ from app.modelos_finanzas import (
     TipoMovimientoPago,
     Venta,
 )
-from app.modelos_logistica import Equipo, EstadoEquipo, Tercero, TipoTercero
+from app.modelos_logistica import Compra, Equipo, EstadoEquipo, Tercero, TipoTercero
 from app.modelos_operaciones import CierreCaja
 from app.rutas.catalogo import (
     construir_articulo_salida,
@@ -1904,3 +1906,338 @@ def libro_movimientos_bancos_y_cajas(
             "neto_bs": float(_r2(total_ent_bs - total_sal_bs)),
         },
     }
+
+
+# ==============================================================================
+# 11. ETIQUETAS POR SERIAL (CÉDULA ÚNICA) + FICHA TÉCNICA EN PREPARACIÓN
+# ==============================================================================
+
+ROLES_FICHA_TECNICA = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.LOGISTICA,
+    RolUsuario.TECNICO,
+)
+ROLES_ETIQUETA_PDF = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.LOGISTICA,
+    RolUsuario.TECNICO,
+    RolUsuario.ASESORA,
+)
+ESTADOS_PREPARACION_PERMITIDOS = frozenset(
+    {
+        EstadoEquipo.POR_PREPARAR.value,
+        EstadoEquipo.EN_PREPARACION.value,
+        EstadoEquipo.LISTO.value,
+        EstadoEquipo.HOSPITAL.value,
+        EstadoEquipo.CEMENTERIO.value,
+    }
+)
+
+
+def _normalizar_serial_cedula(valor: str) -> str:
+    return re.sub(r"\s+", "", (valor or "").strip()).upper()
+
+
+def _ahora_caracas_naive() -> datetime:
+    return datetime.now(ZoneInfo("America/Caracas")).replace(tzinfo=None)
+
+
+def _buscar_equipo_por_id_o_serial(bd: Session, id_o_serial: str) -> Equipo:
+    crudo = (id_o_serial or "").strip()
+    if not crudo:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Equipo no encontrado.")
+    eq: Equipo | None = None
+    if crudo.isdigit():
+        eq = (
+            bd.query(Equipo)
+            .options(joinedload(Equipo.compra), joinedload(Equipo.ubicacion))
+            .filter(Equipo.id == int(crudo))
+            .first()
+        )
+    if eq is None:
+        sn = _normalizar_serial_cedula(crudo)
+        eq = (
+            bd.query(Equipo)
+            .options(joinedload(Equipo.compra), joinedload(Equipo.ubicacion))
+            .filter(Equipo.serial == sn)
+            .first()
+        )
+    if eq is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No se encontró un equipo con ID o serial '{crudo}'.",
+        )
+    return eq
+
+
+def _datos_etiqueta_desde_equipo(eq: Equipo) -> dict[str, Any]:
+    fecha_txt = ""
+    if eq.fecha_recepcion:
+        fecha_txt = eq.fecha_recepcion.isoformat()
+    elif eq.creado_en:
+        fecha_txt = eq.creado_en.date().isoformat()
+    return {
+        "serial": eq.serial,
+        "marca": eq.marca or "",
+        "modelo": eq.modelo or "",
+        "procesador": eq.procesador or "",
+        "ram_detectada": eq.ram_detectada or "",
+        "disco_detectado": eq.disco_detectado or "",
+        "configuracion": eq.configuracion or "",
+        "incluye_cargador": bool(eq.incluye_cargador),
+        "estado": eq.estado,
+        "serial_provisional": bool(eq.serial_provisional),
+        "especificaciones_verificadas": bool(eq.especificaciones_verificadas),
+        "version_etiqueta": int(eq.version_etiqueta or 1),
+        "numero_compra": eq.compra.numero_compra if eq.compra else "",
+        "fecha_recepcion": fecha_txt,
+    }
+
+
+class FichaTecnicaEquipoEntrada(BaseModel):
+    serial: str | None = Field(default=None, max_length=100)
+    marca: str | None = Field(default=None, max_length=80)
+    modelo: str | None = Field(default=None, max_length=150)
+    procesador: str | None = Field(default=None, max_length=120)
+    ram: str | None = Field(default=None, max_length=80)
+    ram_detectada: str | None = Field(default=None, max_length=80)
+    almacenamiento: str | None = Field(default=None, max_length=80)
+    disco_detectado: str | None = Field(default=None, max_length=80)
+    descripcion: str | None = Field(default=None, max_length=255)
+    trae_cargador: bool | None = None
+    incluye_cargador: bool | None = None
+    estado_actual: str | None = Field(default=None, max_length=40)
+    observaciones: str | None = Field(default=None, max_length=1000)
+    especificaciones_verificadas: bool | None = None
+    forzar_listo_provisional: bool = False
+
+
+@enrutador.post("/compras/{compra_id}/recepcion-confirmar", status_code=status.HTTP_201_CREATED)
+def confirmar_recepcion_compra_directa(
+    compra_id: int,
+    datos: dict[str, Any],
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_FICHA_TECNICA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Confirma recepción de compra usando el Serial como cédula única (con opción provisional y specs pendientes)."""
+    from app.rutas.recepcion_compras import RecepcionCompraEntrada, _ejecutar_recepcion_compra_atomica
+
+    payload = RecepcionCompraEntrada.model_validate(datos)
+    return _ejecutar_recepcion_compra_atomica(
+        bd,
+        compra_id=compra_id,
+        datos=payload,
+        usuario_actual=usuario_actual,
+        modo="RECEPCION_CONFIRMAR",
+    )
+
+
+@enrutador.patch("/inventario/equipos/{id_o_serial}/ficha-tecnica")
+def actualizar_ficha_tecnica_equipo(
+    id_o_serial: str,
+    datos: FichaTecnicaEquipoEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_FICHA_TECNICA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Completa o corrige la ficha técnica del equipo en preparación (incluyendo corrección/reemplazo de serial)."""
+    equipo = _buscar_equipo_por_id_o_serial(bd, id_o_serial)
+
+    estado_anterior = {
+        "serial": equipo.serial,
+        "serial_provisional": bool(equipo.serial_provisional),
+        "marca": equipo.marca,
+        "modelo": equipo.modelo,
+        "procesador": equipo.procesador,
+        "ram_detectada": equipo.ram_detectada,
+        "disco_detectado": equipo.disco_detectado,
+        "configuracion": equipo.configuracion,
+        "incluye_cargador": bool(equipo.incluye_cargador),
+        "estado": equipo.estado,
+        "especificaciones_verificadas": bool(equipo.especificaciones_verificadas),
+    }
+
+    serial_anterior = equipo.serial
+    serial_cambio = False
+
+    if datos.serial is not None:
+        serial_nuevo = _normalizar_serial_cedula(datos.serial)
+        if not serial_nuevo:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El serial no puede quedar vacío.",
+            )
+        if serial_nuevo != equipo.serial:
+            duplicado = (
+                bd.query(Equipo)
+                .filter(Equipo.serial == serial_nuevo, Equipo.id != equipo.id)
+                .first()
+            )
+            if duplicado is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"El serial '{serial_nuevo}' ya está registrado en otro equipo (ID {duplicado.id}).",
+                )
+            equipo.serial = serial_nuevo
+            serial_cambio = True
+            if not serial_nuevo.startswith("PROV-"):
+                equipo.serial_provisional = False
+
+    if datos.marca is not None:
+        equipo.marca = datos.marca.strip() or None
+    if datos.modelo is not None and datos.modelo.strip():
+        equipo.modelo = datos.modelo.strip()
+    if datos.procesador is not None:
+        equipo.procesador = datos.procesador.strip() or None
+
+    ram_val = datos.ram if datos.ram is not None else datos.ram_detectada
+    if ram_val is not None:
+        equipo.ram_detectada = ram_val.strip() or None
+
+    disco_val = datos.almacenamiento if datos.almacenamiento is not None else datos.disco_detectado
+    if disco_val is not None:
+        equipo.disco_detectado = disco_val.strip() or None
+
+    cargador_val = datos.trae_cargador if datos.trae_cargador is not None else datos.incluye_cargador
+    if cargador_val is not None:
+        equipo.incluye_cargador = bool(cargador_val)
+
+    if datos.descripcion is not None:
+        equipo.configuracion = datos.descripcion.strip()
+    elif any(x is not None for x in (datos.procesador, ram_val, disco_val)):
+        partes_cfg = [p for p in [equipo.procesador, equipo.ram_detectada, equipo.disco_detectado] if p]
+        if partes_cfg:
+            equipo.configuracion = " / ".join(partes_cfg)
+
+    if datos.observaciones is not None:
+        equipo.observaciones_llegada = datos.observaciones.strip() or None
+
+    if datos.especificaciones_verificadas is not None:
+        equipo.especificaciones_verificadas = bool(datos.especificaciones_verificadas)
+
+    if datos.estado_actual is not None:
+        nuevo_estado = datos.estado_actual.strip().upper()
+        if nuevo_estado not in ESTADOS_PREPARACION_PERMITIDOS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Estado inválido. Usa POR_PREPARAR, EN_PREPARACION, LISTO, HOSPITAL o CEMENTERIO.",
+            )
+        if nuevo_estado == EstadoEquipo.LISTO.value and bool(equipo.serial_provisional):
+            es_direccion = usuario_actual.rol == RolUsuario.DIRECCION.value
+            if not (es_direccion and datos.forzar_listo_provisional):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="No se puede pasar a LISTO un equipo con serial provisional. Reemplaza el serial por el real del BIOS o solicita confirmación explícita de Dirección.",
+                )
+        equipo.estado = nuevo_estado
+
+    detalle_nuevo: dict[str, Any] = {
+        "serial": equipo.serial,
+        "serial_provisional": bool(equipo.serial_provisional),
+        "marca": equipo.marca,
+        "modelo": equipo.modelo,
+        "procesador": equipo.procesador,
+        "ram_detectada": equipo.ram_detectada,
+        "disco_detectado": equipo.disco_detectado,
+        "configuracion": equipo.configuracion,
+        "incluye_cargador": bool(equipo.incluye_cargador),
+        "estado": equipo.estado,
+        "especificaciones_verificadas": bool(equipo.especificaciones_verificadas),
+    }
+    if serial_cambio:
+        detalle_nuevo["serial_anterior"] = serial_anterior
+        detalle_nuevo["serial_nuevo"] = equipo.serial
+
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="INVENTARIO_EQUIPOS",
+        accion="CORRECCION_SERIAL_Y_FICHA" if serial_cambio else "ACTUALIZAR_FICHA_TECNICA",
+        entidad_id=str(equipo.id),
+        detalle_anterior=estado_anterior,
+        detalle_nuevo=detalle_nuevo,
+    )
+    bd.commit()
+    bd.refresh(equipo)
+
+    from app.rutas.logistica import serializar_equipo
+
+    return serializar_equipo(equipo, puede_ver_costos(usuario_actual.rol))
+
+
+@enrutador.get("/inventario/equipos/{id_o_serial}/etiqueta-pdf")
+def obtener_etiqueta_pdf_equipo(
+    id_o_serial: str,
+    formato: Literal["termica", "carta"] = Query(default="termica"),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera o reimprime la etiqueta PDF (Code128 + QR) del equipo por su serial."""
+    from app.servicios.etiquetas_pdf import generar_etiquetas_pdf
+
+    equipo = _buscar_equipo_por_id_o_serial(bd, id_o_serial)
+    if equipo.etiqueta_impresa_en is not None:
+        equipo.version_etiqueta = int(equipo.version_etiqueta or 1) + 1
+    elif not equipo.version_etiqueta:
+        equipo.version_etiqueta = 1
+    equipo.etiqueta_impresa_en = _ahora_caracas_naive()
+    bd.commit()
+    bd.refresh(equipo)
+
+    pdf_bytes = generar_etiquetas_pdf([_datos_etiqueta_desde_equipo(equipo)], formato=formato)
+    nombre_archivo = f"etiqueta-{equipo.serial}-v{equipo.version_etiqueta}-{formato}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{nombre_archivo}"',
+            "X-Etiqueta-Version": str(equipo.version_etiqueta),
+        },
+    )
+
+
+@enrutador.get("/compras/{compra_id}/etiquetas-pdf")
+def obtener_etiquetas_pdf_lote_compra(
+    compra_id: int,
+    formato: Literal["termica", "carta"] = Query(default="termica"),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera en lote el PDF de etiquetas (térmica o carta) para todos los equipos recibidos en la compra."""
+    from app.servicios.etiquetas_pdf import generar_etiquetas_pdf
+
+    compra = bd.query(Compra).filter(Compra.id == compra_id).first()
+    if compra is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compra no encontrada.")
+
+    equipos = (
+        bd.query(Equipo)
+        .options(joinedload(Equipo.compra))
+        .filter(Equipo.compra_id == compra.id)
+        .order_by(Equipo.id.asc())
+        .all()
+    )
+    if not equipos:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Esta compra aún no tiene equipos recibidos para imprimir etiquetas.",
+        )
+
+    ahora = _ahora_caracas_naive()
+    for eq in equipos:
+        if eq.etiqueta_impresa_en is not None:
+            eq.version_etiqueta = int(eq.version_etiqueta or 1) + 1
+        elif not eq.version_etiqueta:
+            eq.version_etiqueta = 1
+        eq.etiqueta_impresa_en = ahora
+    bd.commit()
+
+    datos_lote = [_datos_etiqueta_desde_equipo(eq) for eq in equipos]
+    pdf_bytes = generar_etiquetas_pdf(datos_lote, formato=formato)
+    nombre_archivo = f"etiquetas-{compra.numero_compra}-{formato}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{nombre_archivo}"'},
+    )

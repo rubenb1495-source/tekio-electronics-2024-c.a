@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   Pencil,
   Plus,
+  Printer,
   Search,
   ShieldCheck,
   Truck,
@@ -22,6 +23,7 @@ import BarraListaPrecios from "@/components/BarraListaPrecios";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
 import {
   ErrorApi,
+  abrirPdfEnPestanaApi,
   descargarPdfApi,
   extraerMensajeError,
   formatearUsd,
@@ -188,10 +190,16 @@ export default function PaginaInventario() {
     }
   };
 
-  // Modal edición rápida de equipo
+  // Modal edición rápida de equipo / ficha técnica
   const [equipoEditar, setEquipoEditar] = useState<EquipoInventario | null>(null);
   const [editSerial, setEditSerial] = useState("");
+  const [editMarca, setEditMarca] = useState("");
   const [editModelo, setEditModelo] = useState("");
+  const [editProcesador, setEditProcesador] = useState("");
+  const [editRam, setEditRam] = useState("");
+  const [editAlmacenamiento, setEditAlmacenamiento] = useState("");
+  const [editTraeCargador, setEditTraeCargador] = useState(true);
+  const [editVerificado, setEditVerificado] = useState(false);
   const [editConfiguracion, setEditConfiguracion] = useState("");
   const [editCategoria, setEditCategoria] = useState("");
   const [editUbicacionId, setEditUbicacionId] = useState("");
@@ -281,10 +289,33 @@ export default function PaginaInventario() {
     }
   };
 
+  const reimprimirEtiqueta = async (
+    serial: string,
+    formato: "termica" | "carta"
+  ) => {
+    setError(null);
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}`
+      );
+      await cargarTodo();
+    } catch (err) {
+      setError(
+        extraerMensajeError(err, "No se pudo generar la etiqueta PDF del equipo.")
+      );
+    }
+  };
+
   const abrirModalEditarEquipo = (eq: EquipoInventario) => {
     setEquipoEditar(eq);
     setEditSerial(eq.serial);
+    setEditMarca(eq.marca || "");
     setEditModelo(eq.modelo || "");
+    setEditProcesador(eq.procesador || "");
+    setEditRam(eq.ram_detectada || "");
+    setEditAlmacenamiento(eq.disco_detectado || "");
+    setEditTraeCargador(eq.incluye_cargador ?? true);
+    setEditVerificado(Boolean(eq.especificaciones_verificadas));
     setEditConfiguracion(eq.configuracion || "");
     setEditCategoria(eq.categoria || "");
     setEditUbicacionId(String(eq.ubicacion_id));
@@ -313,8 +344,35 @@ export default function PaginaInventario() {
     setError(null);
     setExito(null);
     try {
+      const serialLimpio = editSerial.trim().replace(/\s+/g, "").toUpperCase();
+      // 1. Actualizar ficha técnica (serial, marca, CPU, RAM, SSD, cargador, verificación, auditoría)
+      const fichaPayload: Record<string, unknown> = {
+        serial: serialLimpio,
+        marca: editMarca.trim(),
+        modelo: editModelo.trim(),
+        procesador: editProcesador.trim(),
+        ram: editRam.trim(),
+        almacenamiento: editAlmacenamiento.trim(),
+        descripcion: editConfiguracion.trim() || undefined,
+        trae_cargador: editTraeCargador,
+        observaciones: editNotaEq.trim(),
+        especificaciones_verificadas: editVerificado,
+      };
+      if (
+        ["POR_PREPARAR", "EN_PREPARACION", "LISTO", "HOSPITAL", "CEMENTERIO"].includes(
+          editEstadoEq
+        )
+      ) {
+        fichaPayload.estado_actual = editEstadoEq;
+      }
+      await solicitarApi(`/api/inventario/equipos/${equipoEditar.id}/ficha-tecnica`, {
+        method: "PATCH",
+        body: JSON.stringify(fichaPayload),
+      });
+
+      // 2. Actualizar ubicación, categoría, precio promo y costos (si aplica)
       const payload: Record<string, unknown> = {
-        serial: editSerial.trim(),
+        serial: serialLimpio,
         modelo: editModelo.trim(),
         configuracion: editConfiguracion.trim(),
         categoria: editCategoria.trim(),
@@ -338,7 +396,7 @@ export default function PaginaInventario() {
         method: "PATCH",
         body: JSON.stringify(payload),
       });
-      setExito(`Equipo ${editSerial.trim().toUpperCase()} actualizado correctamente.`);
+      setExito(`Ficha técnica y datos de ${serialLimpio} actualizados correctamente.`);
       setEquipoEditar(null);
       await cargarTodo();
     } catch (err) {
@@ -699,15 +757,37 @@ export default function PaginaInventario() {
                           )}
                         </td>
                         <td className="px-4 py-3 font-mono font-bold text-slate-900">
-                          <div>{eq.serial}</div>
-                          {eq.es_consignacion && (
-                            <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-[10px] font-sans font-bold">
-                              CONSIGNACIÓN
-                              {verCostos && eq.proveedor_consignacion
-                                ? ` · ${eq.proveedor_consignacion}`
-                                : ""}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            <span>{eq.serial}</span>
+                            {eq.version_etiqueta ? (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-sans font-semibold">
+                                v{eq.version_etiqueta}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {eq.serial_provisional ? (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-sans font-bold">
+                                Serial provisional
+                              </span>
+                            ) : eq.especificaciones_verificadas ? (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-sans font-bold">
+                                Verificado
+                              </span>
+                            ) : (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-sans font-bold">
+                                Pendiente verificar
+                              </span>
+                            )}
+                            {eq.es_consignacion && (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-[10px] font-sans font-bold">
+                                CONSIGNACIÓN
+                                {verCostos && eq.proveedor_consignacion
+                                  ? ` · ${eq.proveedor_consignacion}`
+                                  : ""}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           <p className="font-semibold">{eq.modelo || "—"}</p>
@@ -760,6 +840,23 @@ export default function PaginaInventario() {
                         )}
                         <td className="px-4 py-3 text-right">
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void reimprimirEtiqueta(eq.serial, "termica")}
+                              title="Reimprimir etiqueta térmica (80x50mm)"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-[#191818] hover:text-white text-xs font-bold text-[#191818] transition-colors cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5 text-[#E85A28]" />
+                              Térmica
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void reimprimirEtiqueta(eq.serial, "carta")}
+                              title="Reimprimir etiqueta en hoja Carta"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-200 bg-[#F6F6F6] hover:bg-neutral-200 text-xs font-bold text-slate-700 transition-colors cursor-pointer"
+                            >
+                              Carta
+                            </button>
                             {puedeEditarInventario && (
                               <button
                                 type="button"
@@ -767,7 +864,7 @@ export default function PaginaInventario() {
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
                               >
                                 <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
-                                Editar
+                                Completar Ficha
                               </button>
                             )}
                             <button
@@ -775,7 +872,7 @@ export default function PaginaInventario() {
                               onClick={() => void buscarTrazabilidad(eq.serial)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E85A28]/30 bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white text-xs font-bold transition-colors cursor-pointer"
                             >
-                              Ver línea de tiempo
+                              Vida
                             </button>
                           </div>
                         </td>
@@ -1193,18 +1290,30 @@ export default function PaginaInventario() {
             </div>
 
             <form onSubmit={manejarGuardarEdicionEquipo} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Serial
+                    Serial (Cédula del equipo)
                   </label>
                   <input
                     type="text"
                     required
                     minLength={2}
                     value={editSerial}
-                    onChange={(e) => setEditSerial(e.target.value)}
+                    onChange={(e) => setEditSerial(e.target.value.replace(/\s+/g, "").toUpperCase())}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Marca
+                  </label>
+                  <input
+                    type="text"
+                    value={editMarca}
+                    onChange={(e) => setEditMarca(e.target.value)}
+                    placeholder="Ej: HP, Lenovo, Dell"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   />
                 </div>
                 <div>
@@ -1218,6 +1327,66 @@ export default function PaginaInventario() {
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Procesador (CPU)
+                  </label>
+                  <input
+                    type="text"
+                    value={editProcesador}
+                    onChange={(e) => setEditProcesador(e.target.value)}
+                    placeholder="Ej: Core i5-1145G7"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    RAM
+                  </label>
+                  <input
+                    type="text"
+                    value={editRam}
+                    onChange={(e) => setEditRam(e.target.value)}
+                    placeholder="Ej: 16GB DDR4"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Almacenamiento
+                  </label>
+                  <input
+                    type="text"
+                    value={editAlmacenamiento}
+                    onChange={(e) => setEditAlmacenamiento(e.target.value)}
+                    placeholder="Ej: 512GB NVMe"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-5 px-3 py-2.5 rounded-xl bg-[#F6F6F6] border border-neutral-200">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editTraeCargador}
+                    onChange={(e) => setEditTraeCargador(e.target.checked)}
+                    className="accent-[#E85A28]"
+                  />
+                  Trae cargador
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-emerald-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editVerificado}
+                    onChange={(e) => setEditVerificado(e.target.checked)}
+                    className="accent-emerald-600"
+                  />
+                  Especificaciones verificadas (etiqueta final)
+                </label>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
