@@ -404,6 +404,8 @@ export interface PreviewCierreCaja {
   total_ventas_usd: number;
   total_ventas_regular_usd?: number;
   cantidad_ventas_regular?: number;
+  abonos_servicio_tecnico_usd?: number;
+  cantidad_abonos_servicio_tecnico?: number;
   total_ingresos_usd: number;
   total_ingresos_bs: number;
   total_egresos_usd: number;
@@ -440,6 +442,8 @@ export interface CierreCajaResumen {
   total_ventas_usd: number;
   total_ventas_regular_usd?: number;
   cantidad_ventas_regular?: number;
+  abonos_servicio_tecnico_usd?: number;
+  cantidad_abonos_servicio_tecnico?: number;
   total_ingresos_usd: number;
   total_ingresos_bs: number;
   total_egresos_usd: number;

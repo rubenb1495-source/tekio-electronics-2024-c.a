@@ -723,6 +723,12 @@ export default function PaginaCierreCajaDiario() {
             <p className="text-[11px] text-neutral-500 tabular-nums">
               {formatearBs(preview.total_ingresos_bs)}
             </p>
+            {(preview.abonos_servicio_tecnico_usd ?? 0) > 0 && (
+              <p className="text-[11px] font-bold text-amber-700 mt-0.5 tabular-nums">
+                Incluye ST ({preview.cantidad_abonos_servicio_tecnico ?? 0}):{" "}
+                {formatearUsd(preview.abonos_servicio_tecnico_usd ?? 0)}
+              </p>
+            )}
           </div>
 
           <div className="bg-white/75 backdrop-blur-md p-4 rounded-2xl border border-white/60 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border-t-2 border-t-purple-600">

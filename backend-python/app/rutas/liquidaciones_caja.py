@@ -553,10 +553,45 @@ def _calcular_preview_cierre_caja(
         )
     )
     pagos_dia = q_pagos.all()
+
+    # Incluir pagos de revisión/abono de Servicio Técnico (ABONO_ST / REVISION_ST)
+    # vinculándolos a la sucursal de su OrdenRecepcionTecnica (o del instrumento).
+    from app.modelos_taller import OrdenRecepcionTecnica
+
+    tipos_st = {"ABONO_ST", "REVISION_ST"}
+    ids_pagos_st = [p.id for p in pagos_dia if (p.tipo_documento or "").upper() in tipos_st]
+    ordenes_st_por_pago: dict[int, OrdenRecepcionTecnica] = {}
+    if ids_pagos_st:
+        for ord_st in (
+            bd.query(OrdenRecepcionTecnica)
+            .filter(OrdenRecepcionTecnica.pago_ingreso_id.in_(ids_pagos_st))
+            .all()
+        ):
+            if ord_st.pago_ingreso_id is not None:
+                ordenes_st_por_pago[ord_st.pago_ingreso_id] = ord_st
+
     if sucursal_id is not None:
-        pagos_dia = [
-            p for p in pagos_dia if p.venta is not None and p.venta.sucursal_id == sucursal_id
-        ]
+        pagos_filtrados: list[Pago] = []
+        for p in pagos_dia:
+            if p.venta is not None and p.venta.sucursal_id == sucursal_id:
+                pagos_filtrados.append(p)
+            elif (p.tipo_documento or "").upper() in tipos_st:
+                ord_st = ordenes_st_por_pago.get(p.id)
+                suc_st = (
+                    ord_st.sucursal_id
+                    if ord_st is not None and ord_st.sucursal_id is not None
+                    else (p.instrumento.sucursal_id if p.instrumento is not None else None)
+                )
+                if suc_st == sucursal_id or suc_st is None:
+                    pagos_filtrados.append(p)
+        pagos_dia = pagos_filtrados
+
+    abonos_servicio_tecnico_usd = Decimal("0")
+    cantidad_abonos_servicio_tecnico = 0
+    for p in pagos_dia:
+        if (p.tipo_documento or "").upper() in tipos_st and p.tipo_movimiento == TipoMovimientoPago.INGRESO.value:
+            abonos_servicio_tecnico_usd += p.usd_nominal
+            cantidad_abonos_servicio_tecnico += 1
 
     total_ingresos_usd = Decimal("0")
     total_ingresos_bs = Decimal("0")
@@ -755,6 +790,8 @@ def _calcular_preview_cierre_caja(
         "total_ventas_usd": redondear_usd(total_ventas_usd),
         "total_ventas_regular_usd": redondear_usd(total_ventas_regular_usd),
         "cantidad_ventas_regular": cantidad_ventas_regular,
+        "abonos_servicio_tecnico_usd": redondear_usd(abonos_servicio_tecnico_usd),
+        "cantidad_abonos_servicio_tecnico": cantidad_abonos_servicio_tecnico,
         "total_ingresos_usd": redondear_usd(total_ingresos_usd),
         "total_ingresos_bs": redondear_usd(total_ingresos_bs),
         "total_egresos_usd": redondear_usd(total_egresos_usd),
@@ -796,6 +833,8 @@ def _serializar_cierre_caja(cierre: CierreCaja) -> dict[str, Any]:
         "total_ventas_usd": redondear_usd(cierre.total_ventas_usd),
         "total_ventas_regular_usd": float(resumen_op.get("total_ventas_regular_usd", 0.0) or 0.0),
         "cantidad_ventas_regular": int(resumen_op.get("cantidad_ventas_regular", 0) or 0),
+        "abonos_servicio_tecnico_usd": float(resumen_op.get("abonos_servicio_tecnico_usd", 0.0) or 0.0),
+        "cantidad_abonos_servicio_tecnico": int(resumen_op.get("cantidad_abonos_servicio_tecnico", 0) or 0),
         "total_ingresos_usd": redondear_usd(cierre.total_ingresos_usd),
         "total_ingresos_bs": redondear_usd(cierre.total_ingresos_bs),
         "total_egresos_usd": redondear_usd(cierre.total_egresos_usd),
@@ -904,6 +943,8 @@ def guardar_cierre_caja(
                 "taller": preview.get("taller"),
                 "total_ventas_regular_usd": preview.get("total_ventas_regular_usd", 0.0),
                 "cantidad_ventas_regular": preview.get("cantidad_ventas_regular", 0),
+                "abonos_servicio_tecnico_usd": preview.get("abonos_servicio_tecnico_usd", 0.0),
+                "cantidad_abonos_servicio_tecnico": preview.get("cantidad_abonos_servicio_tecnico", 0),
             },
             ensure_ascii=False,
         ),
