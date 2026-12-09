@@ -21,6 +21,7 @@ import { usarSesion } from "@/contexto/SesionContexto";
 import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
+import PanelPreciosPorModelo from "@/components/PanelPreciosPorModelo";
 import {
   ErrorApi,
   abrirPdfEnPestanaApi,
@@ -78,7 +79,7 @@ export default function PaginaInventario() {
   const puedeSolicitarAjuste = puedeEditarInventario;
 
   const [pestana, setPestana] = useState<
-    "equipos" | "kardex" | "trazabilidad" | "ajustes"
+    "equipos" | "precios_modelo" | "kardex" | "trazabilidad" | "ajustes"
   >("equipos");
 
   const [equipos, setEquipos] = useState<EquipoInventario[]>([]);
@@ -715,6 +716,9 @@ export default function PaginaInventario() {
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {[
           { id: "equipos", label: `Equipos por Serial (${equipos.length})` },
+          ...(puedeEditarInventario
+            ? [{ id: "precios_modelo", label: "Precios por Modelo" }]
+            : []),
           {
             id: "kardex",
             label: `Componentes y Accesorios (${totalUnidadesComponentes} uds.)`,
@@ -730,7 +734,12 @@ export default function PaginaInventario() {
             type="button"
             onClick={() =>
               setPestana(
-                tab.id as "equipos" | "kardex" | "trazabilidad" | "ajustes"
+                tab.id as
+                  | "equipos"
+                  | "precios_modelo"
+                  | "kardex"
+                  | "trazabilidad"
+                  | "ajustes"
               )
             }
             className={`px-4 py-2 rounded-xl text-sm font-bold transition cursor-pointer ${
@@ -755,6 +764,15 @@ export default function PaginaInventario() {
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{exito}</span>
         </div>
+      )}
+
+      {/* Pestaña: Precios Masivos por Modelo y Especificaciones */}
+      {pestana === "precios_modelo" && puedeEditarInventario && (
+        <PanelPreciosPorModelo
+          sucursales={sucursales}
+          verCostos={verCostos}
+          alActualizar={() => void cargarTodo()}
+        />
       )}
 
       {/* Pestaña 1: Equipos por serial */}

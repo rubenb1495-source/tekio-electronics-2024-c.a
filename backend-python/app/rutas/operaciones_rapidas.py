@@ -2861,3 +2861,254 @@ def eliminar_equipo_en_transito_de_compra(
     )
     bd.commit()
     return {"ok": True, "equipo_id": equipo_id, "serial": serial_elim}
+
+
+# ==============================================================================
+# 14. PRECIOS MASIVOS POR MODELO, ESPECIFICACIÓN Y CARACTERÍSTICAS
+# ==============================================================================
+
+ROLES_PRECIO_MASIVO = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.LIDER,
+    RolUsuario.LIDER_VENTAS,
+    RolUsuario.LOGISTICA,
+)
+
+
+def _clave_especificacion_equipo(eq: Equipo) -> tuple[str, str, str, str, str, str]:
+    """Genera una clave normalizada por Marca + Modelo + Procesador + RAM + Disco + Configuración."""
+    marca = (getattr(eq, "marca", None) or "").strip()
+    modelo = (eq.modelo or "").strip()
+    procesador = (getattr(eq, "procesador", None) or "").strip()
+    ram = (getattr(eq, "ram_detectada", None) or "").strip()
+    disco = (getattr(eq, "disco_detectado", None) or "").strip()
+    config = (eq.configuracion or "").strip()
+    return (
+        marca.upper(),
+        modelo.upper(),
+        procesador.upper(),
+        ram.upper(),
+        disco.upper(),
+        config.upper(),
+    )
+
+
+@enrutador.get("/inventario/equipos/grupos-precio")
+def listar_grupos_precio_equipos(
+    sucursal_id: int | None = Query(default=None),
+    estado: str | None = Query(default=None),
+    busqueda: str | None = Query(default=None),
+    solo_sin_precio: bool = Query(default=False),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PRECIO_MASIVO)),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, Any]]:
+    """Agrupa los equipos activos (excl. VENDIDO y CEMENTERIO) por modelo y especificaciones para asignar precios en lote."""
+    consulta = (
+        bd.query(Equipo)
+        .options(joinedload(Equipo.ubicacion))
+        .filter(
+            Equipo.estado.notin_(
+                [EstadoEquipo.VENDIDO.value, EstadoEquipo.CEMENTERIO.value]
+            )
+        )
+    )
+    if sucursal_id:
+        consulta = consulta.filter(Equipo.ubicacion_id == sucursal_id)
+    if estado:
+        consulta = consulta.filter(Equipo.estado == estado.strip().upper())
+
+    equipos = consulta.order_by(Equipo.modelo.asc(), Equipo.serial.asc()).all()
+    ver_costos = puede_ver_costos(usuario_actual.rol)
+    texto_busq = (busqueda or "").strip().lower()
+
+    grupos_map: dict[tuple[str, str, str, str, str, str], dict[str, Any]] = {}
+    for eq in equipos:
+        clave = _clave_especificacion_equipo(eq)
+        if texto_busq:
+            blob = " ".join(
+                [
+                    getattr(eq, "marca", None) or "",
+                    eq.modelo or "",
+                    getattr(eq, "procesador", None) or "",
+                    getattr(eq, "ram_detectada", None) or "",
+                    getattr(eq, "disco_detectado", None) or "",
+                    eq.configuracion or "",
+                    eq.categoria or "",
+                ]
+            ).lower()
+            if texto_busq not in blob:
+                continue
+
+        grp = grupos_map.get(clave)
+        if grp is None:
+            grp = {
+                "clave": "|".join(clave),
+                "marca": (getattr(eq, "marca", None) or "").strip(),
+                "modelo": (eq.modelo or "").strip() or "Sin modelo",
+                "procesador": (getattr(eq, "procesador", None) or "").strip(),
+                "ram": (getattr(eq, "ram_detectada", None) or "").strip(),
+                "almacenamiento": (getattr(eq, "disco_detectado", None) or "").strip(),
+                "configuracion": (eq.configuracion or "").strip(),
+                "categoria": (eq.categoria or "").strip() or "Laptop",
+                "cantidad": 0,
+                "sin_precio": 0,
+                "estados": {},
+                "sucursales": {},
+                "precios": [],
+                "costos": [],
+                "equipo_ids": [],
+                "seriales_muestra": [],
+            }
+            grupos_map[clave] = grp
+
+        precio_val = float(eq.precio_promo_usd or 0)
+        grp["cantidad"] += 1
+        if precio_val <= 0:
+            grp["sin_precio"] += 1
+        grp["estados"][eq.estado] = grp["estados"].get(eq.estado, 0) + 1
+        nom_suc = eq.ubicacion.nombre if eq.ubicacion else "Sin sede"
+        grp["sucursales"][nom_suc] = grp["sucursales"].get(nom_suc, 0) + 1
+        grp["precios"].append(precio_val)
+        grp["equipo_ids"].append(eq.id)
+        if len(grp["seriales_muestra"]) < 5:
+            grp["seriales_muestra"].append(eq.serial)
+        if ver_costos:
+            costo_tot = float(
+                (eq.costo_compra_usd or 0)
+                + (eq.costo_flete_usd or 0)
+                + (eq.costo_taller_usd or 0)
+            )
+            grp["costos"].append(costo_tot)
+
+    resultado: list[dict[str, Any]] = []
+    for grp in grupos_map.values():
+        if solo_sin_precio and grp["sin_precio"] == 0:
+            continue
+        precios_pos = [p for p in grp["precios"] if p > 0]
+        p_min = min(precios_pos) if precios_pos else 0.0
+        p_max = max(precios_pos) if precios_pos else 0.0
+        es_uniforme = (
+            len(set(round(p, 2) for p in grp["precios"])) == 1
+            and grp["precios"][0] > 0
+        )
+        item: dict[str, Any] = {
+            "clave": grp["clave"],
+            "marca": grp["marca"],
+            "modelo": grp["modelo"],
+            "procesador": grp["procesador"],
+            "ram": grp["ram"],
+            "almacenamiento": grp["almacenamiento"],
+            "configuracion": grp["configuracion"],
+            "categoria": grp["categoria"],
+            "cantidad": grp["cantidad"],
+            "sin_precio": grp["sin_precio"],
+            "estados": grp["estados"],
+            "sucursales": grp["sucursales"],
+            "precio_min_usd": round(p_min, 2),
+            "precio_max_usd": round(p_max, 2),
+            "precio_uniforme_usd": round(grp["precios"][0], 2) if es_uniforme else None,
+            "equipo_ids": grp["equipo_ids"],
+            "seriales_muestra": grp["seriales_muestra"],
+        }
+        if ver_costos and grp["costos"]:
+            item["costo_promedio_usd"] = round(
+                sum(grp["costos"]) / len(grp["costos"]), 2
+            )
+        resultado.append(item)
+
+    resultado.sort(
+        key=lambda x: (
+            0 if x["sin_precio"] > 0 else 1,
+            x["modelo"].upper(),
+            x["configuracion"].upper(),
+        )
+    )
+    return resultado
+
+
+class PrecioMasivoEquiposEntrada(BaseModel):
+    precio_promo_usd: Decimal = Field(ge=0)
+    equipo_ids: list[int] | None = None
+    modelo: str | None = Field(default=None, max_length=150)
+    configuracion: str | None = Field(default=None, max_length=300)
+    sucursal_id: int | None = None
+    estado: str | None = None
+    solo_sin_precio: bool = False
+    motivo: str = Field(default="", max_length=300)
+
+
+@enrutador.patch("/inventario/equipos/precio-masivo")
+def actualizar_precio_masivo_equipos(
+    datos: PrecioMasivoEquiposEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PRECIO_MASIVO)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Actualiza el precio_promo_usd en lote por grupo de modelo + especificaciones/características (excluye VENDIDO y CEMENTERIO)."""
+    consulta = bd.query(Equipo).filter(
+        Equipo.estado.notin_(
+            [EstadoEquipo.VENDIDO.value, EstadoEquipo.CEMENTERIO.value]
+        )
+    )
+    if datos.equipo_ids:
+        consulta = consulta.filter(Equipo.id.in_(datos.equipo_ids))
+    else:
+        if not (datos.modelo and datos.modelo.strip()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Debes indicar equipo_ids o un modelo para aplicar el precio masivo.",
+            )
+        consulta = consulta.filter(Equipo.modelo.ilike(datos.modelo.strip()))
+        if datos.configuracion is not None and datos.configuracion.strip():
+            consulta = consulta.filter(
+                Equipo.configuracion.ilike(datos.configuracion.strip())
+            )
+        if datos.sucursal_id:
+            consulta = consulta.filter(Equipo.ubicacion_id == datos.sucursal_id)
+        if datos.estado:
+            consulta = consulta.filter(Equipo.estado == datos.estado.strip().upper())
+
+    if datos.solo_sin_precio:
+        consulta = consulta.filter(
+            (Equipo.precio_promo_usd.is_(None)) | (Equipo.precio_promo_usd <= 0)
+        )
+
+    equipos = consulta.all()
+    if not equipos:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontraron equipos elegibles para actualizar el precio.",
+        )
+
+    nuevo_precio = _r2(datos.precio_promo_usd)
+    seriales_act: list[str] = []
+    precios_previos: set[float] = set()
+    for eq in equipos:
+        precios_previos.add(float(eq.precio_promo_usd or 0))
+        eq.precio_promo_usd = nuevo_precio
+        seriales_act.append(eq.serial)
+
+    modelo_ref = (datos.modelo or equipos[0].modelo or "LOTE").strip()
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="INVENTARIO",
+        accion="PRECIO_MASIVO_POR_MODELO",
+        entidad_id=modelo_ref[:60],
+        detalle_anterior={"precios_previos_usd": sorted(precios_previos)[:10]},
+        detalle_nuevo={
+            "precio_nuevo_usd": float(nuevo_precio),
+            "cantidad_actualizada": len(equipos),
+            "solo_sin_precio": datos.solo_sin_precio,
+            "motivo": datos.motivo.strip(),
+            "seriales_muestra": seriales_act[:15],
+        },
+    )
+    bd.commit()
+    return {
+        "ok": True,
+        "actualizados": len(equipos),
+        "precio_promo_usd": float(nuevo_precio),
+        "modelo": modelo_ref,
+        "seriales": seriales_act[:20],
+    }
