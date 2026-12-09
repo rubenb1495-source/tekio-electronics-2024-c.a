@@ -41,6 +41,8 @@ export default function EscanerGlobalTopbar() {
     null
   );
   const ultimoEventoRef = useRef<number>(0);
+  const sesionRef = useRef<SesionEscanerPermanente | null>(null);
+  sesionRef.current = sesion;
 
   useEffect(() => {
     setMontado(true);
@@ -73,19 +75,24 @@ export default function EscanerGlobalTopbar() {
     }
   }, []);
 
-  // Reconexión automática al abrir el sistema si el usuario ya había vinculado su móvil
+  // Reconexión automática UNA SOLA VEZ al montar si el usuario ya había vinculado su móvil
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (window.localStorage.getItem(CLAVE_ESCANER_ACTIVO) === "1") {
       void cargarSesion(false);
     }
+  }, [cargarSesion]);
+
+  // Listener global para abrir el modal desde cualquier pantalla (sin bucle)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
     const abrir = () => {
       setModalAbierto(true);
-      if (!sesion) void cargarSesion(false);
+      if (!sesionRef.current) void cargarSesion(false);
     };
     window.addEventListener(EVENTO_ABRIR_MODAL_ESCANER, abrir);
     return () => window.removeEventListener(EVENTO_ABRIR_MODAL_ESCANER, abrir);
-  }, [cargarSesion, sesion]);
+  }, [cargarSesion]);
 
   // Escucha global en tiempo real mientras esté activo en esta PC
   useEffect(() => {
@@ -264,10 +271,16 @@ export default function EscanerGlobalTopbar() {
                 <div className="h-52 rounded-2xl bg-neutral-100 animate-pulse" />
               ) : sesion ? (
                 <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-[#F6F6F6] border border-neutral-200 space-y-2">
-                  <div
-                    className="bg-white p-3 rounded-xl border border-neutral-200 shadow-xs [&>svg]:w-48 [&>svg]:h-48 [&>svg]:block"
-                    dangerouslySetInnerHTML={{ __html: sesion.qr_svg }}
-                  />
+                  <div className="bg-white p-3 rounded-xl border border-neutral-200 shadow-xs">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+                        sesion.qr_svg.slice(Math.max(0, sesion.qr_svg.indexOf("<svg")))
+                      )}`}
+                      alt={`QR vinculación ${sesion.codigo}`}
+                      className="w-48 h-48 block"
+                    />
+                  </div>
                   <span className="font-mono text-xs font-black text-[#191818] tracking-wider">
                     TU CÓDIGO PERMANENTE: {sesion.codigo}
                   </span>
