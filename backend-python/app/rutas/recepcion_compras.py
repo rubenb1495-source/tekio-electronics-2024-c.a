@@ -365,14 +365,21 @@ def _ejecutar_recepcion_compra_atomica(
         seriales_norm.append(sn)
         es_provisional_flags.append(es_prov)
 
+    mapa_en_transito_compra: dict[str, Equipo] = {}
     if seriales_norm:
-        existentes = (
-            bd.query(Equipo.serial)
+        existentes_objs = (
+            bd.query(Equipo)
             .filter(func.upper(Equipo.serial).in_(seriales_norm))
             .all()
         )
-        if existentes:
-            dups = ", ".join(r[0] for r in existentes[:5])
+        dups_bloqueados: list[str] = []
+        for eq_ex in existentes_objs:
+            if eq_ex.compra_id == compra.id and eq_ex.estado == EstadoEquipo.EN_TRANSITO.value:
+                mapa_en_transito_compra[eq_ex.serial.upper()] = eq_ex
+            else:
+                dups_bloqueados.append(eq_ex.serial)
+        if dups_bloqueados:
+            dups = ", ".join(dups_bloqueados[:5])
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Los siguientes seriales ya existen en el inventario: {dups}.",
@@ -494,38 +501,75 @@ def _ejecutar_recepcion_compra_atomica(
                 else "PREPARACION"
             )
 
-            nuevo_eq = Equipo(
-                serial=sn,
-                articulo_id=art.id if art else None,
-                compra_id=compra.id,
-                marca=marca_final,
-                modelo=modelo_final,
-                configuracion=config_final,
-                procesador=cpu_final,
-                ram_detectada=ram_final,
-                disco_detectado=disco_final,
-                categoria=eq_in.categoria.strip() or "Laptop",
-                ubicacion_id=sucursal.id,
-                estado=estado_dest,
-                proceso_inicial=proceso_guardado,
-                costo_compra_usd=costo_compra,
-                costo_flete_usd=flete_eq,
-                costo_taller_usd=Decimal("0.00"),
-                primer_costo_usd=primer_costo_eq,
-                comision_preparacion_usd=Decimal("0.00"),
-                costo_final_usd=primer_costo_eq,
-                precio_promo_usd=precio_promo,
-                recibido_por_id=usuario_actual.id,
-                fecha_recepcion=hoy,
-                condicion_llegada=eq_in.condicion_llegada,
-                incluye_cargador=incluye_carg,
-                serial_provisional=es_prov,
-                especificaciones_verificadas=specs_verif,
-                version_etiqueta=1,
-                observaciones_llegada=eq_in.observaciones_llegada.strip(),
-                nota=eq_in.observaciones_llegada.strip(),
-            )
-            bd.add(nuevo_eq)
+            eq_precargado = mapa_en_transito_compra.get(sn)
+            if eq_precargado is not None:
+                if art is not None:
+                    eq_precargado.articulo_id = art.id
+                if marca_final:
+                    eq_precargado.marca = marca_final
+                if eq_in.modelo.strip() or eq_in.descripcion.strip():
+                    eq_precargado.modelo = modelo_final
+                if cpu_final:
+                    eq_precargado.procesador = cpu_final
+                if ram_final:
+                    eq_precargado.ram_detectada = ram_final
+                if disco_final:
+                    eq_precargado.disco_detectado = disco_final
+                if config_final:
+                    eq_precargado.configuracion = config_final
+                if eq_in.categoria.strip():
+                    eq_precargado.categoria = eq_in.categoria.strip()
+                eq_precargado.ubicacion_id = sucursal.id
+                eq_precargado.estado = estado_dest
+                eq_precargado.proceso_inicial = proceso_guardado
+                if eq_in.costo_compra_usd is not None or eq_in.primer_costo_usd is not None:
+                    eq_precargado.costo_compra_usd = costo_compra
+                    eq_precargado.costo_flete_usd = flete_eq
+                    eq_precargado.primer_costo_usd = primer_costo_eq
+                    eq_precargado.costo_final_usd = primer_costo_eq
+                if eq_in.precio_promo_usd is not None:
+                    eq_precargado.precio_promo_usd = precio_promo
+                eq_precargado.recibido_por_id = usuario_actual.id
+                eq_precargado.fecha_recepcion = hoy
+                eq_precargado.condicion_llegada = eq_in.condicion_llegada
+                eq_precargado.incluye_cargador = incluye_carg
+                if eq_in.observaciones_llegada.strip():
+                    eq_precargado.observaciones_llegada = eq_in.observaciones_llegada.strip()
+                eq_precargado.especificaciones_verificadas = specs_verif
+                nuevo_eq = eq_precargado
+            else:
+                nuevo_eq = Equipo(
+                    serial=sn,
+                    articulo_id=art.id if art else None,
+                    compra_id=compra.id,
+                    marca=marca_final,
+                    modelo=modelo_final,
+                    configuracion=config_final,
+                    procesador=cpu_final,
+                    ram_detectada=ram_final,
+                    disco_detectado=disco_final,
+                    categoria=eq_in.categoria.strip() or "Laptop",
+                    ubicacion_id=sucursal.id,
+                    estado=estado_dest,
+                    proceso_inicial=proceso_guardado,
+                    costo_compra_usd=costo_compra,
+                    costo_flete_usd=flete_eq,
+                    costo_taller_usd=Decimal("0.00"),
+                    primer_costo_usd=primer_costo_eq,
+                    comision_preparacion_usd=Decimal("0.00"),
+                    costo_final_usd=primer_costo_eq,
+                    precio_promo_usd=precio_promo,
+                    recibido_por_id=usuario_actual.id,
+                    fecha_recepcion=hoy,
+                    condicion_llegada=eq_in.condicion_llegada,
+                    incluye_cargador=incluye_carg,
+                    serial_provisional=es_prov,
+                    especificaciones_verificadas=specs_verif,
+                    version_etiqueta=1,
+                    observaciones_llegada=eq_in.observaciones_llegada.strip(),
+                    nota=eq_in.observaciones_llegada.strip(),
+                )
+                bd.add(nuevo_eq)
             bd.flush()
 
             bd.add(

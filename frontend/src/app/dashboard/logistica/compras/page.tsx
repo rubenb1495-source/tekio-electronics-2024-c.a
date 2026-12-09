@@ -6,6 +6,7 @@ import {
   AlertCircle,
   CheckCircle2,
   FileSpreadsheet,
+  Laptop,
   Plus,
   ScanBarcode,
   ShoppingBag,
@@ -13,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalEquiposCompra from "@/components/ModalEquiposCompra";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
 import PanelRequisicionesRepuestos from "@/components/PanelRequisicionesRepuestos";
 import PanelTrackingsInternacionales from "@/components/PanelTrackingsInternacionales";
@@ -90,6 +92,7 @@ export default function PaginaCompras() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+  const [compraEquiposModal, setCompraEquiposModal] = useState<CompraResumen | null>(null);
 
   // Validación Excel/CSV
   const [validacion, setValidacion] = useState<ValidacionArchivo | null>(null);
@@ -932,6 +935,14 @@ export default function PaginaCompras() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setCompraEquiposModal(c)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        <Laptop className="w-3.5 h-3.5" />
+                        Equipos / Editar
+                      </button>
                       {c.estado === "EN_TRANSITO" && (
                         <button
                           type="button"
@@ -1263,6 +1274,15 @@ export default function PaginaCompras() {
             </form>
           </div>
         </div>
+      )}
+
+      {compraEquiposModal && (
+        <ModalEquiposCompra
+          compra={compraEquiposModal}
+          sucursales={sucursales}
+          alCerrar={() => setCompraEquiposModal(null)}
+          alActualizarCompra={() => void cargarDatos()}
+        />
       )}
         </>
       )}

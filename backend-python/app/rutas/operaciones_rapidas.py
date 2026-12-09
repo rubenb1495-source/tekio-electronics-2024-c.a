@@ -1930,6 +1930,8 @@ ROLES_ETIQUETA_PDF = (
 )
 ESTADOS_PREPARACION_PERMITIDOS = frozenset(
     {
+        EstadoEquipo.EN_TRANSITO.value,
+        EstadoEquipo.EN_REVISION.value,
         EstadoEquipo.POR_PREPARAR.value,
         EstadoEquipo.EN_PREPARACION.value,
         EstadoEquipo.LISTO.value,
@@ -2455,3 +2457,214 @@ def consultar_estado_sesion_escaner(
         "ultimo_serial": sesion.ultimo_serial or "",
         "actualizado_en": sesion.actualizado_en.isoformat() if sesion.actualizado_en else None,
     }
+
+
+# ==============================================================================
+# 13. GESTIÓN DE EQUIPOS DE UNA COMPRA (EDITAR PRECARGADOS + AGREGAR NO LISTADOS)
+# ==============================================================================
+
+class CompraAgregarEquipoEntrada(BaseModel):
+    serial: str = Field(default="", max_length=100)
+    generar_serial_provisional: bool = False
+    marca: str = Field(default="", max_length=80)
+    modelo: str = Field(min_length=1, max_length=150)
+    procesador: str = Field(default="", max_length=120)
+    ram: str = Field(default="", max_length=80)
+    almacenamiento: str = Field(default="", max_length=80)
+    descripcion: str = Field(default="", max_length=255)
+    categoria: str = Field(default="Laptop", max_length=60)
+    ubicacion_id: int | None = None
+    estado_actual: str = Field(default="POR_PREPARAR", max_length=40)
+    costo_compra_usd: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    precio_promo_usd: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    trae_cargador: bool = True
+    observaciones: str = Field(default="", max_length=500)
+    especificaciones_verificadas: bool = False
+
+
+@enrutador.get("/compras/{compra_id}/equipos")
+def listar_equipos_de_compra(
+    compra_id: int,
+    q: str = Query(default=""),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_FICHA_TECNICA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Lista todos los equipos cargados en una compra (en tránsito o recibidos) para editar o agregar unidades."""
+    from app.rutas.logistica import serializar_equipo
+
+    compra = (
+        bd.query(Compra)
+        .options(joinedload(Compra.proveedor))
+        .filter(Compra.id == compra_id)
+        .first()
+    )
+    if compra is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compra no encontrada.")
+
+    consulta = (
+        bd.query(Equipo)
+        .options(
+            joinedload(Equipo.ubicacion),
+            joinedload(Equipo.compra),
+            joinedload(Equipo.guia),
+            joinedload(Equipo.articulo),
+        )
+        .filter(Equipo.compra_id == compra.id)
+        .order_by(Equipo.id.desc())
+    )
+    equipos = consulta.all()
+    q_norm = (q or "").strip().lower()
+    if q_norm:
+        equipos = [
+            e
+            for e in equipos
+            if q_norm
+            in " ".join(
+                [
+                    e.serial or "",
+                    e.marca or "",
+                    e.modelo or "",
+                    e.procesador or "",
+                    e.ram_detectada or "",
+                    e.disco_detectado or "",
+                    e.configuracion or "",
+                    e.estado or "",
+                ]
+            ).lower()
+        ]
+
+    ver_costos = puede_ver_costos(usuario_actual.rol)
+    return {
+        "compra": {
+            "id": compra.id,
+            "numero_compra": compra.numero_compra,
+            "proveedor": compra.proveedor.nombre if compra.proveedor else "Sin proveedor",
+            "fecha": compra.fecha.isoformat() if compra.fecha else "",
+            "estado": compra.estado,
+            "total_equipos": len(equipos),
+            **({"monto_mercancia_usd": float(_r2(compra.monto_mercancia_usd))} if ver_costos else {}),
+        },
+        "equipos": [serializar_equipo(e, ver_costos) for e in equipos],
+    }
+
+
+@enrutador.post("/compras/{compra_id}/equipos", status_code=status.HTTP_201_CREATED)
+def agregar_equipo_no_listado_a_compra(
+    compra_id: int,
+    datos: CompraAgregarEquipoEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_FICHA_TECNICA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Agrega un equipo nuevo que llegó en una compra pero no estaba en la lista previamente cargada."""
+    from app.modelos_logistica import MovimientoInventario, TipoMovimientoInventario
+    from app.rutas.logistica import serializar_equipo
+
+    compra = bd.query(Compra).filter(Compra.id == compra_id).first()
+    if compra is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compra no encontrada.")
+
+    hoy = obtener_fecha_hoy()
+    es_prov = bool(datos.generar_serial_provisional)
+    if es_prov and not datos.serial.strip():
+        prefijo = f"PROV-{hoy.strftime('%Y%m')}-"
+        exist_prov = (
+            bd.query(Equipo.serial)
+            .filter(Equipo.serial.like(f"{prefijo}%"))
+            .all()
+        )
+        max_n = 0
+        for (s_ex,) in exist_prov:
+            try:
+                max_n = max(max_n, int(str(s_ex).split("-")[-1]))
+            except (TypeError, ValueError):
+                pass
+        sn = f"{prefijo}{max_n + 1:04d}"
+    else:
+        sn = _normalizar_serial_cedula(datos.serial)
+        if len(sn) < 2:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Ingresa un serial válido o activa 'Sin serial legible (Provisional)'.",
+            )
+        if sn.startswith("PROV-"):
+            es_prov = True
+
+    if bd.query(Equipo).filter(Equipo.serial == sn).first() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"El serial '{sn}' ya está registrado en el inventario.",
+        )
+
+    sucursal: Sucursal | None = None
+    if datos.ubicacion_id:
+        sucursal = bd.query(Sucursal).filter(Sucursal.id == datos.ubicacion_id).first()
+    if sucursal is None:
+        sucursal = bd.query(Sucursal).filter(Sucursal.estado == "ACTIVA").order_by(Sucursal.id.asc()).first()
+    if sucursal is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No hay sucursales activas disponibles.")
+
+    estado_dest = (datos.estado_actual or "POR_PREPARAR").strip().upper()
+    if estado_dest not in ESTADOS_PREPARACION_PERMITIDOS:
+        estado_dest = EstadoEquipo.POR_PREPARAR.value
+    if es_prov and estado_dest == EstadoEquipo.LISTO.value:
+        estado_dest = EstadoEquipo.POR_PREPARAR.value
+
+    partes_cfg = [p for p in [datos.procesador.strip(), datos.ram.strip(), datos.almacenamiento.strip()] if p]
+    config_final = datos.descripcion.strip() or " / ".join(partes_cfg)
+    costo_c = _r2(datos.costo_compra_usd)
+
+    nuevo_eq = Equipo(
+        serial=sn,
+        compra_id=compra.id,
+        marca=datos.marca.strip() or None,
+        modelo=datos.modelo.strip(),
+        procesador=datos.procesador.strip() or None,
+        ram_detectada=datos.ram.strip() or None,
+        disco_detectado=datos.almacenamiento.strip() or None,
+        configuracion=config_final,
+        categoria=datos.categoria.strip() or "Laptop",
+        ubicacion_id=sucursal.id,
+        estado=estado_dest,
+        costo_compra_usd=costo_c,
+        costo_flete_usd=Decimal("0.00"),
+        costo_taller_usd=Decimal("0.00"),
+        primer_costo_usd=costo_c,
+        comision_preparacion_usd=Decimal("0.00"),
+        costo_final_usd=costo_c,
+        precio_promo_usd=_r2(datos.precio_promo_usd),
+        recibido_por_id=usuario_actual.id,
+        fecha_recepcion=hoy if estado_dest != EstadoEquipo.EN_TRANSITO.value else None,
+        incluye_cargador=bool(datos.trae_cargador),
+        observaciones_llegada=datos.observaciones.strip() or None,
+        serial_provisional=es_prov,
+        especificaciones_verificadas=bool(datos.especificaciones_verificadas),
+        version_etiqueta=1,
+        nota=f"Equipo agregado a compra {compra.numero_compra} (no estaba en lista previa)",
+    )
+    bd.add(nuevo_eq)
+    bd.flush()
+
+    bd.add(
+        MovimientoInventario(
+            equipo_id=nuevo_eq.id,
+            sucursal_id=sucursal.id,
+            tipo=TipoMovimientoInventario.COMPRA.value,
+            cantidad=1,
+            costo_unitario_usd=costo_c,
+            documento_ref=compra.numero_compra,
+            motivo=f"Equipo agregado manualmente a compra {compra.numero_compra}",
+            usuario_id=usuario_actual.id,
+        )
+    )
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="LOGISTICA_COMPRAS",
+        accion="AGREGAR_EQUIPO_NO_LISTADO_COMPRA",
+        entidad_id=compra.numero_compra,
+        detalle_anterior={},
+        detalle_nuevo={"equipo_id": nuevo_eq.id, "serial": sn, "modelo": nuevo_eq.modelo, "estado": estado_dest},
+    )
+    bd.commit()
+    bd.refresh(nuevo_eq)
+    return serializar_equipo(nuevo_eq, puede_ver_costos(usuario_actual.rol))
