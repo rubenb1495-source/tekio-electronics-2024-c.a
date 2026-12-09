@@ -3150,7 +3150,18 @@ def _construir_reporte_diario_equipos(
     sucursal_id: int | None,
     usuario_actual: Usuario,
 ) -> dict[str, Any]:
+    import json as _json
+    from datetime import timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from app.modelos_admin_finanzas import AuditoriaSistema
     from app.modelos_taller import Preparacion
+
+    tz_caracas = ZoneInfo("America/Caracas")
+    inicio_dia_utc = datetime(
+        fecha_obj.year, fecha_obj.month, fecha_obj.day, 0, 0, 0, tzinfo=tz_caracas
+    ).astimezone(timezone.utc)
+    fin_dia_utc = inicio_dia_utc + timedelta(days=1)
 
     ver_costos = puede_ver_costos(usuario_actual.rol)
     sucursal_nombre = "Todas las sucursales"
@@ -3159,7 +3170,7 @@ def _construir_reporte_diario_equipos(
         if suc:
             sucursal_nombre = suc.nombre
 
-    # 1. Equipos recibidos en la fecha
+    # 1. Equipos recibidos en la fecha (excluye EN_TRANSITO por seguridad)
     q_rec = (
         bd.query(Equipo)
         .options(
@@ -3167,7 +3178,10 @@ def _construir_reporte_diario_equipos(
             joinedload(Equipo.compra),
             joinedload(Equipo.recibido_por),
         )
-        .filter(Equipo.fecha_recepcion == fecha_obj)
+        .filter(
+            Equipo.fecha_recepcion == fecha_obj,
+            Equipo.estado != EstadoEquipo.EN_TRANSITO.value,
+        )
     )
     if sucursal_id:
         q_rec = q_rec.filter(Equipo.ubicacion_id == sucursal_id)
@@ -3175,19 +3189,30 @@ def _construir_reporte_diario_equipos(
 
     recibidos_lista: list[dict[str, Any]] = []
     rec_por_modelo: dict[str, int] = {}
+    rec_por_estado: dict[str, int] = {}
+    rec_por_compra: dict[str, int] = {}
+    en_revision_map: dict[int, dict[str, Any]] = {}
+
     for eq in equipos_recibidos:
         mod = (eq.modelo or "Sin modelo").strip()
+        comp_txt = eq.compra.numero_compra if eq.compra else "Ingreso directo"
         rec_por_modelo[mod] = rec_por_modelo.get(mod, 0) + 1
+        rec_por_estado[eq.estado] = rec_por_estado.get(eq.estado, 0) + 1
+        rec_por_compra[comp_txt] = rec_por_compra.get(comp_txt, 0) + 1
+        recib_nom = eq.recibido_por.nombre if eq.recibido_por else "—"
+        suc_nom = eq.ubicacion.nombre if eq.ubicacion else "—"
+        specs_txt = _specs_resumen_equipo(eq)
+
         item_r: dict[str, Any] = {
             "id": eq.id,
             "serial": eq.serial,
             "marca": (getattr(eq, "marca", None) or "").strip(),
             "modelo": mod,
-            "especificaciones": _specs_resumen_equipo(eq),
+            "especificaciones": specs_txt,
             "estado": eq.estado,
-            "sucursal": eq.ubicacion.nombre if eq.ubicacion else "—",
-            "compra": eq.compra.numero_compra if eq.compra else "Ingreso directo",
-            "recibido_por": eq.recibido_por.nombre if eq.recibido_por else "—",
+            "sucursal": suc_nom,
+            "compra": comp_txt,
+            "recibido_por": recib_nom,
             "verificado": bool(getattr(eq, "especificaciones_verificadas", False)),
             "precio_promo_usd": float(eq.precio_promo_usd or 0),
         }
@@ -3202,6 +3227,22 @@ def _construir_reporte_diario_equipos(
             )
         recibidos_lista.append(item_r)
 
+        if eq.estado == EstadoEquipo.EN_REVISION.value:
+            en_revision_map[eq.id] = {
+                "equipo_id": eq.id,
+                "serial": eq.serial,
+                "marca": item_r["marca"],
+                "modelo": mod,
+                "especificaciones": specs_txt,
+                "estado_anterior": "RECEPCION",
+                "estado_actual": eq.estado,
+                "usuario": recib_nom,
+                "origen": "Recepción del día",
+                "sucursal": suc_nom,
+                "hora": "",
+                "nota": comp_txt,
+            }
+
     # 2. Equipos preparados en la fecha (tabla preparaciones)
     q_prep = (
         bd.query(Preparacion)
@@ -3215,6 +3256,7 @@ def _construir_reporte_diario_equipos(
     preps_db = q_prep.all()
 
     preparados_lista: list[dict[str, Any]] = []
+    preparados_eq_ids: set[int] = set()
     prep_por_resultado = {"LISTO": 0, "HOSPITAL": 0, "CEMENTERIO": 0}
     prep_por_modelo: dict[str, int] = {}
     por_tecnico_map: dict[str, dict[str, Any]] = {}
@@ -3230,6 +3272,7 @@ def _construir_reporte_diario_equipos(
         res_upper = (pr.resultado or "LISTO").strip().upper()
         tec_nom = pr.tecnico.nombre if pr.tecnico else "Sin técnico"
 
+        preparados_eq_ids.add(eq.id)
         prep_por_modelo[mod] = prep_por_modelo.get(mod, 0) + 1
         if res_upper in prep_por_resultado:
             prep_por_resultado[res_upper] += 1
@@ -3246,6 +3289,15 @@ def _construir_reporte_diario_equipos(
         elif res_upper == "CEMENTERIO":
             t_info["cementerio"] += 1
 
+        hora_txt = ""
+        if pr.creado_en:
+            dt_c = (
+                pr.creado_en.astimezone(tz_caracas)
+                if pr.creado_en.tzinfo
+                else pr.creado_en
+            )
+            hora_txt = dt_c.strftime("%H:%M")
+
         preparados_lista.append(
             {
                 "preparacion_id": pr.id,
@@ -3260,13 +3312,162 @@ def _construir_reporte_diario_equipos(
                 "estado_actual": eq.estado,
                 "sucursal": eq.ubicacion.nombre if eq.ubicacion else "—",
                 "nota": (pr.nota or "").strip(),
-                "hora": pr.creado_en.strftime("%H:%M") if pr.creado_en else "",
+                "hora": hora_txt,
+                "origen": "Taller / Preparaciones",
             }
         )
+
+    # 3. Cambios de estado del día registrados en AuditoriaSistema (EN_REVISION y LISTO/HOSPITAL/CEMENTERIO directos)
+    aud_rows = (
+        bd.query(AuditoriaSistema)
+        .filter(
+            AuditoriaSistema.fecha >= inicio_dia_utc,
+            AuditoriaSistema.fecha < fin_dia_utc,
+            AuditoriaSistema.accion.in_(
+                [
+                    "CAMBIAR_ESTADO_EQUIPO",
+                    "ACTUALIZAR_FICHA_TECNICA",
+                    "CORRECCION_SERIAL_Y_FICHA",
+                ]
+            ),
+        )
+        .order_by(AuditoriaSistema.fecha.asc())
+        .all()
+    )
+
+    seriales_aud: set[str] = set()
+    ids_aud: set[int] = set()
+    eventos_aud: list[tuple[AuditoriaSistema, dict[str, Any], dict[str, Any]]] = []
+    for row in aud_rows:
+        try:
+            ant = _json.loads(row.detalle_anterior_json or "{}")
+            nvo = _json.loads(row.detalle_nuevo_json or "{}")
+        except Exception:
+            continue
+        est_nvo = (nvo.get("estado") or nvo.get("estado_actual") or "").strip().upper()
+        est_ant = (ant.get("estado") or ant.get("estado_actual") or "").strip().upper()
+        if not est_nvo or est_nvo == est_ant:
+            continue
+        if est_nvo not in ("EN_REVISION", "LISTO", "HOSPITAL", "CEMENTERIO"):
+            continue
+        eventos_aud.append((row, ant, nvo))
+        if nvo.get("equipo_id"):
+            try:
+                ids_aud.add(int(nvo["equipo_id"]))
+            except Exception:
+                pass
+        if row.entidad_id:
+            seriales_aud.add(row.entidad_id.strip().upper())
+
+    eq_por_id: dict[int, Equipo] = {}
+    eq_por_serial: dict[str, Equipo] = {}
+    if ids_aud or seriales_aud:
+        filtros_eq = []
+        if ids_aud:
+            filtros_eq.append(Equipo.id.in_(list(ids_aud)))
+        if seriales_aud:
+            filtros_eq.append(Equipo.serial.in_(list(seriales_aud)))
+        eqs_aud = (
+            bd.query(Equipo)
+            .options(joinedload(Equipo.ubicacion))
+            .filter(or_(*filtros_eq))
+            .all()
+        )
+        for e in eqs_aud:
+            eq_por_id[e.id] = e
+            eq_por_serial[(e.serial or "").strip().upper()] = e
+
+    # Último evento del día por equipo para EN_REVISION y para LISTO/HOSPITAL/CEMENTERIO
+    cambios_prep_map: dict[int, dict[str, Any]] = {}
+    for row, ant, nvo in eventos_aud:
+        eq = None
+        if nvo.get("equipo_id"):
+            try:
+                eq = eq_por_id.get(int(nvo["equipo_id"]))
+            except Exception:
+                eq = None
+        if eq is None and row.entidad_id:
+            eq = eq_por_serial.get(row.entidad_id.strip().upper())
+        if eq is None:
+            continue
+        if sucursal_id and eq.ubicacion_id != sucursal_id:
+            continue
+
+        est_ant = (ant.get("estado") or ant.get("estado_actual") or "—").strip().upper()
+        est_nvo = (nvo.get("estado") or nvo.get("estado_actual") or "").strip().upper()
+        usr_nom = (row.usuario_nombre or "Sistema").strip()
+        dt_c = row.fecha.astimezone(tz_caracas) if row.fecha and row.fecha.tzinfo else row.fecha
+        hora_txt = dt_c.strftime("%H:%M") if dt_c else ""
+        motivo_txt = (nvo.get("motivo") or "").strip()
+        mod = (eq.modelo or "Sin modelo").strip()
+        suc_nom = eq.ubicacion.nombre if eq.ubicacion else "—"
+        specs_txt = _specs_resumen_equipo(eq)
+
+        if est_nvo == "EN_REVISION":
+            en_revision_map[eq.id] = {
+                "equipo_id": eq.id,
+                "serial": eq.serial,
+                "marca": (getattr(eq, "marca", None) or "").strip(),
+                "modelo": mod,
+                "especificaciones": specs_txt,
+                "estado_anterior": est_ant,
+                "estado_actual": eq.estado,
+                "usuario": usr_nom,
+                "origen": "Cambio de estado / Ficha",
+                "sucursal": suc_nom,
+                "hora": hora_txt,
+                "nota": motivo_txt,
+            }
+        elif est_nvo in ("LISTO", "HOSPITAL", "CEMENTERIO") and eq.id not in preparados_eq_ids:
+            cambios_prep_map[eq.id] = {
+                "preparacion_id": -int(row.id),
+                "equipo_id": eq.id,
+                "serial": eq.serial,
+                "marca": (getattr(eq, "marca", None) or "").strip(),
+                "modelo": mod,
+                "especificaciones": specs_txt,
+                "tecnico": usr_nom,
+                "tipo": "CAMBIO_DIRECTO",
+                "resultado": est_nvo,
+                "estado_actual": eq.estado,
+                "sucursal": suc_nom,
+                "nota": motivo_txt or f"{est_ant} → {est_nvo}",
+                "hora": hora_txt,
+                "origen": "Inventario / Ficha",
+            }
+
+    for item_cp in cambios_prep_map.values():
+        preparados_lista.append(item_cp)
+        mod = item_cp["modelo"]
+        res_upper = item_cp["resultado"]
+        tec_nom = item_cp["tecnico"]
+        prep_por_modelo[mod] = prep_por_modelo.get(mod, 0) + 1
+        if res_upper in prep_por_resultado:
+            prep_por_resultado[res_upper] += 1
+        t_info = por_tecnico_map.setdefault(
+            tec_nom,
+            {"tecnico": tec_nom, "total": 0, "listos": 0, "hospital": 0, "cementerio": 0},
+        )
+        t_info["total"] += 1
+        if res_upper == "LISTO":
+            t_info["listos"] += 1
+        elif res_upper == "HOSPITAL":
+            t_info["hospital"] += 1
+        elif res_upper == "CEMENTERIO":
+            t_info["cementerio"] += 1
+
+    en_revision_lista = sorted(
+        en_revision_map.values(), key=lambda x: (x["modelo"].upper(), x["serial"].upper())
+    )
+    preparados_lista.sort(key=lambda x: (x["hora"] or "99:99", x["serial"].upper()))
 
     recibidos_modelos = [
         {"modelo": m, "cantidad": c}
         for m, c in sorted(rec_por_modelo.items(), key=lambda x: (-x[1], x[0]))
+    ]
+    recibidos_compras = [
+        {"compra": cmp_n, "cantidad": c}
+        for cmp_n, c in sorted(rec_por_compra.items(), key=lambda x: (-x[1], x[0]))
     ]
     preparados_modelos = [
         {"modelo": m, "cantidad": c}
@@ -3283,23 +3484,26 @@ def _construir_reporte_diario_equipos(
         "",
         f"*RECIBIDOS DEL DÍA:* {len(recibidos_lista)} equipo(s)",
     ]
-    if recibidos_modelos:
-        for rm in recibidos_modelos[:12]:
-            lineas_wa.append(f"  - {rm['modelo']}: {rm['cantidad']} ud(s).")
-    else:
-        lineas_wa.append("  - Sin ingresos registrados en esta fecha.")
+    if recibidos_compras:
+        for rc in recibidos_compras:
+            lineas_wa.append(f"  - Lote {rc['compra']}: {rc['cantidad']} ud(s).")
+    if rec_por_estado:
+        resumen_est = " | ".join(f"{k}: {v}" for k, v in sorted(rec_por_estado.items()))
+        lineas_wa.append(f"  - Estados actuales: {resumen_est}")
 
     lineas_wa.extend(
         [
             "",
-            f"*PREPARADOS DEL DÍA:* {len(preparados_lista)} equipo(s)",
+            f"*COLOCADOS EN REVISIÓN HOY:* {len(en_revision_lista)} equipo(s)",
+            "",
+            f"*PREPARADOS / PASADOS A LISTO HOY:* {len(preparados_lista)} equipo(s)",
             f"  - Listos para venta: *{prep_por_resultado['LISTO']}*",
             f"  - Hospital: *{prep_por_resultado['HOSPITAL']}* | Cementerio: *{prep_por_resultado['CEMENTERIO']}*",
         ]
     )
     if por_tecnico:
         lineas_wa.append("")
-        lineas_wa.append("*POR TÉCNICO:*")
+        lineas_wa.append("*POR USUARIO / TÉCNICO:*")
         for t in por_tecnico:
             lineas_wa.append(
                 f"  - {t['tecnico']}: {t['total']} (Listos: {t['listos']}, Hosp: {t['hospital']})"
@@ -3310,12 +3514,16 @@ def _construir_reporte_diario_equipos(
         "sucursal_id": sucursal_id,
         "sucursal_nombre": sucursal_nombre,
         "total_recibidos": len(recibidos_lista),
+        "total_en_revision": len(en_revision_lista),
         "total_preparados": len(preparados_lista),
+        "recibidos_por_estado": rec_por_estado,
+        "recibidos_por_compra": recibidos_compras,
         "preparados_por_resultado": prep_por_resultado,
         "por_tecnico": por_tecnico,
         "recibidos_por_modelo": recibidos_modelos,
         "preparados_por_modelo": preparados_modelos,
         "recibidos": recibidos_lista,
+        "en_revision": en_revision_lista,
         "preparados": preparados_lista,
         "texto_whatsapp": "\n".join(lineas_wa),
     }
@@ -3352,7 +3560,8 @@ def exportar_reporte_diario_equipos_excel(
     ws_res.append(["Fecha", fecha_obj.strftime("%d/%m/%Y")])
     ws_res.append(["Sucursal", rep["sucursal_nombre"]])
     ws_res.append(["Total Equipos Recibidos", rep["total_recibidos"]])
-    ws_res.append(["Total Equipos Preparados", rep["total_preparados"]])
+    ws_res.append(["Total Colocados EN_REVISION", rep["total_en_revision"]])
+    ws_res.append(["Total Equipos Preparados / Listos", rep["total_preparados"]])
     ws_res.append(["Preparados -> LISTO", rep["preparados_por_resultado"]["LISTO"]])
     ws_res.append(["Preparados -> HOSPITAL", rep["preparados_por_resultado"]["HOSPITAL"]])
     ws_res.append(["Preparados -> CEMENTERIO", rep["preparados_por_resultado"]["CEMENTERIO"]])
@@ -3395,6 +3604,41 @@ def exportar_reporte_diario_equipos_excel(
             fila.append(r.get("costo_total_usd", 0))
         ws_rec.append(fila)
     _autoajustar_xlsx(ws_rec)
+
+    ws_rev = wb.create_sheet("En Revisión del Día")
+    _estilo_encabezado_xlsx(
+        ws_rev,
+        [
+            "Serial",
+            "Marca",
+            "Modelo",
+            "Especificaciones",
+            "Origen",
+            "Estado Anterior",
+            "Estado Actual",
+            "Usuario",
+            "Sucursal",
+            "Hora",
+            "Nota",
+        ],
+    )
+    for r in rep["en_revision"]:
+        ws_rev.append(
+            [
+                r["serial"],
+                r["marca"],
+                r["modelo"],
+                r["especificaciones"],
+                r["origen"],
+                r["estado_anterior"],
+                r["estado_actual"],
+                r["usuario"],
+                r["sucursal"],
+                r["hora"],
+                r["nota"],
+            ]
+        )
+    _autoajustar_xlsx(ws_rev)
 
     ws_prep = wb.create_sheet("Preparados del Día")
     _estilo_encabezado_xlsx(
