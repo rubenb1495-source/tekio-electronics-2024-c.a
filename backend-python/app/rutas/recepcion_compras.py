@@ -704,11 +704,28 @@ def _ejecutar_recepcion_compra_atomica(
                 }
             )
 
-        # Actualizar estado de compra (RECIBIDA_PARCIAL vs RECIBIDA)
-        total_eq_compra = len(compra.equipos or []) + len(equipos_creados)
+        # Actualizar estado de compra (RECIBIDA_PARCIAL vs RECIBIDA) contando SOLO los equipos realmente recibidos (no EN_TRANSITO)
+        total_eq_compra = (
+            bd.query(Equipo)
+            .filter(
+                Equipo.compra_id == compra.id,
+                Equipo.estado != EstadoEquipo.EN_TRANSITO.value,
+            )
+            .count()
+        )
+        en_transito_restantes = (
+            bd.query(Equipo)
+            .filter(
+                Equipo.compra_id == compra.id,
+                Equipo.estado == EstadoEquipo.EN_TRANSITO.value,
+            )
+            .count()
+        )
         esperada = int(getattr(compra, "cantidad_esperada", 0) or 0)
         estado_anterior = compra.estado
-        if datos.cerrar_compra or (esperada > 0 and total_eq_compra >= esperada):
+        if datos.cerrar_compra or (
+            en_transito_restantes == 0 and esperada > 0 and total_eq_compra >= esperada
+        ):
             compra.estado = EstadoCompra.RECIBIDA.value
         else:
             compra.estado = EstadoCompra.RECIBIDA_PARCIAL.value
