@@ -2125,14 +2125,14 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
 
             vta_18 = (
                 bd.query(_VTA5)
-                .filter(_VTA5.numero_nota.ilike("N-0018"))
+                .filter(_VTA5.numero_venta.ilike("N-0018"))
                 .order_by(_VTA5.id.desc())
                 .first()
             )
             if vta_18 is None:
                 vta_18 = (
                     bd.query(_VTA5)
-                    .filter(_VTA5.numero_nota.ilike("%0018"))
+                    .filter(_VTA5.numero_venta.ilike("%0018"))
                     .order_by(_VTA5.id.desc())
                     .first()
                 )
@@ -2588,7 +2588,7 @@ def _aplicar_correcciones_0912_idempotentes() -> list[str]:
         # Verificar también la Nota N-0018 directamente
         vta_18 = (
             bd.query(_VTA9)
-            .filter(_VTA9.numero_nota.ilike("N-0018"))
+            .filter(_VTA9.numero_venta.ilike("N-0018"))
             .order_by(_VTA9.id.desc())
             .first()
         )
