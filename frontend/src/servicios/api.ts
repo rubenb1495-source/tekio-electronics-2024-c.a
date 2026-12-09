@@ -5,7 +5,7 @@ import type { RolUsuario } from "@/tipos/dominio";
 export { extraerMensajeError, limpiarPayloadFormulario };
 
 const CLAVE_TOKEN = "tekio_admin_token";
-const URL_BASE_API =
+export const URL_BASE_API =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
   process.env.NEXT_PUBLIC_URL_API_PYTHON?.replace(/\/+$/, "") ||
   "http://localhost:8000";

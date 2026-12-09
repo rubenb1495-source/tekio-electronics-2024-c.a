@@ -10,8 +10,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
+import os
 import re
+import secrets
 from typing import Any, Literal
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -48,7 +51,7 @@ from app.modelos_finanzas import (
     Venta,
 )
 from app.modelos_logistica import Compra, Equipo, EstadoEquipo, Tercero, TipoTercero
-from app.modelos_operaciones import CierreCaja
+from app.modelos_operaciones import CierreCaja, EscanerSesion
 from app.rutas.catalogo import (
     construir_articulo_salida,
     obtener_contexto_tasa,
@@ -2241,3 +2244,214 @@ def obtener_etiquetas_pdf_lote_compra(
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{nombre_archivo}"'},
     )
+
+
+# ==============================================================================
+# 12. ESCÁNER QR PARA VENTAS (VERIFICACIÓN DE ESTADO + PUENTE MÓVIL -> WINDOWS)
+# ==============================================================================
+
+ROLES_BUSCAR_SERIAL_POS = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.LIDER,
+    RolUsuario.LIDER_VENTAS,
+    RolUsuario.ENCARGADO,
+    RolUsuario.ASESORA,
+    RolUsuario.LOGISTICA,
+    RolUsuario.TECNICO,
+)
+
+
+def _extraer_serial_de_entrada(entrada: str) -> str:
+    """Extrae el serial limpio aunque venga desde una URL QR (?serial=...) o texto con espacios."""
+    texto = (entrada or "").strip()
+    if not texto:
+        return ""
+    if "serial=" in texto.lower():
+        try:
+            parsed = urlparse(texto)
+            qs = parse_qs(parsed.query)
+            for k, vals in qs.items():
+                if k.lower() == "serial" and vals and vals[0].strip():
+                    return _normalizar_serial_cedula(vals[0])
+        except Exception:
+            pass
+        m = re.search(r"serial=([^&\s]+)", texto, flags=re.IGNORECASE)
+        if m:
+            return _normalizar_serial_cedula(m.group(1))
+    return _normalizar_serial_cedula(texto)
+
+
+def _construir_respuesta_serial_pos(bd: Session, serial_raw: str) -> dict[str, Any]:
+    sn = _extraer_serial_de_entrada(serial_raw)
+    if not sn:
+        return {
+            "encontrado": False,
+            "serial": "",
+            "listo_para_venta": False,
+            "estado": "NO_ENCONTRADO",
+            "motivo_bloqueo": "Código vacío o ilegible. Escanea nuevamente la etiqueta del equipo.",
+            "equipo": None,
+        }
+    eq = (
+        bd.query(Equipo)
+        .options(joinedload(Equipo.ubicacion), joinedload(Equipo.articulo))
+        .filter(Equipo.serial == sn)
+        .first()
+    )
+    if eq is None:
+        return {
+            "encontrado": False,
+            "serial": sn,
+            "listo_para_venta": False,
+            "estado": "NO_ENCONTRADO",
+            "motivo_bloqueo": f"El serial '{sn}' no existe en el inventario. Verifica con Logística o Taller.",
+            "equipo": None,
+        }
+
+    estado = (eq.estado or "").upper()
+    es_provisional = bool(eq.serial_provisional)
+    listo = estado == EstadoEquipo.LISTO.value and not es_provisional
+
+    motivo_bloqueo = ""
+    if es_provisional:
+        motivo_bloqueo = (
+            f"El equipo {eq.serial} tiene un SERIAL PROVISIONAL y no está listo para venta. "
+            "Informa al técnico para que verifique el serial real en el BIOS y actualice su estatus a LISTO."
+        )
+    elif estado == EstadoEquipo.VENDIDO.value:
+        motivo_bloqueo = f"El equipo {eq.serial} ya figura como VENDIDO en el sistema y no puede volver a facturarse."
+    elif estado != EstadoEquipo.LISTO.value:
+        motivo_bloqueo = (
+            f"El equipo {eq.serial} se encuentra en estado '{estado}' y NO está listo para venta. "
+            "Por favor informa al técnico para que verifique el equipo y cambie su estatus a LISTO."
+        )
+
+    return {
+        "encontrado": True,
+        "serial": eq.serial,
+        "listo_para_venta": listo,
+        "estado": estado,
+        "motivo_bloqueo": motivo_bloqueo,
+        "equipo": {
+            "id": eq.id,
+            "serial": eq.serial,
+            "marca": eq.marca or "",
+            "modelo": eq.modelo or "",
+            "configuracion": eq.configuracion or "",
+            "procesador": eq.procesador or "",
+            "ram_detectada": eq.ram_detectada or "",
+            "disco_detectado": eq.disco_detectado or "",
+            "categoria": eq.categoria or "",
+            "articulo_id": eq.articulo_id,
+            "ubicacion_id": eq.ubicacion_id,
+            "ubicacion": eq.ubicacion.nombre if eq.ubicacion else "",
+            "estado": estado,
+            "precio_promo_usd": float(_r2(eq.precio_promo_usd)),
+            "serial_provisional": es_provisional,
+            "especificaciones_verificadas": bool(eq.especificaciones_verificadas),
+        },
+    }
+
+
+@enrutador.get("/ventas/buscar-serial/{serial_o_qr:path}")
+def buscar_serial_para_venta_pos(
+    serial_o_qr: str,
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Verifica el estado de un serial escaneado (pistola o QR) antes de cargarlo al carrito del POS."""
+    return _construir_respuesta_serial_pos(bd, serial_o_qr)
+
+
+@enrutador.post("/ventas/escaner-sesion", status_code=status.HTTP_201_CREATED)
+def crear_sesion_escaner_movil(
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Crea una sesión de vinculación para escanear QR desde un móvil y enviarlo en vivo a Windows."""
+    from app.servicios.etiquetas_pdf import generar_qr_svg
+
+    codigo = f"SCN-{secrets.token_hex(3).upper()}"
+    while bd.query(EscanerSesion).filter(EscanerSesion.codigo == codigo).first() is not None:
+        codigo = f"SCN-{secrets.token_hex(3).upper()}"
+
+    sesion = EscanerSesion(
+        codigo=codigo,
+        usuario_id=usuario_actual.id,
+        sucursal_id=usuario_actual.sucursal_id,
+        ultimo_serial="",
+        ultimo_evento_id=0,
+        actualizado_en=_ahora_caracas_naive(),
+    )
+    bd.add(sesion)
+    bd.commit()
+    bd.refresh(sesion)
+
+    frontend_url = (
+        os.getenv("FRONTEND_URL")
+        or "https://tekio-admin-two.vercel.app"
+    ).rstrip("/")
+    url_vincular = f"{frontend_url}/escaner?sesion={codigo}"
+    qr_svg = generar_qr_svg(url_vincular, size_px=210)
+    return {
+        "codigo": codigo,
+        "url_vincular": url_vincular,
+        "qr_svg": qr_svg,
+        "ultimo_evento_id": sesion.ultimo_evento_id,
+    }
+
+
+class EscanerEnviarSerialEntrada(BaseModel):
+    serial: str = Field(min_length=1, max_length=300)
+
+
+@enrutador.post("/ventas/escaner-sesion/{codigo}/enviar")
+def enviar_serial_desde_movil(
+    codigo: str,
+    datos: EscanerEnviarSerialEntrada,
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Recibe un serial escaneado desde el teléfono y lo entrega en vivo a la ventana de Windows vinculada."""
+    cod_norm = (codigo or "").strip().upper()
+    sesion = bd.query(EscanerSesion).filter(EscanerSesion.codigo == cod_norm).first()
+    if sesion is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Sesión de escáner no encontrada o expirada. Vuelve a escanear el QR de vinculación en la PC.",
+        )
+
+    res = _construir_respuesta_serial_pos(bd, datos.serial)
+    sn = res["serial"] or _extraer_serial_de_entrada(datos.serial)
+    sesion.ultimo_serial = sn
+    sesion.ultimo_evento_id = int(sesion.ultimo_evento_id or 0) + 1
+    sesion.actualizado_en = _ahora_caracas_naive()
+    bd.commit()
+
+    return {
+        "ok": True,
+        "codigo": sesion.codigo,
+        "evento_id": sesion.ultimo_evento_id,
+        **res,
+    }
+
+
+@enrutador.get("/ventas/escaner-sesion/{codigo}/estado")
+def consultar_estado_sesion_escaner(
+    codigo: str,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Consulta liviana usada por la PC Windows para recibir escaneos del móvil en tiempo real."""
+    cod_norm = (codigo or "").strip().upper()
+    sesion = bd.query(EscanerSesion).filter(EscanerSesion.codigo == cod_norm).first()
+    if sesion is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sesión de escáner no encontrada.")
+    if sesion.usuario_id != usuario_actual.id and usuario_actual.rol != RolUsuario.DIRECCION.value:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Esta sesión pertenece a otro usuario.")
+    return {
+        "codigo": sesion.codigo,
+        "ultimo_evento_id": int(sesion.ultimo_evento_id or 0),
+        "ultimo_serial": sesion.ultimo_serial or "",
+        "actualizado_en": sesion.actualizado_en.isoformat() if sesion.actualizado_en else None,
+    }

@@ -249,6 +249,50 @@ def test_flujo_etiquetas_por_serial_recepcion_preparacion_y_reimpresion() -> Non
                 assert pdf_v2.content.startswith(b"%PDF-")
                 assert pdf_v2.headers.get("X-Etiqueta-Version") == "2"
 
+                # 4. Verificación QR en Ventas POS (no listo vs listo) + puente móvil -> Windows
+                resp_no_listo = client.get(
+                    "/api/ventas/buscar-serial/SNHP9901",
+                    headers=hdr_log,
+                )
+                assert resp_no_listo.status_code == 200, resp_no_listo.text
+                d_nl = resp_no_listo.json()
+                assert d_nl["encontrado"] is True
+                assert d_nl["listo_para_venta"] is False
+                assert d_nl["estado"] == "POR_PREPARAR"
+                assert "técnico" in d_nl["motivo_bloqueo"].lower()
+
+                resp_listo_url = client.get(
+                    "/api/ventas/buscar-serial/https%3A%2F%2Ftekio-admin-two.vercel.app%2Fescaner%3Fserial%3DBIOLEN7788",
+                    headers=hdr_log,
+                )
+                assert resp_listo_url.status_code == 200, resp_listo_url.text
+                d_ok = resp_listo_url.json()
+                assert d_ok["encontrado"] is True
+                assert d_ok["listo_para_venta"] is True
+                assert d_ok["serial"] == "BIOLEN7788"
+
+                resp_ses = client.post("/api/ventas/escaner-sesion", headers=hdr_log)
+                assert resp_ses.status_code == 201, resp_ses.text
+                ses = resp_ses.json()
+                assert ses["codigo"].startswith("SCN-")
+                assert "<svg" in ses["qr_svg"]
+
+                resp_env = client.post(
+                    f"/api/ventas/escaner-sesion/{ses['codigo']}/enviar",
+                    json={"serial": "https://tekio-admin-two.vercel.app/escaner?serial=BIOLEN7788"},
+                )
+                assert resp_env.status_code == 200, resp_env.text
+                assert resp_env.json()["listo_para_venta"] is True
+                assert resp_env.json()["evento_id"] == 1
+
+                resp_est = client.get(
+                    f"/api/ventas/escaner-sesion/{ses['codigo']}/estado",
+                    headers=hdr_log,
+                )
+                assert resp_est.status_code == 200, resp_est.text
+                assert resp_est.json()["ultimo_evento_id"] == 1
+                assert resp_est.json()["ultimo_serial"] == "BIOLEN7788"
+
             # Verificar auditoría del cambio de serial y persistencia de version_etiqueta
             with TestingSession() as db:
                 eq_bd = db.query(Equipo).filter(Equipo.serial == "BIOLEN7788").first()

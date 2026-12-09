@@ -13,6 +13,8 @@ import {
   MessageSquare,
   Plus,
   Printer,
+  QrCode,
+  ScanBarcode,
   Search,
   ShoppingCart,
   Smartphone,
@@ -129,6 +131,28 @@ export default function PaginaNuevaVentaPOS() {
   const [nota, setNota] = useState("");
   const [cotizacionOrigenId, setCotizacionOrigenId] = useState<number | null>(null);
   const [cotizacionNumero, setCotizacionNumero] = useState<string | null>(null);
+
+  // Escáner QR / Serial en POS + Puente Móvil -> Windows
+  const [inputQrSerial, setInputQrSerial] = useState("");
+  const [buscandoQr, setBuscandoQr] = useState(false);
+  const [avisoQrOk, setAvisoQrOk] = useState<string | null>(null);
+  const [alertaEquipoNoListo, setAlertaEquipoNoListo] = useState<{
+    serial: string;
+    marca: string;
+    modelo: string;
+    estado: string;
+    ubicacion: string;
+    motivo_bloqueo: string;
+  } | null>(null);
+  const [sesionMovil, setSesionMovil] = useState<{
+    codigo: string;
+    url_vincular: string;
+    qr_svg: string;
+  } | null>(null);
+  const [modalVincularMovil, setModalVincularMovil] = useState(false);
+  const [creandoSesionMovil, setCreandoSesionMovil] = useState(false);
+  const ultimoEventoMovilRef = useRef<number>(0);
+  const serialQueryProcesadoRef = useRef<boolean>(false);
 
   // Planilla Delivery
   const [delNombre, setDelNombre] = useState("");
@@ -722,6 +746,143 @@ export default function PaginaNuevaVentaPOS() {
     agregarEquipoPorObj(equipoSeleccionadoObj);
   };
 
+  const procesarSerialEscaneado = useCallback(async (entradaRaw: string) => {
+    const limpio = entradaRaw.trim();
+    if (!limpio) return;
+    setBuscandoQr(true);
+    setError(null);
+    setAvisoQrOk(null);
+    try {
+      const resp = await solicitarApi<{
+        encontrado: boolean;
+        serial: string;
+        listo_para_venta: boolean;
+        estado: string;
+        motivo_bloqueo: string;
+        equipo: {
+          id: number;
+          serial: string;
+          marca: string;
+          modelo: string;
+          configuracion: string;
+          ubicacion_id: number;
+          ubicacion: string;
+          estado: string;
+          precio_promo_usd: number;
+        } | null;
+      }>(`/api/ventas/buscar-serial/${encodeURIComponent(limpio)}`);
+
+      if (resp.listo_para_venta && resp.equipo) {
+        const eq = resp.equipo;
+        setCarrito((prev) => {
+          if (prev.some((c) => c.equipo_id === eq.id)) return prev;
+          return [
+            ...prev,
+            {
+              tipo: "EQUIPO",
+              equipo_id: eq.id,
+              etiqueta: `${eq.serial} — ${[eq.marca, eq.modelo].filter(Boolean).join(" ") || "Equipo"}`,
+              cantidad: 1,
+              precio_promo_usd: eq.precio_promo_usd,
+            },
+          ];
+        });
+        setAvisoQrOk(
+          `Equipo ${eq.serial} (${[eq.marca, eq.modelo].filter(Boolean).join(" ")}) verificado LISTO y agregado al carrito.`
+        );
+      } else {
+        setAlertaEquipoNoListo({
+          serial: resp.serial || limpio.toUpperCase(),
+          marca: resp.equipo?.marca || "",
+          modelo: resp.equipo?.modelo || "Equipo no identificado",
+          estado: resp.estado || "NO_LISTO",
+          ubicacion: resp.equipo?.ubicacion || "",
+          motivo_bloqueo:
+            resp.motivo_bloqueo ||
+            "Este equipo NO está listo para venta. Informa al técnico para que verifique el equipo y cambie su estatus a LISTO.",
+        });
+      }
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo verificar el serial escaneado."
+      );
+    } finally {
+      setBuscandoQr(false);
+      setInputQrSerial("");
+    }
+  }, []);
+
+  // Leer ?serial=... al abrir /dashboard/ventas/nueva directamente desde un QR
+  useEffect(() => {
+    if (cargando || serialQueryProcesadoRef.current) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const serialParam = params.get("serial");
+    if (serialParam && serialParam.trim()) {
+      serialQueryProcesadoRef.current = true;
+      void procesarSerialEscaneado(serialParam.trim());
+    }
+  }, [cargando, procesarSerialEscaneado]);
+
+  const abrirVinculacionMovil = async () => {
+    if (sesionMovil) {
+      setModalVincularMovil(true);
+      return;
+    }
+    setCreandoSesionMovil(true);
+    setError(null);
+    try {
+      const resp = await solicitarApi<{
+        codigo: string;
+        url_vincular: string;
+        qr_svg: string;
+        ultimo_evento_id: number;
+      }>("/api/ventas/escaner-sesion", { method: "POST" });
+      ultimoEventoMovilRef.current = resp.ultimo_evento_id || 0;
+      setSesionMovil({
+        codigo: resp.codigo,
+        url_vincular: resp.url_vincular,
+        qr_svg: resp.qr_svg,
+      });
+      setModalVincularMovil(true);
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo crear la sesión de escáner móvil."
+      );
+    } finally {
+      setCreandoSesionMovil(false);
+    }
+  };
+
+  // Escucha en vivo los códigos QR escaneados desde el teléfono vinculado
+  useEffect(() => {
+    if (!sesionMovil) return;
+    const intervalo = setInterval(async () => {
+      try {
+        const est = await solicitarApi<{
+          codigo: string;
+          ultimo_evento_id: number;
+          ultimo_serial: string;
+        }>(`/api/ventas/escaner-sesion/${sesionMovil.codigo}/estado`);
+        if (
+          est.ultimo_evento_id > ultimoEventoMovilRef.current &&
+          est.ultimo_serial
+        ) {
+          ultimoEventoMovilRef.current = est.ultimo_evento_id;
+          setModalVincularMovil(false);
+          void procesarSerialEscaneado(est.ultimo_serial);
+        }
+      } catch {
+        // Silencioso en caso de micro-corte de red
+      }
+    }, 1500);
+    return () => clearInterval(intervalo);
+  }, [sesionMovil, procesarSerialEscaneado]);
+
   const agregarArticulo = () => {
     const art = catalogo.find((a) => String(a.id) === articuloSel);
     if (!art) return;
@@ -1147,6 +1308,85 @@ export default function PaginaNuevaVentaPOS() {
           <span>{error}</span>
         </div>
       )}
+
+      {avisoQrOk && (
+        <div className="flex items-center justify-between gap-2.5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            <span className="font-semibold">{avisoQrOk}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAvisoQrOk(null)}
+            className="p-1 rounded-lg hover:bg-emerald-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Barra rápida de Escáner QR / Serial + Puente Móvil -> Windows */}
+      <div className="bg-white rounded-2xl border border-neutral-200 shadow-xs p-3.5 flex flex-wrap items-center gap-3">
+        <div className="flex-1 min-w-[240px] flex items-center gap-2">
+          <div className="relative flex-1">
+            <ScanBarcode className="w-4 h-4 text-[#E85A28] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={inputQrSerial}
+              onChange={(e) => setInputQrSerial(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void procesarSerialEscaneado(inputQrSerial);
+                }
+              }}
+              placeholder="Escanea código QR / barras del serial y presiona Enter..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-neutral-300 focus:border-[#E85A28] bg-[#F6F6F6]/60 text-xs font-mono font-bold text-[#191818]"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={buscandoQr || !inputQrSerial.trim()}
+            onClick={() => void procesarSerialEscaneado(inputQrSerial)}
+            className="px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+          >
+            {buscandoQr ? "Verificando..." : "Cargar Serial"}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {sesionMovil ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setModalVincularMovil(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                Móvil vinculado ({sesionMovil.codigo})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSesionMovil(null)}
+                className="p-2 rounded-xl border border-neutral-200 text-neutral-500 hover:bg-neutral-100 cursor-pointer"
+                title="Desvincular móvil"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={creandoSesionMovil}
+              onClick={() => void abrirVinculacionMovil()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E85A28]/40 bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              <QrCode className="w-4 h-4" />
+              {creandoSesionMovil ? "Generando QR..." : "Vincular Móvil (Escáner QR)"}
+            </button>
+          )}
+        </div>
+      </div>
 
       <form
         onSubmit={registrarVenta}
@@ -3131,6 +3371,139 @@ export default function PaginaNuevaVentaPOS() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal superpuesto: Equipo NO está listo para venta */}
+      {alertaEquipoNoListo && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border-2 border-red-400 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                  <AlertCircle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-red-700">
+                    Equipo NO listo para venta
+                  </h3>
+                  <p className="text-xs font-semibold text-neutral-500">
+                    Bloqueado por control de estatus en inventario
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAlertaEquipoNoListo(null)}
+                className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#F6F6F6] border border-neutral-200 p-3.5 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-neutral-500 font-semibold">Serial:</span>
+                <span className="font-mono font-black text-[#191818] text-sm">
+                  {alertaEquipoNoListo.serial}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-neutral-500 font-semibold">Equipo:</span>
+                <span className="font-bold text-[#191818] text-right">
+                  {[alertaEquipoNoListo.marca, alertaEquipoNoListo.modelo]
+                    .filter(Boolean)
+                    .join(" ") || "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-neutral-500 font-semibold">Estatus actual:</span>
+                <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 font-black uppercase text-[11px]">
+                  {alertaEquipoNoListo.estado}
+                </span>
+              </div>
+              {alertaEquipoNoListo.ubicacion && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-500 font-semibold">Ubicación:</span>
+                  <span className="font-semibold text-neutral-700">
+                    {alertaEquipoNoListo.ubicacion}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 text-xs text-amber-950 leading-relaxed font-medium">
+              <p className="font-black text-amber-900 mb-1 flex items-center gap-1.5">
+                <Wrench className="w-4 h-4 text-amber-700" />
+                Acción requerida: Informar al Técnico
+              </p>
+              <p>{alertaEquipoNoListo.motivo_bloqueo}</p>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setAlertaEquipoNoListo(null)}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-black cursor-pointer"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de vinculación: Escáner QR desde Móvil -> Windows */}
+      {modalVincularMovil && sesionMovil && (
+        <div className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-neutral-200 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-[#191818] flex items-center gap-2">
+                  <Smartphone className="w-5 h-5 text-[#E85A28]" />
+                  Vincular Móvil como Escáner QR
+                </h3>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  Escanea etiquetas desde tu teléfono y cárgalas en vivo aquí en Windows.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalVincularMovil(false)}
+                className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-[#F6F6F6] border border-neutral-200 space-y-2">
+              <div
+                className="bg-white p-3 rounded-xl border border-neutral-200 shadow-xs"
+                dangerouslySetInnerHTML={{ __html: sesionMovil.qr_svg }}
+              />
+              <span className="font-mono text-xs font-black text-[#191818] tracking-wider">
+                SESIÓN: {sesionMovil.codigo}
+              </span>
+            </div>
+
+            <ol className="text-xs text-neutral-600 space-y-1.5 list-decimal list-inside">
+              <li>Abre la cámara de tu teléfono y escanea este código QR.</li>
+              <li>Tu teléfono quedará vinculado a esta ventana de Ventas en Windows.</li>
+              <li>
+                Escanea el QR de cualquier equipo: si está <strong>LISTO</strong> se agrega al carrito; si no, verás el aviso para informar al técnico.
+              </li>
+            </ol>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setModalVincularMovil(false)}
+                className="px-4 py-2 rounded-xl bg-[#191818] text-white text-xs font-bold cursor-pointer"
+              >
+                Mantener escuchando en segundo plano
+              </button>
+            </div>
           </div>
         </div>
       )}

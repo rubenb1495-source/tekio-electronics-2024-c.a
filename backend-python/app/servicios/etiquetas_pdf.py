@@ -6,9 +6,11 @@ Formatos soportados:
 from __future__ import annotations
 
 from io import BytesIO
+import os
 from typing import Any, Literal
+from urllib.parse import quote
 
-from reportlab.graphics import renderPDF
+from reportlab.graphics import renderPDF, renderSVG
 from reportlab.graphics.barcode import code128, qr
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
@@ -107,9 +109,18 @@ def _dibujar_etiqueta(
     qr_x = x + w - pad - qr_size
     qr_y = y + pad + 1.2 * mm
 
-    # QR del serial (esquina inferior derecha)
+    # QR inteligente del serial (URL directa para cámara de móvil -> PC Windows / POS)
     try:
-        qr_widget = qr.QrCodeWidget(serial or "SIN-SERIAL")
+        frontend_url = (
+            os.getenv("FRONTEND_URL")
+            or "https://tekio-admin-two.vercel.app"
+        ).rstrip("/")
+        qr_payload = (
+            f"{frontend_url}/escaner?serial={quote(serial)}"
+            if serial
+            else "SIN-SERIAL"
+        )
+        qr_widget = qr.QrCodeWidget(qr_payload)
         bounds = qr_widget.getBounds()
         bw = max(1.0, bounds[2] - bounds[0])
         bh = max(1.0, bounds[3] - bounds[1])
@@ -258,3 +269,18 @@ def generar_etiquetas_pdf(
         )
     c.save()
     return buf.getvalue()
+
+
+def generar_qr_svg(contenido: str, size_px: int = 220) -> str:
+    """Genera un SVG limpio de código QR (usado para vincular escáner móvil con Windows)."""
+    qr_widget = qr.QrCodeWidget(contenido or "TEKIO")
+    bounds = qr_widget.getBounds()
+    bw = max(1.0, bounds[2] - bounds[0])
+    bh = max(1.0, bounds[3] - bounds[1])
+    drawing = Drawing(
+        size_px,
+        size_px,
+        transform=[size_px / bw, 0, 0, size_px / bh, 0, 0],
+    )
+    drawing.add(qr_widget)
+    return renderSVG.drawToString(drawing)
