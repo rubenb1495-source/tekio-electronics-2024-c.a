@@ -372,18 +372,43 @@ export default function PaginaTraslados() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {ultimoTrasladoId && (
-              <button
-                type="button"
-                onClick={() =>
-                  void abrirPdfEnPestanaApi(
-                    `/api/logistica/traslados/${ultimoTrasladoId}/pdf`
-                  )
-                }
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#191818] text-white text-xs font-bold cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Nota de Despacho PDF
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void abrirPdfEnPestanaApi(
+                      `/api/logistica/traslados/${ultimoTrasladoId}/pdf`
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#191818] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Nota de Despacho PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void abrirPdfEnPestanaApi(
+                      `/api/logistica/traslados/${ultimoTrasladoId}/etiquetas-pdf?formato=termica`
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Etiquetas 40×30
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void abrirPdfEnPestanaApi(
+                      `/api/logistica/traslados/${ultimoTrasladoId}/etiquetas-pdf?formato=carta`
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-[#191818] text-xs font-bold cursor-pointer"
+                >
+                  Etiquetas Carta
+                </button>
+              </>
             )}
             {ultimoTrasladoWa && (
               <button
@@ -507,6 +532,35 @@ export default function PaginaTraslados() {
                         <Printer className="w-3.5 h-3.5" />
                         Nota de Despacho PDF
                       </button>
+                      {t.detalles.some((d) => d.equipo_id !== null) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void abrirPdfEnPestanaApi(
+                                `/api/logistica/traslados/${t.id}/etiquetas-pdf?formato=termica`
+                              )
+                            }
+                            title="Imprimir en serie las etiquetas térmicas 40×30mm con serial y QR de cada equipo del traslado"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            Etiquetas 40×30
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void abrirPdfEnPestanaApi(
+                                `/api/logistica/traslados/${t.id}/etiquetas-pdf?formato=carta`
+                              )
+                            }
+                            title="Imprimir etiquetas de este traslado en hoja Carta (2×4)"
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-300 bg-[#F6F6F6] hover:bg-neutral-200 text-[#191818] text-xs font-bold cursor-pointer"
+                          >
+                            Carta
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => void copiarTrasladoWa(t)}

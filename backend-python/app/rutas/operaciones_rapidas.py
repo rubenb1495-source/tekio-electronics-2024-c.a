@@ -2308,6 +2308,70 @@ def obtener_etiquetas_pdf_lote_compra(
     )
 
 
+@enrutador.get("/logistica/traslados/{traslado_id}/etiquetas-pdf")
+def obtener_etiquetas_pdf_nota_traslado(
+    traslado_id: int,
+    formato: Literal["termica", "carta"] = Query(default="termica"),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera en serie el PDF de etiquetas (40x30mm térmica o Carta 2x4) de todos los equipos serializados de una nota de traslado."""
+    from app.modelos_logistica import Traslado, TrasladoDetalle
+    from app.servicios.etiquetas_pdf import generar_etiquetas_pdf
+
+    traslado = (
+        bd.query(Traslado)
+        .options(
+            joinedload(Traslado.detalles)
+            .joinedload(TrasladoDetalle.equipo)
+            .joinedload(Equipo.compra)
+        )
+        .filter(Traslado.id == traslado_id)
+        .first()
+    )
+    if traslado is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Nota de traslado no encontrada.",
+        )
+
+    vistos: set[int] = set()
+    equipos: list[Equipo] = []
+    for det in traslado.detalles or []:
+        if det.equipo is not None and det.equipo.id not in vistos:
+            vistos.add(det.equipo.id)
+            equipos.append(det.equipo)
+
+    if not equipos:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Esta nota de traslado no contiene equipos con serial para imprimir etiquetas (solo componentes o vacía).",
+        )
+
+    equipos.sort(key=lambda e: ((e.modelo or "").upper(), (e.serial or "").upper()))
+
+    ahora = _ahora_caracas_naive()
+    for eq in equipos:
+        if eq.etiqueta_impresa_en is not None:
+            eq.version_etiqueta = int(eq.version_etiqueta or 1) + 1
+        elif not eq.version_etiqueta:
+            eq.version_etiqueta = 1
+        eq.etiqueta_impresa_en = ahora
+    bd.commit()
+
+    datos_lote = [_datos_etiqueta_desde_equipo(eq) for eq in equipos]
+    pdf_bytes = generar_etiquetas_pdf(datos_lote, formato=formato)
+    nombre_archivo = f"etiquetas-{traslado.numero_traslado}-{formato}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{nombre_archivo}"',
+            "X-Etiquetas-Total": str(len(equipos)),
+        },
+    )
+
+
 # ==============================================================================
 # 12. ESCÁNER QR PARA VENTAS (VERIFICACIÓN DE ESTADO + PUENTE MÓVIL -> WINDOWS)
 # ==============================================================================

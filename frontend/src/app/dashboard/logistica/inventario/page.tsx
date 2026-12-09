@@ -38,6 +38,7 @@ import type {
   KardexRespuesta,
   SaldoComponente,
   TipoAjuste,
+  TrasladoResumen,
   TrazabilidadEquipo,
 } from "@/tipos/logistica";
 
@@ -84,6 +85,7 @@ export default function PaginaInventario() {
   const [kardex, setKardex] = useState<KardexRespuesta | null>(null);
   const [ajustes, setAjustes] = useState<AjusteResumen[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
+  const [trasladosLista, setTrasladosLista] = useState<TrasladoResumen[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
@@ -92,9 +94,12 @@ export default function PaginaInventario() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroSucursal, setFiltroSucursal] = useState("");
   const [filtroEstado, setFiltroEstado] = useState("");
-  const [modoImpresionSerie, setModoImpresionSerie] = useState<"MODELO" | "LOTE" | "SELECCION">("MODELO");
+  const [modoImpresionSerie, setModoImpresionSerie] = useState<
+    "MODELO" | "LOTE" | "TRASLADO" | "SELECCION"
+  >("MODELO");
   const [modeloSerieSel, setModeloSerieSel] = useState("");
   const [loteSerieSel, setLoteSerieSel] = useState("");
+  const [trasladoSerieSel, setTrasladoSerieSel] = useState("");
   const [imprimiendoSerie, setImprimiendoSerie] = useState(false);
 
   // Trazabilidad
@@ -243,18 +248,22 @@ export default function PaginaInventario() {
       if (filtroEstado) params.set("estado", filtroEstado);
       const qs = params.toString() ? `?${params.toString()}` : "";
 
-      const [respEq, respKar, respAju, respSuc] = await Promise.all([
+      const [respEq, respKar, respAju, respSuc, respTras] = await Promise.all([
         solicitarApi<EquipoInventario[]>(
           `/api/logistica/inventario/equipos${qs}`
         ),
         solicitarApi<KardexRespuesta>("/api/logistica/inventario/kardex"),
         solicitarApi<AjusteResumen[]>("/api/logistica/ajustes"),
         solicitarApi<Sucursal[]>("/api/sucursales"),
+        solicitarApi<TrasladoResumen[]>("/api/logistica/traslados").catch(
+          () => [] as TrasladoResumen[]
+        ),
       ]);
       setEquipos(respEq);
       setKardex(respKar);
       setAjustes(respAju);
       setSucursales(respSuc);
+      setTrasladosLista(respTras);
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -332,8 +341,43 @@ export default function PaginaInventario() {
     return Array.from(mapa.entries()).sort((a, b) => b[0] - a[0]);
   }, [equipos]);
 
+  const trasladosConEquiposSerie = useMemo(() => {
+    return trasladosLista
+      .map((t) => {
+        const cantEquipos = (t.detalles || []).filter(
+          (d) => d.equipo_id !== null
+        ).length;
+        return { traslado: t, cantEquipos };
+      })
+      .filter((x) => x.cantEquipos > 0);
+  }, [trasladosLista]);
+
   const imprimirEtiquetasEnSerie = async (formato: "termica" | "carta") => {
     setError(null);
+    if (modoImpresionSerie === "TRASLADO") {
+      if (!trasladoSerieSel) {
+        setError("Selecciona una nota de traslado para imprimir sus etiquetas en serie.");
+        return;
+      }
+      setImprimiendoSerie(true);
+      try {
+        await abrirPdfEnPestanaApi(
+          `/api/logistica/traslados/${trasladoSerieSel}/etiquetas-pdf?formato=${formato}`
+        );
+        await cargarTodo();
+      } catch (err) {
+        setError(
+          extraerMensajeError(
+            err,
+            "No se pudo generar el PDF de etiquetas de la nota de traslado."
+          )
+        );
+      } finally {
+        setImprimiendoSerie(false);
+      }
+      return;
+    }
+
     const params = new URLSearchParams({ formato });
     if (modoImpresionSerie === "SELECCION") {
       if (seleccionadosIds.length === 0) {
@@ -730,6 +774,7 @@ export default function PaginaInventario() {
                   [
                     { id: "MODELO", label: "Por Modelo" },
                     { id: "LOTE", label: "Por Lote / Compra" },
+                    { id: "TRASLADO", label: "Por Traslado" },
                     {
                       id: "SELECCION",
                       label: `Seleccionados (${seleccionadosIds.length})`,
@@ -778,6 +823,21 @@ export default function PaginaInventario() {
                   {lotesDisponiblesSerie.map(([cid, info]) => (
                     <option key={cid} value={String(cid)}>
                       {info.numero} ({info.cantidad} equipo{info.cantidad === 1 ? "" : "s"})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {modoImpresionSerie === "TRASLADO" && (
+                <select
+                  value={trasladoSerieSel}
+                  onChange={(e) => setTrasladoSerieSel(e.target.value)}
+                  className="flex-1 min-w-[240px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#191818]"
+                >
+                  <option value="">Selecciona una nota de traslado...</option>
+                  {trasladosConEquiposSerie.map(({ traslado: t, cantEquipos }) => (
+                    <option key={t.id} value={String(t.id)}>
+                      {t.numero_traslado} · {t.origen || "—"} → {t.destino || "—"} ({cantEquipos} equipo{cantEquipos === 1 ? "" : "s"}) [{t.estado}]
                     </option>
                   ))}
                 </select>
