@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   Boxes,
   QrCode,
   RefreshCw,
@@ -15,7 +17,7 @@ import {
   EVENTO_ABRIR_MODAL_ESCANER,
   emitirEscaneoMovil,
 } from "@/lib/escanerBus";
-import { solicitarApi } from "@/servicios/api";
+import { ErrorApi, solicitarApi } from "@/servicios/api";
 
 const CLAVE_ESCANER_ACTIVO = "tekio_escaner_pc_activo";
 
@@ -33,13 +35,20 @@ export default function EscanerGlobalTopbar() {
   const [activo, setActivo] = useState<boolean>(false);
   const [modalAbierto, setModalAbierto] = useState(false);
   const [cargando, setCargando] = useState(false);
+  const [errorModal, setErrorModal] = useState<string | null>(null);
+  const [montado, setMontado] = useState(false);
   const [serialPendienteToast, setSerialPendienteToast] = useState<string | null>(
     null
   );
   const ultimoEventoRef = useRef<number>(0);
 
+  useEffect(() => {
+    setMontado(true);
+  }, []);
+
   const cargarSesion = useCallback(async (regenerar = false) => {
     setCargando(true);
+    setErrorModal(null);
     try {
       const ruta = regenerar
         ? "/api/ventas/escaner-sesion?regenerar=true"
@@ -53,8 +62,12 @@ export default function EscanerGlobalTopbar() {
       if (typeof window !== "undefined") {
         window.localStorage.setItem(CLAVE_ESCANER_ACTIVO, "1");
       }
-    } catch {
-      // Silencioso si el rol no tiene acceso
+    } catch (err) {
+      setErrorModal(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo obtener la sesión del escáner. Intenta nuevamente."
+      );
     } finally {
       setCargando(false);
     }
@@ -144,154 +157,185 @@ export default function EscanerGlobalTopbar() {
         </span>
       </button>
 
-      {/* Toast flotante cuando se escanea desde una pantalla sin receptor directo */}
-      {serialPendienteToast && (
-        <div className="fixed bottom-5 right-5 z-[75] max-w-sm w-full bg-white rounded-2xl border-2 border-[#E85A28] shadow-2xl p-4 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ScanBarcode className="w-5 h-5 text-[#E85A28] shrink-0" />
-              <div>
-                <p className="text-[11px] font-bold uppercase text-neutral-500">
-                  Serial recibido desde móvil
-                </p>
-                <p className="font-mono text-sm font-black text-[#191818]">
-                  {serialPendienteToast}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSerialPendienteToast(null)}
-              className="p-1 rounded-lg text-neutral-400 hover:bg-neutral-100 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                const sn = serialPendienteToast;
-                setSerialPendienteToast(null);
-                router.push(`/dashboard/ventas/nueva?serial=${encodeURIComponent(sn)}`);
-              }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#E85A28] text-white text-xs font-bold cursor-pointer"
-            >
-              <ShoppingCart className="w-3.5 h-3.5" />
-              Cargar en Ventas
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const sn = serialPendienteToast;
-                setSerialPendienteToast(null);
-                router.push(`/dashboard/logistica/inventario?serial=${encodeURIComponent(sn)}`);
-              }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-neutral-300 bg-[#F6F6F6] text-[#191818] text-xs font-bold cursor-pointer"
-            >
-              <Boxes className="w-3.5 h-3.5" />
-              Inventario
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const sn = serialPendienteToast;
-                setSerialPendienteToast(null);
-                router.push(`/dashboard/logistica/trazabilidad?serial=${encodeURIComponent(sn)}`);
-              }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-[#191818] text-xs font-bold cursor-pointer"
-            >
-              Trazabilidad
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Modal global del Escáner QR permanente */}
-      {modalAbierto && (
-        <div className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-neutral-200 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-base font-black text-[#191818] flex items-center gap-2">
-                  <Smartphone className="w-5 h-5 text-[#E85A28]" />
-                  Escáner QR Permanente (Móvil → Windows)
-                </h3>
-                <p className="text-xs text-neutral-500 mt-0.5">
-                  Vincula tu teléfono <strong>una sola vez</strong> y úsalo en Ventas, Recepción, Inventario, Preparaciones y Trazabilidad.
-                </p>
+      {/* Toast flotante en portal (fuera del header con backdrop-blur) */}
+      {montado &&
+        serialPendienteToast &&
+        createPortal(
+          <div className="fixed bottom-5 right-5 z-[9998] max-w-sm w-[calc(100vw-2rem)] bg-white rounded-2xl border-2 border-[#E85A28] shadow-2xl p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ScanBarcode className="w-5 h-5 text-[#E85A28] shrink-0" />
+                <div>
+                  <p className="text-[11px] font-bold uppercase text-neutral-500">
+                    Serial recibido desde móvil
+                  </p>
+                  <p className="font-mono text-sm font-black text-[#191818]">
+                    {serialPendienteToast}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setModalAbierto(false)}
-                className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 cursor-pointer"
+                onClick={() => setSerialPendienteToast(null)}
+                className="p-1 rounded-lg text-neutral-400 hover:bg-neutral-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            {cargando || !sesion ? (
-              <div className="h-52 rounded-2xl bg-neutral-100 animate-pulse" />
-            ) : (
-              <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-[#F6F6F6] border border-neutral-200 space-y-2">
-                <div
-                  className="bg-white p-3 rounded-xl border border-neutral-200 shadow-xs"
-                  dangerouslySetInnerHTML={{ __html: sesion.qr_svg }}
-                />
-                <span className="font-mono text-xs font-black text-[#191818] tracking-wider">
-                  TU CÓDIGO PERMANENTE: {sesion.codigo}
-                </span>
-              </div>
-            )}
-
-            <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3 text-xs text-emerald-950 space-y-1">
-              <p className="font-bold">Cómo dejarlo instalado en tu móvil:</p>
-              <ol className="list-decimal list-inside space-y-0.5 text-[11px]">
-                <li>Escanea este QR con la cámara de tu teléfono.</li>
-                <li>
-                  En el navegador del teléfono toca <strong>&quot;Agregar a pantalla de inicio&quot;</strong> para tener el ícono siempre a mano.
-                </li>
-                <li>
-                  Tu PC recordará esta vinculación automáticamente cada vez que abras Tekio.
-                </li>
-              </ol>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={toggleActivo}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${
-                    activo
-                      ? "bg-emerald-100 border-emerald-300 text-emerald-800"
-                      : "bg-neutral-100 border-neutral-300 text-neutral-600"
-                  }`}
-                >
-                  {activo ? "Escucha activa en esta PC" : "Escucha pausada"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void cargarSesion(true)}
-                  disabled={cargando}
-                  title="Generar un código nuevo para desvincular teléfonos anteriores"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-600 hover:bg-neutral-100 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Regenerar
-                </button>
-              </div>
+            <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() => setModalAbierto(false)}
-                className="px-4 py-2 rounded-xl bg-[#191818] text-white text-xs font-bold cursor-pointer"
+                onClick={() => {
+                  const sn = serialPendienteToast;
+                  setSerialPendienteToast(null);
+                  router.push(`/dashboard/ventas/nueva?serial=${encodeURIComponent(sn)}`);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#E85A28] text-white text-xs font-bold cursor-pointer"
               >
-                Listo
+                <ShoppingCart className="w-3.5 h-3.5" />
+                Cargar en Ventas
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const sn = serialPendienteToast;
+                  setSerialPendienteToast(null);
+                  router.push(`/dashboard/logistica/inventario?serial=${encodeURIComponent(sn)}`);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-neutral-300 bg-[#F6F6F6] text-[#191818] text-xs font-bold cursor-pointer"
+              >
+                <Boxes className="w-3.5 h-3.5" />
+                Inventario
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const sn = serialPendienteToast;
+                  setSerialPendienteToast(null);
+                  router.push(`/dashboard/logistica/trazabilidad?serial=${encodeURIComponent(sn)}`);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-[#191818] text-xs font-bold cursor-pointer"
+              >
+                Trazabilidad
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
+
+      {/* Modal global del Escáner QR permanente en portal centrado sobre toda la pantalla */}
+      {montado &&
+        modalAbierto &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setModalAbierto(false);
+            }}
+          >
+            <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-neutral-200 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-black text-[#191818] flex items-center gap-2">
+                    <Smartphone className="w-5 h-5 text-[#E85A28]" />
+                    Escáner QR Permanente (Móvil → Windows)
+                  </h3>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Vincula tu teléfono <strong>una sola vez</strong> y úsalo en Ventas, Recepción, Inventario, Preparaciones y Trazabilidad.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalAbierto(false)}
+                  className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {errorModal && (
+                <div className="flex items-center gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{errorModal}</span>
+                </div>
+              )}
+
+              {cargando ? (
+                <div className="h-52 rounded-2xl bg-neutral-100 animate-pulse" />
+              ) : sesion ? (
+                <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-[#F6F6F6] border border-neutral-200 space-y-2">
+                  <div
+                    className="bg-white p-3 rounded-xl border border-neutral-200 shadow-xs [&>svg]:w-48 [&>svg]:h-48 [&>svg]:block"
+                    dangerouslySetInnerHTML={{ __html: sesion.qr_svg }}
+                  />
+                  <span className="font-mono text-xs font-black text-[#191818] tracking-wider">
+                    TU CÓDIGO PERMANENTE: {sesion.codigo}
+                  </span>
+                </div>
+              ) : (
+                <div className="p-6 text-center rounded-2xl bg-[#F6F6F6] border border-neutral-200 space-y-2">
+                  <p className="text-xs text-neutral-600">
+                    No se pudo cargar el código QR.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void cargarSesion(false)}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#E85A28] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Reintentar
+                  </button>
+                </div>
+              )}
+
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3 text-xs text-emerald-950 space-y-1">
+                <p className="font-bold">Cómo dejarlo instalado en tu móvil:</p>
+                <ol className="list-decimal list-inside space-y-0.5 text-[11px]">
+                  <li>Escanea este QR con la cámara de tu teléfono.</li>
+                  <li>
+                    En el navegador del teléfono toca <strong>&quot;Agregar a pantalla de inicio&quot;</strong> para tener el ícono siempre a mano.
+                  </li>
+                  <li>
+                    Tu PC recordará esta vinculación automáticamente cada vez que abras Tekio.
+                  </li>
+                </ol>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleActivo}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${
+                      activo
+                        ? "bg-emerald-100 border-emerald-300 text-emerald-800"
+                        : "bg-neutral-100 border-neutral-300 text-neutral-600"
+                    }`}
+                  >
+                    {activo ? "Escucha activa en esta PC" : "Escucha pausada"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void cargarSesion(true)}
+                    disabled={cargando}
+                    title="Generar un código nuevo para desvincular teléfonos anteriores"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Regenerar
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalAbierto(false)}
+                  className="px-4 py-2 rounded-xl bg-[#191818] text-white text-xs font-bold cursor-pointer"
+                >
+                  Listo
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 }
