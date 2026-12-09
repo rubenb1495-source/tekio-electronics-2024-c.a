@@ -17,6 +17,8 @@ import {
   EVENTO_ABRIR_MODAL_ESCANER,
   emitirEscaneoMovil,
 } from "@/lib/escanerBus";
+import { usarSesion } from "@/contexto/SesionContexto";
+import { tienePermisoModulo } from "@/lib/permisos";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 
 const CLAVE_ESCANER_ACTIVO = "tekio_escaner_pc_activo";
@@ -31,6 +33,17 @@ interface SesionEscanerPermanente {
 
 export default function EscanerGlobalTopbar() {
   const router = useRouter();
+  const { usuario } = usarSesion();
+  const puedeVentas = tienePermisoModulo(
+    usuario?.permisos_efectivos,
+    "ventas_pos",
+    usuario?.rol !== "TECNICO" && usuario?.rol !== "LOGISTICA"
+  );
+  const puedeTaller = tienePermisoModulo(
+    usuario?.permisos_efectivos,
+    "taller_preparaciones",
+    usuario?.rol === "TECNICO" || usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION"
+  );
   const [sesion, setSesion] = useState<SesionEscanerPermanente | null>(null);
   const [activo, setActivo] = useState<boolean>(false);
   const [modalAbierto, setModalAbierto] = useState(false);
@@ -190,18 +203,33 @@ export default function EscanerGlobalTopbar() {
               </button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const sn = serialPendienteToast;
-                  setSerialPendienteToast(null);
-                  router.push(`/dashboard/ventas/nueva?serial=${encodeURIComponent(sn)}`);
-                }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#E85A28] text-white text-xs font-bold cursor-pointer"
-              >
-                <ShoppingCart className="w-3.5 h-3.5" />
-                Cargar en Ventas
-              </button>
+              {puedeVentas && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sn = serialPendienteToast;
+                    setSerialPendienteToast(null);
+                    router.push(`/dashboard/ventas/nueva?serial=${encodeURIComponent(sn)}`);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#E85A28] text-white text-xs font-bold cursor-pointer"
+                >
+                  <ShoppingCart className="w-3.5 h-3.5" />
+                  Cargar en Ventas
+                </button>
+              )}
+              {puedeTaller && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sn = serialPendienteToast;
+                    setSerialPendienteToast(null);
+                    router.push(`/dashboard/taller/preparaciones?serial=${encodeURIComponent(sn)}`);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#191818] text-white text-xs font-bold cursor-pointer"
+                >
+                  Preparaciones
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

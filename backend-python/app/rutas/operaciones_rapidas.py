@@ -2359,7 +2359,7 @@ def _construir_respuesta_serial_pos(bd: Session, serial_raw: str) -> dict[str, A
 @enrutador.get("/ventas/buscar-serial/{serial_o_qr:path}")
 def buscar_serial_para_venta_pos(
     serial_o_qr: str,
-    _usuario: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    _usuario: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Verifica el estado de un serial escaneado (pistola o QR) antes de cargarlo al carrito del POS."""
@@ -2414,7 +2414,7 @@ def _obtener_o_crear_sesion_escaner(
 
 @enrutador.get("/ventas/escaner-sesion/mi-sesion")
 def obtener_mi_sesion_escaner_permanente(
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Devuelve la sesión permanente de escáner móvil->Windows del usuario actual (la crea si no existe)."""
@@ -2424,7 +2424,7 @@ def obtener_mi_sesion_escaner_permanente(
 @enrutador.post("/ventas/escaner-sesion", status_code=status.HTTP_201_CREATED)
 def crear_sesion_escaner_movil(
     regenerar: bool = Query(default=False),
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Devuelve la sesión permanente del usuario o genera una nueva si regenerar=true."""
@@ -2468,7 +2468,7 @@ def enviar_serial_desde_movil(
 @enrutador.get("/ventas/escaner-sesion/{codigo}/estado")
 def consultar_estado_sesion_escaner(
     codigo: str,
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Consulta liviana usada por la PC Windows para recibir escaneos del móvil en tiempo real."""

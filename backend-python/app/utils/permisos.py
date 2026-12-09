@@ -434,11 +434,42 @@ RUTAS_API_LECTURA_COMPARTIDA: tuple[str, ...] = (
     "/api/tasas/hoy",
     "/api/alertas",
     "/api/logistica/verificadores",
+    "/api/ventas/escaner-sesion",
+    "/api/ventas/buscar-serial",
 )
 
 # Cada prefijo apunta a una clave de permiso o a una tupla de claves alternativas
 # (basta con tener cualquiera de ellas). Prefijos más específicos van primero.
 RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
+    # Escáner QR multi-módulo (disponible para todos los módulos operativos donde el usuario tenga acceso)
+    (
+        "/api/ventas/escaner-sesion",
+        (
+            "ventas_pos",
+            "recepcion_serial",
+            "inventario_equipos",
+            "trazabilidad_serial",
+            "taller_preparaciones",
+            "taller_recepcion",
+            "taller_servicio",
+            "compras_logistica",
+            "auditoria_inventario",
+        ),
+    ),
+    (
+        "/api/ventas/buscar-serial",
+        (
+            "ventas_pos",
+            "recepcion_serial",
+            "inventario_equipos",
+            "trazabilidad_serial",
+            "taller_preparaciones",
+            "taller_recepcion",
+            "taller_servicio",
+            "compras_logistica",
+            "auditoria_inventario",
+        ),
+    ),
     # Operaciones y Comercial (prefijos más específicos primero)
     ("/api/ventas/devoluciones", "garantias"),
     ("/api/devoluciones-garantias", "garantias"),
