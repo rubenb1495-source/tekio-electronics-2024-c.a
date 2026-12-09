@@ -3112,3 +3112,549 @@ def actualizar_precio_masivo_equipos(
         "modelo": modelo_ref,
         "seriales": seriales_act[:20],
     }
+
+
+# ==============================================================================
+# 15. REPORTE DIARIO DE EQUIPOS RECIBIDOS Y PREPARADOS (JSON / EXCEL / PDF)
+# ==============================================================================
+
+ROLES_REPORTE_DIARIO_EQUIPOS = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.LIDER,
+    RolUsuario.LIDER_VENTAS,
+    RolUsuario.ENCARGADO,
+    RolUsuario.LOGISTICA,
+    RolUsuario.TECNICO,
+)
+
+
+def _specs_resumen_equipo(eq: Equipo) -> str:
+    partes = [
+        p
+        for p in [
+            (getattr(eq, "procesador", None) or "").strip(),
+            (getattr(eq, "ram_detectada", None) or "").strip(),
+            (getattr(eq, "disco_detectado", None) or "").strip(),
+        ]
+        if p
+    ]
+    if partes:
+        return " / ".join(partes)
+    return (eq.configuracion or "").strip() or "Por verificar"
+
+
+def _construir_reporte_diario_equipos(
+    bd: Session,
+    fecha_obj: date,
+    sucursal_id: int | None,
+    usuario_actual: Usuario,
+) -> dict[str, Any]:
+    from app.modelos_taller import Preparacion
+
+    ver_costos = puede_ver_costos(usuario_actual.rol)
+    sucursal_nombre = "Todas las sucursales"
+    if sucursal_id:
+        suc = bd.query(Sucursal).filter(Sucursal.id == sucursal_id).first()
+        if suc:
+            sucursal_nombre = suc.nombre
+
+    # 1. Equipos recibidos en la fecha
+    q_rec = (
+        bd.query(Equipo)
+        .options(
+            joinedload(Equipo.ubicacion),
+            joinedload(Equipo.compra),
+            joinedload(Equipo.recibido_por),
+        )
+        .filter(Equipo.fecha_recepcion == fecha_obj)
+    )
+    if sucursal_id:
+        q_rec = q_rec.filter(Equipo.ubicacion_id == sucursal_id)
+    equipos_recibidos = q_rec.order_by(Equipo.modelo.asc(), Equipo.serial.asc()).all()
+
+    recibidos_lista: list[dict[str, Any]] = []
+    rec_por_modelo: dict[str, int] = {}
+    for eq in equipos_recibidos:
+        mod = (eq.modelo or "Sin modelo").strip()
+        rec_por_modelo[mod] = rec_por_modelo.get(mod, 0) + 1
+        item_r: dict[str, Any] = {
+            "id": eq.id,
+            "serial": eq.serial,
+            "marca": (getattr(eq, "marca", None) or "").strip(),
+            "modelo": mod,
+            "especificaciones": _specs_resumen_equipo(eq),
+            "estado": eq.estado,
+            "sucursal": eq.ubicacion.nombre if eq.ubicacion else "—",
+            "compra": eq.compra.numero_compra if eq.compra else "Ingreso directo",
+            "recibido_por": eq.recibido_por.nombre_completo if eq.recibido_por else "—",
+            "verificado": bool(getattr(eq, "especificaciones_verificadas", False)),
+            "precio_promo_usd": float(eq.precio_promo_usd or 0),
+        }
+        if ver_costos:
+            item_r["costo_total_usd"] = round(
+                float(
+                    (eq.costo_compra_usd or 0)
+                    + (eq.costo_flete_usd or 0)
+                    + (eq.costo_taller_usd or 0)
+                ),
+                2,
+            )
+        recibidos_lista.append(item_r)
+
+    # 2. Equipos preparados en la fecha (tabla preparaciones)
+    q_prep = (
+        bd.query(Preparacion)
+        .options(
+            joinedload(Preparacion.equipo).joinedload(Equipo.ubicacion),
+            joinedload(Preparacion.tecnico),
+        )
+        .filter(Preparacion.fecha == fecha_obj)
+        .order_by(Preparacion.creado_en.asc())
+    )
+    preps_db = q_prep.all()
+
+    preparados_lista: list[dict[str, Any]] = []
+    prep_por_resultado = {"LISTO": 0, "HOSPITAL": 0, "CEMENTERIO": 0}
+    prep_por_modelo: dict[str, int] = {}
+    por_tecnico_map: dict[str, dict[str, Any]] = {}
+
+    for pr in preps_db:
+        eq = pr.equipo
+        if eq is None:
+            continue
+        if sucursal_id and eq.ubicacion_id != sucursal_id:
+            continue
+
+        mod = (eq.modelo or "Sin modelo").strip()
+        res_upper = (pr.resultado or "LISTO").strip().upper()
+        tec_nom = pr.tecnico.nombre_completo if pr.tecnico else "Sin técnico"
+
+        prep_por_modelo[mod] = prep_por_modelo.get(mod, 0) + 1
+        if res_upper in prep_por_resultado:
+            prep_por_resultado[res_upper] += 1
+
+        t_info = por_tecnico_map.setdefault(
+            tec_nom,
+            {"tecnico": tec_nom, "total": 0, "listos": 0, "hospital": 0, "cementerio": 0},
+        )
+        t_info["total"] += 1
+        if res_upper == "LISTO":
+            t_info["listos"] += 1
+        elif res_upper == "HOSPITAL":
+            t_info["hospital"] += 1
+        elif res_upper == "CEMENTERIO":
+            t_info["cementerio"] += 1
+
+        preparados_lista.append(
+            {
+                "preparacion_id": pr.id,
+                "equipo_id": eq.id,
+                "serial": eq.serial,
+                "marca": (getattr(eq, "marca", None) or "").strip(),
+                "modelo": mod,
+                "especificaciones": _specs_resumen_equipo(eq),
+                "tecnico": tec_nom,
+                "tipo": pr.tipo,
+                "resultado": res_upper,
+                "estado_actual": eq.estado,
+                "sucursal": eq.ubicacion.nombre if eq.ubicacion else "—",
+                "nota": (pr.nota or "").strip(),
+                "hora": pr.creado_en.strftime("%H:%M") if pr.creado_en else "",
+            }
+        )
+
+    recibidos_modelos = [
+        {"modelo": m, "cantidad": c}
+        for m, c in sorted(rec_por_modelo.items(), key=lambda x: (-x[1], x[0]))
+    ]
+    preparados_modelos = [
+        {"modelo": m, "cantidad": c}
+        for m, c in sorted(prep_por_modelo.items(), key=lambda x: (-x[1], x[0]))
+    ]
+    por_tecnico = sorted(
+        por_tecnico_map.values(), key=lambda x: (-x["total"], x["tecnico"])
+    )
+
+    # Texto formateado para WhatsApp
+    lineas_wa = [
+        f"*REPORTE DIARIO DE EQUIPOS · TEKIO ELECTRONICS*",
+        f"Fecha: *{fecha_obj.strftime('%d/%m/%Y')}* | Sede: *{sucursal_nombre}*",
+        "",
+        f"*RECIBIDOS DEL DÍA:* {len(recibidos_lista)} equipo(s)",
+    ]
+    if recibidos_modelos:
+        for rm in recibidos_modelos[:12]:
+            lineas_wa.append(f"  - {rm['modelo']}: {rm['cantidad']} ud(s).")
+    else:
+        lineas_wa.append("  - Sin ingresos registrados en esta fecha.")
+
+    lineas_wa.extend(
+        [
+            "",
+            f"*PREPARADOS DEL DÍA:* {len(preparados_lista)} equipo(s)",
+            f"  - Listos para venta: *{prep_por_resultado['LISTO']}*",
+            f"  - Hospital: *{prep_por_resultado['HOSPITAL']}* | Cementerio: *{prep_por_resultado['CEMENTERIO']}*",
+        ]
+    )
+    if por_tecnico:
+        lineas_wa.append("")
+        lineas_wa.append("*POR TÉCNICO:*")
+        for t in por_tecnico:
+            lineas_wa.append(
+                f"  - {t['tecnico']}: {t['total']} (Listos: {t['listos']}, Hosp: {t['hospital']})"
+            )
+
+    return {
+        "fecha": fecha_obj.isoformat(),
+        "sucursal_id": sucursal_id,
+        "sucursal_nombre": sucursal_nombre,
+        "total_recibidos": len(recibidos_lista),
+        "total_preparados": len(preparados_lista),
+        "preparados_por_resultado": prep_por_resultado,
+        "por_tecnico": por_tecnico,
+        "recibidos_por_modelo": recibidos_modelos,
+        "preparados_por_modelo": preparados_modelos,
+        "recibidos": recibidos_lista,
+        "preparados": preparados_lista,
+        "texto_whatsapp": "\n".join(lineas_wa),
+    }
+
+
+@enrutador.get("/inventario/equipos/reporte-diario")
+def obtener_reporte_diario_equipos(
+    fecha: date | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_REPORTE_DIARIO_EQUIPOS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve el reporte diario consolidado de equipos recibidos y preparados en la fecha indicada."""
+    fecha_obj = fecha or obtener_fecha_hoy()
+    return _construir_reporte_diario_equipos(bd, fecha_obj, sucursal_id, usuario_actual)
+
+
+@enrutador.get("/inventario/equipos/reporte-diario/excel")
+def exportar_reporte_diario_equipos_excel(
+    fecha: date | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_REPORTE_DIARIO_EQUIPOS)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Exporta a Excel (.xlsx) el reporte diario de equipos recibidos y preparados."""
+    fecha_obj = fecha or obtener_fecha_hoy()
+    rep = _construir_reporte_diario_equipos(bd, fecha_obj, sucursal_id, usuario_actual)
+    ver_costos = puede_ver_costos(usuario_actual.rol)
+
+    wb = Workbook()
+    ws_res = wb.active
+    ws_res.title = "Resumen"
+    _estilo_encabezado_xlsx(ws_res, ["Indicador", "Valor"])
+    ws_res.append(["Fecha", fecha_obj.strftime("%d/%m/%Y")])
+    ws_res.append(["Sucursal", rep["sucursal_nombre"]])
+    ws_res.append(["Total Equipos Recibidos", rep["total_recibidos"]])
+    ws_res.append(["Total Equipos Preparados", rep["total_preparados"]])
+    ws_res.append(["Preparados -> LISTO", rep["preparados_por_resultado"]["LISTO"]])
+    ws_res.append(["Preparados -> HOSPITAL", rep["preparados_por_resultado"]["HOSPITAL"]])
+    ws_res.append(["Preparados -> CEMENTERIO", rep["preparados_por_resultado"]["CEMENTERIO"]])
+    ws_res.append([])
+    ws_res.append(["Técnico", "Total", "Listos", "Hospital", "Cementerio"])
+    for t in rep["por_tecnico"]:
+        ws_res.append([t["tecnico"], t["total"], t["listos"], t["hospital"], t["cementerio"]])
+    _autoajustar_xlsx(ws_res)
+
+    ws_rec = wb.create_sheet("Recibidos del Día")
+    headers_rec = [
+        "Serial",
+        "Marca",
+        "Modelo",
+        "Especificaciones",
+        "Compra / Lote",
+        "Sucursal",
+        "Estado Actual",
+        "Verificado",
+        "Recibido Por",
+        "Precio Promo USD",
+    ]
+    if ver_costos:
+        headers_rec.append("Costo Total USD")
+    _estilo_encabezado_xlsx(ws_rec, headers_rec)
+    for r in rep["recibidos"]:
+        fila = [
+            r["serial"],
+            r["marca"],
+            r["modelo"],
+            r["especificaciones"],
+            r["compra"],
+            r["sucursal"],
+            r["estado"],
+            "SÍ" if r["verificado"] else "POR VERIFICAR",
+            r["recibido_por"],
+            r["precio_promo_usd"],
+        ]
+        if ver_costos:
+            fila.append(r.get("costo_total_usd", 0))
+        ws_rec.append(fila)
+    _autoajustar_xlsx(ws_rec)
+
+    ws_prep = wb.create_sheet("Preparados del Día")
+    _estilo_encabezado_xlsx(
+        ws_prep,
+        [
+            "Serial",
+            "Marca",
+            "Modelo",
+            "Especificaciones",
+            "Técnico",
+            "Tipo",
+            "Resultado",
+            "Sucursal",
+            "Hora",
+            "Nota",
+        ],
+    )
+    for p in rep["preparados"]:
+        ws_prep.append(
+            [
+                p["serial"],
+                p["marca"],
+                p["modelo"],
+                p["especificaciones"],
+                p["tecnico"],
+                p["tipo"],
+                p["resultado"],
+                p["sucursal"],
+                p["hora"],
+                p["nota"],
+            ]
+        )
+    _autoajustar_xlsx(ws_prep)
+
+    buf = BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="reporte_equipos_{fecha_obj.isoformat()}.xlsx"'
+        },
+    )
+
+
+@enrutador.get("/inventario/equipos/reporte-diario/pdf")
+def exportar_reporte_diario_equipos_pdf(
+    fecha: date | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_REPORTE_DIARIO_EQUIPOS)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera el PDF imprimible del reporte diario de equipos recibidos y preparados."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    fecha_obj = fecha or obtener_fecha_hoy()
+    rep = _construir_reporte_diario_equipos(bd, fecha_obj, sucursal_id, usuario_actual)
+
+    buf = BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=letter,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=14 * mm,
+        bottomMargin=14 * mm,
+    )
+    styles = getSampleStyleSheet()
+    naranja = colors.HexColor("#E85A28")
+    carbon = colors.HexColor("#191818")
+    gris_suave = colors.HexColor("#F6F6F6")
+
+    estilo_titulo = ParagraphStyle(
+        "TekioTitulo",
+        parent=styles["Heading1"],
+        fontSize=15,
+        textColor=carbon,
+        spaceAfter=2,
+    )
+    estilo_sub = ParagraphStyle(
+        "TekioSub",
+        parent=styles["Normal"],
+        fontSize=9,
+        textColor=colors.HexColor("#525252"),
+        spaceAfter=10,
+    )
+    estilo_sec = ParagraphStyle(
+        "TekioSec",
+        parent=styles["Heading2"],
+        fontSize=11,
+        textColor=naranja,
+        spaceBefore=10,
+        spaceAfter=4,
+    )
+    estilo_celda = ParagraphStyle(
+        "TekioCelda",
+        parent=styles["Normal"],
+        fontSize=7.5,
+        leading=9.5,
+        textColor=carbon,
+    )
+
+    elementos: list[Any] = [
+        Paragraph("TEKIO ELECTRONICS · Reporte Diario de Equipos", estilo_titulo),
+        Paragraph(
+            f"Fecha: <b>{fecha_obj.strftime('%d/%m/%Y')}</b> &nbsp;|&nbsp; Sucursal: <b>{rep['sucursal_nombre']}</b> &nbsp;|&nbsp; Generado por: {usuario_actual.nombre_completo}",
+            estilo_sub,
+        ),
+    ]
+
+    # Resumen KPI
+    kpi_data = [
+        ["Recibidos del Día", "Preparados del Día", "Listos para Venta", "Hospital", "Cementerio"],
+        [
+            str(rep["total_recibidos"]),
+            str(rep["total_preparados"]),
+            str(rep["preparados_por_resultado"]["LISTO"]),
+            str(rep["preparados_por_resultado"]["HOSPITAL"]),
+            str(rep["preparados_por_resultado"]["CEMENTERIO"]),
+        ],
+    ]
+    t_kpi = Table(kpi_data, colWidths=[37 * mm] * 5)
+    t_kpi.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), carbon),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, 0), 8),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("BACKGROUND", (0, 1), (-1, 1), gris_suave),
+                ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 1), (-1, 1), 13),
+                ("TEXTCOLOR", (2, 1), (2, 1), colors.HexColor("#047857")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#D4D4D4")),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    elementos.append(t_kpi)
+
+    # Resumen por técnico
+    if rep["por_tecnico"]:
+        elementos.append(Paragraph("Productividad por Técnico", estilo_sec))
+        t_rows = [["Técnico", "Total", "Listos", "Hospital", "Cementerio"]]
+        for t in rep["por_tecnico"]:
+            t_rows.append(
+                [t["tecnico"], str(t["total"]), str(t["listos"]), str(t["hospital"]), str(t["cementerio"])]
+            )
+        tbl_tec = Table(t_rows, colWidths=[85 * mm, 25 * mm, 25 * mm, 25 * mm, 25 * mm])
+        tbl_tec.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), naranja),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (1, 0), (-1, -1), "CENTER"),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E5E5")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, gris_suave]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+        elementos.append(tbl_tec)
+
+    # Tabla 1: Equipos Recibidos
+    elementos.append(
+        Paragraph(f"1. Equipos Recibidos en el Día ({rep['total_recibidos']})", estilo_sec)
+    )
+    if rep["recibidos"]:
+        r_rows = [["Serial", "Modelo", "Especificaciones", "Compra", "Sucursal", "Estado"]]
+        for r in rep["recibidos"]:
+            r_rows.append(
+                [
+                    Paragraph(f"<b>{r['serial']}</b>", estilo_celda),
+                    Paragraph(r["modelo"], estilo_celda),
+                    Paragraph(r["especificaciones"], estilo_celda),
+                    Paragraph(r["compra"], estilo_celda),
+                    Paragraph(r["sucursal"], estilo_celda),
+                    Paragraph(r["estado"], estilo_celda),
+                ]
+            )
+        tbl_rec = Table(
+            r_rows,
+            colWidths=[32 * mm, 38 * mm, 48 * mm, 24 * mm, 23 * mm, 20 * mm],
+            repeatRows=1,
+        )
+        tbl_rec.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), carbon),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, 0), 8),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E5E5")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, gris_suave]),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]
+            )
+        )
+        elementos.append(tbl_rec)
+    else:
+        elementos.append(Paragraph("Sin equipos recibidos registrados en esta fecha.", estilo_sub))
+
+    # Tabla 2: Equipos Preparados
+    elementos.append(Spacer(1, 4 * mm))
+    elementos.append(
+        Paragraph(f"2. Equipos Preparados en el Día ({rep['total_preparados']})", estilo_sec)
+    )
+    if rep["preparados"]:
+        p_rows = [["Serial", "Modelo", "Especificaciones", "Técnico", "Resultado", "Nota"]]
+        for p in rep["preparados"]:
+            p_rows.append(
+                [
+                    Paragraph(f"<b>{p['serial']}</b>", estilo_celda),
+                    Paragraph(p["modelo"], estilo_celda),
+                    Paragraph(p["especificaciones"], estilo_celda),
+                    Paragraph(p["tecnico"], estilo_celda),
+                    Paragraph(f"<b>{p['resultado']}</b>", estilo_celda),
+                    Paragraph(p["nota"] or "—", estilo_celda),
+                ]
+            )
+        tbl_prep = Table(
+            p_rows,
+            colWidths=[32 * mm, 36 * mm, 44 * mm, 28 * mm, 20 * mm, 25 * mm],
+            repeatRows=1,
+        )
+        tbl_prep.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), carbon),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, 0), 8),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E5E5")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, gris_suave]),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]
+            )
+        )
+        elementos.append(tbl_prep)
+    else:
+        elementos.append(Paragraph("Sin equipos preparados registrados en esta fecha.", estilo_sub))
+
+    doc.build(elementos)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="reporte_equipos_{fecha_obj.isoformat()}.pdf"'
+        },
+    )

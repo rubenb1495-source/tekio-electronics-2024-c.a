@@ -13,6 +13,7 @@ import {
   Wrench,
 } from "lucide-react";
 import ModalCargaMasivaPreparacion from "@/components/ModalCargaMasivaPreparacion";
+import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
 import {
   abrirPdfEnPestanaApi,
   descargarPdfApi,
@@ -96,6 +97,7 @@ export default function PaginaPreparaciones() {
   >([{ descripcion: "", cantidad: "1" }]);
   const [guardando, setGuardando] = useState(false);
   const [modalCargaMasiva, setModalCargaMasiva] = useState(false);
+  const [mostrarReporteDiario, setMostrarReporteDiario] = useState(false);
 
   // Cambio de estado individual y masivo en cola
   const [seleccionadosIds, setSeleccionadosIds] = useState<number[]>([]);
@@ -362,6 +364,18 @@ export default function PaginaPreparaciones() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setMostrarReporteDiario((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+              mostrarReporteDiario
+                ? "bg-[#191818] text-white border-[#191818]"
+                : "border-[#E85A28]/40 bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white"
+            }`}
+          >
+            <Printer className="w-4 h-4" />
+            {mostrarReporteDiario ? "Ocultar Reporte Diario" : "Reporte Diario (Recibidos y Preparados)"}
+          </button>
+          <button
+            type="button"
             onClick={() =>
               void descargarPdfApi(
                 "/api/preparacion/carga-masiva/plantilla?formato=xlsx",
@@ -383,6 +397,8 @@ export default function PaginaPreparaciones() {
           </button>
         </div>
       </div>
+
+      {mostrarReporteDiario && <PanelReporteDiarioEquipos />}
 
       <ModalCargaMasivaPreparacion
         abierto={modalCargaMasiva}

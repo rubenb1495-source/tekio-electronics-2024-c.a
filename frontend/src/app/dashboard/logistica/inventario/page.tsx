@@ -22,6 +22,7 @@ import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
 import PanelPreciosPorModelo from "@/components/PanelPreciosPorModelo";
+import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
 import {
   ErrorApi,
   abrirPdfEnPestanaApi,
@@ -79,7 +80,12 @@ export default function PaginaInventario() {
   const puedeSolicitarAjuste = puedeEditarInventario;
 
   const [pestana, setPestana] = useState<
-    "equipos" | "precios_modelo" | "kardex" | "trazabilidad" | "ajustes"
+    | "equipos"
+    | "precios_modelo"
+    | "reporte_diario"
+    | "kardex"
+    | "trazabilidad"
+    | "ajustes"
   >("equipos");
 
   const [equipos, setEquipos] = useState<EquipoInventario[]>([]);
@@ -719,6 +725,7 @@ export default function PaginaInventario() {
           ...(puedeEditarInventario
             ? [{ id: "precios_modelo", label: "Precios por Modelo" }]
             : []),
+          { id: "reporte_diario", label: "Reporte Diario" },
           {
             id: "kardex",
             label: `Componentes y Accesorios (${totalUnidadesComponentes} uds.)`,
@@ -737,6 +744,7 @@ export default function PaginaInventario() {
                 tab.id as
                   | "equipos"
                   | "precios_modelo"
+                  | "reporte_diario"
                   | "kardex"
                   | "trazabilidad"
                   | "ajustes"
@@ -773,6 +781,11 @@ export default function PaginaInventario() {
           verCostos={verCostos}
           alActualizar={() => void cargarTodo()}
         />
+      )}
+
+      {/* Pestaña: Reporte Diario de Recibidos y Preparados */}
+      {pestana === "reporte_diario" && (
+        <PanelReporteDiarioEquipos sucursales={sucursales} />
       )}
 
       {/* Pestaña 1: Equipos por serial */}
