@@ -385,9 +385,13 @@ def _ejecutar_recepcion_compra_atomica(
                 detail=f"Los siguientes seriales ya existen en el inventario: {dups}.",
             )
 
-    # Actualizar gastos de envío a Venezuela si se informan en esta recepción
-    if datos.gastos_envio_venezuela_usd is not None:
-        compra.gastos_envio_venezuela_usd = _d2(datos.gastos_envio_venezuela_usd)
+    # Sumar acumulativamente el envío de esta recepción parcial/total a los gastos de envío a Venezuela
+    envio_parcial_ingresado = Decimal("0.00")
+    if datos.gastos_envio_venezuela_usd is not None and _d2(datos.gastos_envio_venezuela_usd) > Decimal("0.00"):
+        envio_parcial_ingresado = _d2(datos.gastos_envio_venezuela_usd)
+        compra.gastos_envio_venezuela_usd = _d2(
+            Decimal(getattr(compra, "gastos_envio_venezuela_usd", 0) or 0) + envio_parcial_ingresado
+        )
 
     # Prorrateo automático del Primer Costo (Costo Aterrizado):
     # (Monto compra + Taxes + Envío a Miami + Gastos envío a Venezuela + envío/aduana/otros) / Cantidad de equipos
@@ -730,6 +734,24 @@ def _ejecutar_recepcion_compra_atomica(
         else:
             compra.estado = EstadoCompra.RECIBIDA_PARCIAL.value
 
+        # Cuando se completa la recepción total de la compra (RECIBIDA),
+        # prorratear el TOTAL acumulado de envíos/gastos logísticos entre TODOS los equipos de la compra.
+        flete_unitario_final = flete_unitario
+        if compra.estado == EstadoCompra.RECIBIDA.value and gastos_log > Decimal("0.00"):
+            todos_eq_compra = bd.query(Equipo).filter(Equipo.compra_id == compra.id).all()
+            if todos_eq_compra:
+                flete_unitario_final = _d2(gastos_log / Decimal(len(todos_eq_compra)))
+                for eq_c in todos_eq_compra:
+                    if eq_c.estado == EstadoEquipo.VENDIDO.value:
+                        continue
+                    eq_c.costo_flete_usd = flete_unitario_final
+                    eq_c.primer_costo_usd = _d2(Decimal(eq_c.costo_compra_usd or 0) + flete_unitario_final)
+                    eq_c.costo_final_usd = _d2(
+                        eq_c.primer_costo_usd
+                        + Decimal(eq_c.costo_taller_usd or 0)
+                        + Decimal(eq_c.comision_preparacion_usd or 0)
+                    )
+
         # Marcar tracking asociado como RECIBIDO_ALMACEN si se seleccionó
         if datos.tracking_id is not None:
             trk = (
@@ -818,6 +840,8 @@ def _ejecutar_recepcion_compra_atomica(
         "componentes_recibidos": componentes_recibidos,
         "componentes": componentes_detalle,
         "total_equipos_compra": total_eq_compra,
+        "gastos_envio_venezuela_acumulado_usd": _r2(getattr(compra, "gastos_envio_venezuela_usd", 0)),
+        "flete_unitario_prorrateado_usd": _r2(flete_unitario_final),
         "asiento_id": asiento_id,
         "equipos": [
             {

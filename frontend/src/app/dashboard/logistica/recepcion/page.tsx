@@ -460,6 +460,7 @@ function ContenidoRecepcionUnificada() {
       }
       setEquiposLista([]);
       setComponentesLista([]);
+      setGastosEnvioVzla("");
       setCerrarCompra(false);
       await cargarTodo();
     } catch (err) {
@@ -880,11 +881,14 @@ function ContenidoRecepcionUnificada() {
                       Subtotal Miami: <strong className="text-[#191818]">{formatearUsd(compraActual.subtotal_miami_usd)}</strong>
                     </span>
                   )}
+                  <span className="text-neutral-600 tabular-nums">
+                    Envío acumulado: <strong className="text-[#E85A28]">{formatearUsd(compraActual.gastos_envio_venezuela_usd || 0)}</strong>
+                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="inline-flex items-center gap-1.5">
                     <label className="text-[11px] font-bold text-neutral-600">
-                      Envío a Venezuela (USD):
+                      Sumar envío de esta entrega (USD):
                     </label>
                     <input
                       type="number"
@@ -892,7 +896,8 @@ function ContenidoRecepcionUnificada() {
                       min="0"
                       value={gastosEnvioVzla}
                       onChange={(e) => setGastosEnvioVzla(e.target.value)}
-                      placeholder={String(compraActual.gastos_envio_venezuela_usd || 0)}
+                      placeholder="0.00"
+                      title="Se suma al envío acumulado de la compra y al completar el total se divide entre todos los equipos"
                       className="w-24 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs font-mono tabular-nums"
                     />
                   </div>
