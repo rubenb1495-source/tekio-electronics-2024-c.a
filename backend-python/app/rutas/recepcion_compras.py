@@ -417,16 +417,19 @@ def _ejecutar_recepcion_compra_atomica(
     )
     primer_costo_auto = _d2(costo_total_lote / Decimal(total_unidades_base)) if costo_total_lote > 0 else Decimal("0.00")
 
-    # Si se suministra ajuste manual de primer_costo_usd en todos los equipos del lote completo, validar cuadre exacto
+    # Validar cuadre exacto de costos manuales SOLO al cerrar la compra (nunca en recepciones parciales con equipos EN_TRANSITO)
+    ya_recibidos_compra = [
+        e for e in (compra.equipos or []) if e.estado != EstadoEquipo.EN_TRANSITO.value
+    ]
     tiene_manual_todos = (
-        len(datos.equipos) > 0
+        datos.cerrar_compra
+        and len(datos.equipos) > 0
         and all(eq_in.primer_costo_usd is not None for eq_in in datos.equipos)
-        and (len(compra.equipos or []) + len(datos.equipos) >= total_unidades_base or datos.cerrar_compra)
         and costo_total_lote > Decimal("0.00")
     )
     if tiene_manual_todos:
         ya_asignado = sum(
-            (Decimal(e.primer_costo_usd or (e.costo_compra_usd + e.costo_flete_usd)) for e in (compra.equipos or [])),
+            (Decimal(e.primer_costo_usd or (e.costo_compra_usd + e.costo_flete_usd)) for e in ya_recibidos_compra),
             Decimal("0.00"),
         )
         suma_manual = _d2(ya_asignado + sum((_d2(eq_in.primer_costo_usd or 0) for eq_in in datos.equipos), Decimal("0.00")))

@@ -2695,3 +2695,45 @@ def agregar_equipo_no_listado_a_compra(
     bd.commit()
     bd.refresh(nuevo_eq)
     return serializar_equipo(nuevo_eq, puede_ver_costos(usuario_actual.rol))
+
+
+@enrutador.delete("/compras/{compra_id}/equipos/{equipo_id}")
+def eliminar_equipo_en_transito_de_compra(
+    compra_id: int,
+    equipo_id: int,
+    usuario_actual: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION, RolUsuario.LOGISTICA)
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Elimina un equipo precargado en EN_TRANSITO que finalmente no llegó en la compra física."""
+    from app.modelos_logistica import MovimientoInventario
+
+    eq = (
+        bd.query(Equipo)
+        .filter(Equipo.id == equipo_id, Equipo.compra_id == compra_id)
+        .first()
+    )
+    if eq is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Equipo no encontrado en esta compra.")
+    if eq.estado != EstadoEquipo.EN_TRANSITO.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Solo se pueden quitar equipos en estado EN_TRANSITO (este equipo está en '{eq.estado}').",
+        )
+
+    serial_elim = eq.serial
+    modelo_elim = eq.modelo
+    bd.query(MovimientoInventario).filter(MovimientoInventario.equipo_id == eq.id).delete()
+    bd.delete(eq)
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="LOGISTICA_COMPRAS",
+        accion="ELIMINAR_EQUIPO_TRANSITO_NO_RECIBIDO",
+        entidad_id=str(compra_id),
+        detalle_anterior={"equipo_id": equipo_id, "serial": serial_elim, "modelo": modelo_elim, "estado": "EN_TRANSITO"},
+        detalle_nuevo={"eliminado": True},
+    )
+    bd.commit()
+    return {"ok": True, "equipo_id": equipo_id, "serial": serial_elim}

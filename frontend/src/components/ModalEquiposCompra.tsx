@@ -9,6 +9,7 @@ import {
   Plus,
   Printer,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -254,6 +255,30 @@ export default function ModalEquiposCompra({
       setError(extraerMensajeError(err, "No se pudo agregar el equipo a la compra."));
     } finally {
       setGuardandoNuevo(false);
+    }
+  };
+
+  const quitarEquipoTransito = async (eq: EquipoInventario) => {
+    if (
+      !window.confirm(
+        `¿Quitar el serial ${eq.serial} (${eq.modelo}) de esta compra porque no llegó físicamente?`
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setExito(null);
+    try {
+      await solicitarApi(`/api/compras/${compra.id}/equipos/${eq.id}`, {
+        method: "DELETE",
+      });
+      setExito(`Serial ${eq.serial} retirado de EN_TRANSITO.`);
+      await cargarEquipos();
+      alActualizarCompra?.();
+    } catch (err) {
+      setError(
+        extraerMensajeError(err, "No se pudo quitar el equipo en tránsito.")
+      );
     }
   };
 
@@ -854,6 +879,16 @@ export default function ModalEquiposCompra({
                             <Printer className="w-3 h-3 text-[#E85A28]" />
                             QR
                           </button>
+                          {eq.estado === "EN_TRANSITO" && (
+                            <button
+                              type="button"
+                              onClick={() => void quitarEquipoTransito(eq)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-600 text-red-700 hover:text-white font-bold cursor-pointer transition-colors"
+                              title="Quitar de tránsito si este serial nunca llegó"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
