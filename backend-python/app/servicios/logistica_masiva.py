@@ -731,6 +731,14 @@ def confirmar_importacion_atomica(
                 raise ValueError(f"El equipo '{serial}' no puede cambiar de estado (vendido o inexistente).")
             estado_anterior = eq.estado
             eq.estado = nuevo_est
+            if (
+                estado_anterior == EstadoEquipo.EN_TRANSITO.value
+                and nuevo_est != EstadoEquipo.EN_TRANSITO.value
+            ):
+                if eq.fecha_recepcion is None:
+                    eq.fecha_recepcion = hoy
+                if eq.recibido_por_id is None:
+                    eq.recibido_por_id = usuario.id
             bd.add(
                 MovimientoInventario(
                     tipo=TipoMovimientoInventario.TALLER.value,

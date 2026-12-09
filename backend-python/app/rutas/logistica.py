@@ -2722,6 +2722,14 @@ def _aplicar_cambio_estado_equipos(
         estado_anterior = eq.estado
         ubicacion_anterior = eq.ubicacion_id
         eq.estado = nuevo_estado.value
+        if (
+            estado_anterior == EstadoEquipo.EN_TRANSITO.value
+            and nuevo_estado.value != EstadoEquipo.EN_TRANSITO.value
+        ):
+            if eq.fecha_recepcion is None:
+                eq.fecha_recepcion = datetime.now(ZoneInfo("America/Caracas")).date()
+            if eq.recibido_por_id is None:
+                eq.recibido_por_id = usuario_actual.id
         if sucursal_id is not None:
             eq.ubicacion_id = sucursal_id
 
