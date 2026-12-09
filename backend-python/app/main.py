@@ -2562,16 +2562,112 @@ async def manejar_error_validacion_422(
     )
 
 
+_SYNC_0912_EJECUTADO = False
+
+
+def _aplicar_correcciones_0912_idempotentes() -> list[str]:
+    """Correcciones puntuales idempotentes: N-0018 (ALFA IMPORTACIONES C.A.) y CxC Cristihan Soto ($115 -> $75)."""
+    from decimal import Decimal as _D9
+    from app.modelos_finanzas import CuentaPorCobrar as _CXC9, EstadoCuentaPorCobrar as _ECXC9, Venta as _VTA9
+    from app.modelos_logistica import Tercero as _TER9, TipoPersona as _TP9, TipoTercero as _TT9
+
+    acciones: list[str] = []
+    bd = SesionLocal()
+    try:
+        # 1) Corregir cualquier Tercero mal escrito "ALFA IMPORTASIONES" -> "ALFA IMPORTACIONES C.A."
+        mal_escritos = (
+            bd.query(_TER9)
+            .filter(_TER9.nombre.ilike("%importasion%"))
+            .all()
+        )
+        for ter in mal_escritos:
+            anterior = ter.nombre
+            ter.nombre = "ALFA IMPORTACIONES C.A."
+            acciones.append(f"TERCERO:{ter.id}:{anterior}->ALFA IMPORTACIONES C.A.")
+
+        # Verificar también la Nota N-0018 directamente
+        vta_18 = (
+            bd.query(_VTA9)
+            .filter(_VTA9.numero_nota.ilike("N-0018"))
+            .order_by(_VTA9.id.desc())
+            .first()
+        )
+        if vta_18 is not None:
+            cli_18 = bd.query(_TER9).filter(_TER9.id == vta_18.cliente_id).first() if vta_18.cliente_id else None
+            if cli_18 is None or cli_18.nombre != "ALFA IMPORTACIONES C.A.":
+                alfa_ter = (
+                    bd.query(_TER9)
+                    .filter(_TER9.nombre == "ALFA IMPORTACIONES C.A.")
+                    .first()
+                )
+                if alfa_ter is None:
+                    alfa_ter = _TER9(
+                        nombre="ALFA IMPORTACIONES C.A.",
+                        tipo=_TT9.CLIENTE.value,
+                        tipo_persona=_TP9.JURIDICO.value,
+                        activo=True,
+                    )
+                    bd.add(alfa_ter)
+                    bd.flush()
+                vta_18.cliente_id = alfa_ter.id
+                for cxc_18 in bd.query(_CXC9).filter(_CXC9.venta_id == vta_18.id).all():
+                    cxc_18.cliente_id = alfa_ter.id
+                acciones.append(f"VTA_N0018:{vta_18.id}->ALFA IMPORTACIONES C.A.")
+
+        # 2) Corregir CxC #4 de Cristihan Soto ($115 inicial - $40 abono = $75 saldo + tag [PRÉSTAMO EMPLEADO])
+        cxc_cris = bd.query(_CXC9).filter(_CXC9.id == 4).first()
+        if cxc_cris is None:
+            cxc_cris = (
+                bd.query(_CXC9)
+                .join(_TER9, _TER9.id == _CXC9.cliente_id)
+                .filter(_TER9.nombre.ilike("%cris%soto%"))
+                .first()
+            )
+        if cxc_cris is not None:
+            obs_obj = (
+                "[PRÉSTAMO EMPLEADO] Préstamo inicial Nov corregido a $115,00 | Abono $40,00 descontado de comisiones "
+                "2da Qna Nov ($141,50 - $40,00 = $101,50 Ref 016675 Banco Mercantil 05/12/26) | Saldo: $75,00"
+            )
+            if (
+                cxc_cris.monto_original_usd != _D9("115.00")
+                or cxc_cris.saldo_pendiente_usd in (_D9("130.00"), _D9("90.00"), _D9("115.00"))
+                or "[PRÉSTAMO EMPLEADO]" not in (cxc_cris.observaciones or "").upper()
+            ):
+                cxc_cris.monto_original_usd = _D9("115.00")
+                cxc_cris.neto_esperado_usd = _D9("115.00")
+                if cxc_cris.saldo_pendiente_usd in (_D9("130.00"), _D9("90.00"), _D9("115.00")):
+                    cxc_cris.saldo_pendiente_usd = _D9("75.00")
+                cxc_cris.estado = _ECXC9.PENDIENTE.value
+                cxc_cris.observaciones = obs_obj
+                acciones.append(f"CXC_CRISTIHAN:{cxc_cris.id}:115->75")
+
+        if acciones:
+            bd.commit()
+        return acciones
+    except Exception as exc:
+        bd.rollback()
+        return [f"ERROR:{exc}"]
+    finally:
+        bd.close()
+
+
 @app.get("/api/health", tags=["Sistema"])
 @app.get("/api/salud", tags=["Sistema"])
-def verificar_salud() -> dict[str, str]:
+def verificar_salud() -> dict[str, object]:
+    global _SYNC_0912_EJECUTADO
     import os
+
+    sync_res: list[str] = []
+    if not _SYNC_0912_EJECUTADO:
+        sync_res = _aplicar_correcciones_0912_idempotentes()
+        _SYNC_0912_EJECUTADO = True
 
     entorno = (os.getenv("APP_ENV", "production") or "production").strip().lower()
     return {
         "estado": "activo",
         "servicio": "Tekio Electronics API - Fase 1",
         "entorno": entorno,
+        "sync_0912": sync_res,
     }
 
 
