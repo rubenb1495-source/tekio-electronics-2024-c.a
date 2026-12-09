@@ -2090,19 +2090,19 @@ def actualizar_ficha_tecnica_equipo(
                 equipo.serial_provisional = False
 
     if datos.marca is not None:
-        equipo.marca = datos.marca.strip() or None
+        equipo.marca = datos.marca.strip()
     if datos.modelo is not None and datos.modelo.strip():
         equipo.modelo = datos.modelo.strip()
     if datos.procesador is not None:
-        equipo.procesador = datos.procesador.strip() or None
+        equipo.procesador = datos.procesador.strip()
 
     ram_val = datos.ram if datos.ram is not None else datos.ram_detectada
     if ram_val is not None:
-        equipo.ram_detectada = ram_val.strip() or None
+        equipo.ram_detectada = ram_val.strip()
 
     disco_val = datos.almacenamiento if datos.almacenamiento is not None else datos.disco_detectado
     if disco_val is not None:
-        equipo.disco_detectado = disco_val.strip() or None
+        equipo.disco_detectado = disco_val.strip()
 
     cargador_val = datos.trae_cargador if datos.trae_cargador is not None else datos.incluye_cargador
     if cargador_val is not None:
@@ -2116,7 +2116,7 @@ def actualizar_ficha_tecnica_equipo(
             equipo.configuracion = " / ".join(partes_cfg)
 
     if datos.observaciones is not None:
-        equipo.observaciones_llegada = datos.observaciones.strip() or None
+        equipo.observaciones_llegada = datos.observaciones.strip()
 
     if datos.especificaciones_verificadas is not None:
         equipo.especificaciones_verificadas = bool(datos.especificaciones_verificadas)
@@ -2643,11 +2643,11 @@ def agregar_equipo_no_listado_a_compra(
     nuevo_eq = Equipo(
         serial=sn,
         compra_id=compra.id,
-        marca=datos.marca.strip() or None,
+        marca=datos.marca.strip(),
         modelo=datos.modelo.strip(),
-        procesador=datos.procesador.strip() or None,
-        ram_detectada=datos.ram.strip() or None,
-        disco_detectado=datos.almacenamiento.strip() or None,
+        procesador=datos.procesador.strip(),
+        ram_detectada=datos.ram.strip(),
+        disco_detectado=datos.almacenamiento.strip(),
         configuracion=config_final,
         categoria=datos.categoria.strip() or "Laptop",
         ubicacion_id=sucursal.id,
@@ -2662,7 +2662,7 @@ def agregar_equipo_no_listado_a_compra(
         recibido_por_id=usuario_actual.id,
         fecha_recepcion=hoy if estado_dest != EstadoEquipo.EN_TRANSITO.value else None,
         incluye_cargador=bool(datos.trae_cargador),
-        observaciones_llegada=datos.observaciones.strip() or None,
+        observaciones_llegada=datos.observaciones.strip(),
         serial_provisional=es_prov,
         especificaciones_verificadas=bool(datos.especificaciones_verificadas),
         version_etiqueta=1,
