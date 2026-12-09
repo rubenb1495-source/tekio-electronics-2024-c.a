@@ -2123,7 +2123,19 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             from app.modelos_finanzas import Venta as _VTA5
             from app.modelos_logistica import TipoPersona as _TP5, TipoTercero as _TT5
 
-            vta_18 = bd.query(_VTA5).filter(_VTA5.numero_nota.ilike("N-0018")).first()
+            vta_18 = (
+                bd.query(_VTA5)
+                .filter(_VTA5.numero_nota.ilike("N-0018"))
+                .order_by(_VTA5.id.desc())
+                .first()
+            )
+            if vta_18 is None:
+                vta_18 = (
+                    bd.query(_VTA5)
+                    .filter(_VTA5.numero_nota.ilike("%0018"))
+                    .order_by(_VTA5.id.desc())
+                    .first()
+                )
             if vta_18 is not None:
                 alfa_ter = (
                     bd.query(_TER5)
@@ -2197,6 +2209,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 creados_0512.append("GASTO:GAS-0014(DELIVERY)")
 
             bd.flush()
+            bd.commit()
             m_ok5 = bd.query(_EXT5).filter(_EXT5.instrumento_id == 9, _EXT5.conciliado.is_(True)).count()
             m_pend5 = bd.query(_EXT5).filter(_EXT5.instrumento_id == 9, _EXT5.conciliado.is_(False)).count()
             print(
