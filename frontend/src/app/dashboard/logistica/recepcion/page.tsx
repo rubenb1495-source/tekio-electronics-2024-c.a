@@ -35,6 +35,7 @@ import type {
 } from "@/tipos/logistica";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
+import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 type OrigenRecepcion = "COMPRA" | "TRASLADO_GUIA";
 type ModoCarga = "UNO_A_UNO" | "MASIVA";
 type CondicionLlegada = "EXCELENTE" | "BUENO" | "CON_DETALLES" | "CON_FALLA";
@@ -248,6 +249,13 @@ function ContenidoRecepcionUnificada() {
 
   usarAutoRefresco(cargarTodo);
 
+  const agregarEscaneoRef = useRef<(sn: string) => void>(() => {});
+  useEffect(() => {
+    return suscribirEscaneoMovil((sn) => {
+      agregarEscaneoRef.current(sn);
+    });
+  }, []);
+
   const compraActual = useMemo(
     () => comprasPendientes.find((c) => String(c.id) === compraId) || null,
     [comprasPendientes, compraId]
@@ -290,6 +298,7 @@ function ContenidoRecepcionUnificada() {
     setInputEscaner("");
     refEscanerCompra.current?.focus();
   };
+  agregarEscaneoRef.current = agregarEquipoEscaneado;
 
   const agregarEquipoManual = () => {
     setEquiposLista((prev) => [

@@ -29,6 +29,7 @@ import type {
 } from "@/tipos/taller";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
+import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 const ESTADOS_TALLER: EstadoEquipo[] = [
   "EN_REVISION",
   "POR_PREPARAR",
@@ -74,6 +75,19 @@ export default function PaginaPreparaciones() {
   const [pagoEspecial, setPagoEspecial] = useState("");
   const [resultado, setResultado] = useState<ResultadoPreparacion>("LISTO");
   const [nota, setNota] = useState("");
+  // Escucha escaneos QR del móvil para filtrar/seleccionar el equipo en cola del técnico
+  useEffect(() => {
+    return suscribirEscaneoMovil((sn) => {
+      setBusquedaSerial(sn);
+      const match = cola.find(
+        (eq) => (eq.serial || "").trim().toUpperCase() === sn.toUpperCase()
+      );
+      if (match) {
+        setEquipoId(String(match.id));
+      }
+    });
+  }, [cola]);
+
   const [componentesUsados, setComponentesUsados] = useState<ComponenteFila[]>(
     []
   );

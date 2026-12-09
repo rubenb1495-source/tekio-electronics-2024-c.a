@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usarAutoRefresco } from "@/lib/autoSync";
+import { abrirModalEscanerGlobal, suscribirEscaneoMovil } from "@/lib/escanerBus";
 import {
   copiarTextoPortapapeles,
   formatearWhatsAppVenta,
@@ -826,62 +827,16 @@ export default function PaginaNuevaVentaPOS() {
     }
   }, [cargando, procesarSerialEscaneado]);
 
-  const abrirVinculacionMovil = async () => {
-    if (sesionMovil) {
-      setModalVincularMovil(true);
-      return;
-    }
-    setCreandoSesionMovil(true);
-    setError(null);
-    try {
-      const resp = await solicitarApi<{
-        codigo: string;
-        url_vincular: string;
-        qr_svg: string;
-        ultimo_evento_id: number;
-      }>("/api/ventas/escaner-sesion", { method: "POST" });
-      ultimoEventoMovilRef.current = resp.ultimo_evento_id || 0;
-      setSesionMovil({
-        codigo: resp.codigo,
-        url_vincular: resp.url_vincular,
-        qr_svg: resp.qr_svg,
-      });
-      setModalVincularMovil(true);
-    } catch (err) {
-      setError(
-        err instanceof ErrorApi
-          ? err.message
-          : "No se pudo crear la sesión de escáner móvil."
-      );
-    } finally {
-      setCreandoSesionMovil(false);
-    }
-  };
-
-  // Escucha en vivo los códigos QR escaneados desde el teléfono vinculado
+  // Suscripción al escáner QR global permanente (Móvil -> Windows)
   useEffect(() => {
-    if (!sesionMovil) return;
-    const intervalo = setInterval(async () => {
-      try {
-        const est = await solicitarApi<{
-          codigo: string;
-          ultimo_evento_id: number;
-          ultimo_serial: string;
-        }>(`/api/ventas/escaner-sesion/${sesionMovil.codigo}/estado`);
-        if (
-          est.ultimo_evento_id > ultimoEventoMovilRef.current &&
-          est.ultimo_serial
-        ) {
-          ultimoEventoMovilRef.current = est.ultimo_evento_id;
-          setModalVincularMovil(false);
-          void procesarSerialEscaneado(est.ultimo_serial);
-        }
-      } catch {
-        // Silencioso en caso de micro-corte de red
-      }
-    }, 1500);
-    return () => clearInterval(intervalo);
-  }, [sesionMovil, procesarSerialEscaneado]);
+    return suscribirEscaneoMovil((sn) => {
+      void procesarSerialEscaneado(sn);
+    });
+  }, [procesarSerialEscaneado]);
+
+  const abrirVinculacionMovil = async () => {
+    abrirModalEscanerGlobal();
+  };
 
   const agregarArticulo = () => {
     const art = catalogo.find((a) => String(a.id) === articuloSel);

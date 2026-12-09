@@ -41,6 +41,7 @@ import ModalRecargoDiario from "@/components/ModalRecargoDiario";
 import ModalCambiarPassword from "@/components/ModalCambiarPassword";
 import InstaladorPwa from "@/components/InstaladorPwa";
 import CampanaAlertas from "@/components/CampanaAlertas";
+import EscanerGlobalTopbar from "@/components/EscanerGlobalTopbar";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
   EVENTO_SYNC_GLOBAL,
@@ -762,8 +763,9 @@ export default function DisenoDashboard({
               </button>
             </div>
 
-            {/* Derecha: Acción Rápida + En vivo + PWA + Sucursal activa + Perfil de usuario + Campanita de Alertas */}
+            {/* Derecha: Acción Rápida + Escáner QR + En vivo + PWA + Sucursal activa + Perfil de usuario + Campanita de Alertas */}
             <div className="flex items-center gap-2 text-xs ml-auto">
+              <EscanerGlobalTopbar />
               <div className="relative">
                 <button
                   type="button"

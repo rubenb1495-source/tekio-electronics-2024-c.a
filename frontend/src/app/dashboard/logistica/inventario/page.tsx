@@ -42,6 +42,7 @@ import type {
 } from "@/tipos/logistica";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
+import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 const ESTADOS_EQUIPO: EstadoEquipo[] = [
   "EN_TRANSITO",
   "POR_PREPARAR",
@@ -269,6 +270,21 @@ export default function PaginaInventario() {
   }, [cargarTodo]);
 
   usarAutoRefresco(cargarTodo);
+
+  // Leer ?serial=... al abrir Inventario desde escáner móvil + escuchar escaneos en vivo
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sn = new URLSearchParams(window.location.search).get("serial");
+      if (sn && sn.trim()) {
+        setPestana("equipos");
+        setBusqueda(sn.trim().toUpperCase());
+      }
+    }
+    return suscribirEscaneoMovil((sn) => {
+      setPestana("equipos");
+      setBusqueda(sn);
+    });
+  }, []);
 
   const exportarEquiposExcel = async () => {
     setError(null);

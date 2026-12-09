@@ -2366,42 +2366,69 @@ def buscar_serial_para_venta_pos(
     return _construir_respuesta_serial_pos(bd, serial_o_qr)
 
 
-@enrutador.post("/ventas/escaner-sesion", status_code=status.HTTP_201_CREATED)
-def crear_sesion_escaner_movil(
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
-    bd: Session = Depends(obtener_bd),
+def _obtener_o_crear_sesion_escaner(
+    bd: Session,
+    usuario_actual: Usuario,
+    regenerar: bool = False,
 ) -> dict[str, Any]:
-    """Crea una sesión de vinculación para escanear QR desde un móvil y enviarlo en vivo a Windows."""
     from app.servicios.etiquetas_pdf import generar_qr_svg
 
-    codigo = f"SCN-{secrets.token_hex(3).upper()}"
-    while bd.query(EscanerSesion).filter(EscanerSesion.codigo == codigo).first() is not None:
+    sesion: EscanerSesion | None = None
+    if not regenerar:
+        sesion = (
+            bd.query(EscanerSesion)
+            .filter(EscanerSesion.usuario_id == usuario_actual.id)
+            .order_by(EscanerSesion.id.desc())
+            .first()
+        )
+    if sesion is None:
         codigo = f"SCN-{secrets.token_hex(3).upper()}"
-
-    sesion = EscanerSesion(
-        codigo=codigo,
-        usuario_id=usuario_actual.id,
-        sucursal_id=usuario_actual.sucursal_id,
-        ultimo_serial="",
-        ultimo_evento_id=0,
-        actualizado_en=_ahora_caracas_naive(),
-    )
-    bd.add(sesion)
-    bd.commit()
-    bd.refresh(sesion)
+        while bd.query(EscanerSesion).filter(EscanerSesion.codigo == codigo).first() is not None:
+            codigo = f"SCN-{secrets.token_hex(3).upper()}"
+        sesion = EscanerSesion(
+            codigo=codigo,
+            usuario_id=usuario_actual.id,
+            sucursal_id=usuario_actual.sucursal_id,
+            ultimo_serial="",
+            ultimo_evento_id=0,
+            actualizado_en=_ahora_caracas_naive(),
+        )
+        bd.add(sesion)
+        bd.commit()
+        bd.refresh(sesion)
 
     frontend_url = (
         os.getenv("FRONTEND_URL")
         or "https://tekio-admin-two.vercel.app"
     ).rstrip("/")
-    url_vincular = f"{frontend_url}/escaner?sesion={codigo}"
+    url_vincular = f"{frontend_url}/escaner?sesion={sesion.codigo}"
     qr_svg = generar_qr_svg(url_vincular, size_px=210)
     return {
-        "codigo": codigo,
+        "codigo": sesion.codigo,
         "url_vincular": url_vincular,
         "qr_svg": qr_svg,
-        "ultimo_evento_id": sesion.ultimo_evento_id,
+        "ultimo_evento_id": int(sesion.ultimo_evento_id or 0),
+        "ultimo_serial": sesion.ultimo_serial or "",
     }
+
+
+@enrutador.get("/ventas/escaner-sesion/mi-sesion")
+def obtener_mi_sesion_escaner_permanente(
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve la sesión permanente de escáner móvil->Windows del usuario actual (la crea si no existe)."""
+    return _obtener_o_crear_sesion_escaner(bd, usuario_actual, regenerar=False)
+
+
+@enrutador.post("/ventas/escaner-sesion", status_code=status.HTTP_201_CREATED)
+def crear_sesion_escaner_movil(
+    regenerar: bool = Query(default=False),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_BUSCAR_SERIAL_POS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve la sesión permanente del usuario o genera una nueva si regenerar=true."""
+    return _obtener_o_crear_sesion_escaner(bd, usuario_actual, regenerar=regenerar)
 
 
 class EscanerEnviarSerialEntrada(BaseModel):

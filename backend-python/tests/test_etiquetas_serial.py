@@ -16,7 +16,7 @@ from sqlalchemy.orm import sessionmaker
 
 
 def test_flujo_etiquetas_por_serial_recepcion_preparacion_y_reimpresion() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = Path(tmpdir) / "test_etiquetas_serial.db"
         os.environ["DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
 
@@ -276,6 +276,11 @@ def test_flujo_etiquetas_por_serial_recepcion_preparacion_y_reimpresion() -> Non
                 ses = resp_ses.json()
                 assert ses["codigo"].startswith("SCN-")
                 assert "<svg" in ses["qr_svg"]
+
+                # Sesión permanente: mi-sesion devuelve el mismo código
+                resp_mi_ses = client.get("/api/ventas/escaner-sesion/mi-sesion", headers=hdr_log)
+                assert resp_mi_ses.status_code == 200, resp_mi_ses.text
+                assert resp_mi_ses.json()["codigo"] == ses["codigo"]
 
                 resp_env = client.post(
                     f"/api/ventas/escaner-sesion/{ses['codigo']}/enviar",

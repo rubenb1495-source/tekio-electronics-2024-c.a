@@ -15,6 +15,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 
 interface TrazabilidadRespuesta {
   equipo: {
@@ -150,6 +151,13 @@ function ContenidoTrazabilidadSerial() {
       void buscar(serialInicial);
     }
   }, [serialInicial, buscar]);
+
+  useEffect(() => {
+    return suscribirEscaneoMovil((sn) => {
+      setSerialInput(sn);
+      void buscar(sn);
+    });
+  }, [buscar]);
 
   const verCostos = data?.preparacion.costo_final_usd !== undefined;
 

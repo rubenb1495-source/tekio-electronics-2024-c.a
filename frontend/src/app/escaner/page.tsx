@@ -211,7 +211,7 @@ function ContenidoEscanerMovil() {
                 Escáner Móvil Tekio
               </h1>
               <p className="text-xs text-neutral-500">
-                Envía etiquetas QR directo a Ventas en Windows
+                Permanente · Funciona en Ventas, Recepción, Inventario, Taller y Trazabilidad
               </p>
             </div>
           </div>
