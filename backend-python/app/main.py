@@ -2082,12 +2082,20 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         ext_c.conciliado = True
                     creados_0512.append(f"COMISION:{ref_c[-6:]}")
 
-            # 2) Rebajar $40 en CxC #4 Cristihan Soto (130 -> 90) y saldar $6 en CxC #6 Alejandra Pineda (6 -> 0 PAGADA)
+            # 2) Corregir CxC #4 Cristihan Soto (préstamo inicial Nov $115,00 - abono $40,00 de comisiones $141,50 Ref 016675 = saldo $75,00)
+            #    y saldar $6 en CxC #6 Alejandra Pineda (6 -> 0 PAGADA)
             cxc_cris = bd.query(_CXC5).filter(_CXC5.id == 4).first()
-            if cxc_cris and cxc_cris.saldo_pendiente_usd == _D5("130.00"):
-                cxc_cris.saldo_pendiente_usd = _D5("90.00")
-                cxc_cris.observaciones = (cxc_cris.observaciones + " | Abono $40 descontado de comisiones 2da Qna Nov (05/12/26)").strip(" |")
-                creados_0512.append("CXC_CRISTIHAN:130->90")
+            if cxc_cris and (
+                cxc_cris.monto_original_usd == _D5("130.00")
+                or cxc_cris.saldo_pendiente_usd in (_D5("130.00"), _D5("90.00"))
+            ):
+                cxc_cris.monto_original_usd = _D5("115.00")
+                cxc_cris.saldo_pendiente_usd = _D5("75.00")
+                cxc_cris.observaciones = (
+                    "Préstamo inicial Nov corregido a $115,00 | Abono $40,00 descontado de comisiones "
+                    "2da Qna Nov ($141,50 - $40,00 = $101,50 Ref 016675 Banco Mercantil 05/12/26) | Saldo: $75,00"
+                )
+                creados_0512.append("CXC_CRISTIHAN:115->75")
 
             cxc_ale = bd.query(_CXC5).filter(_CXC5.id == 6).first()
             if cxc_ale and cxc_ale.saldo_pendiente_usd == _D5("6.00"):
