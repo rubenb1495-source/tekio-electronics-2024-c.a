@@ -2119,6 +2119,41 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 cxc_ale.observaciones = (cxc_ale.observaciones + " | Cancelada ($6) por descuento en comisiones 2da Qna Nov (05/12/26)").strip(" |")
                 creados_0512.append("CXC_ALEJANDRA:6->0_PAGADA")
 
+            # 2b) Corregir cliente de Nota N-0018 -> ALFA IMPORTACIONES C.A. (idempotente)
+            from app.modelos_finanzas import Venta as _VTA5
+            from app.modelos_logistica import TipoPersona as _TP5, TipoTercero as _TT5
+
+            vta_18 = bd.query(_VTA5).filter(_VTA5.numero_nota.ilike("N-0018")).first()
+            if vta_18 is not None:
+                alfa_ter = (
+                    bd.query(_TER5)
+                    .filter(_TER5.nombre.ilike("ALFA IMPORTACIONES C.A.%"))
+                    .first()
+                )
+                if alfa_ter is None:
+                    alfa_ter = (
+                        bd.query(_TER5)
+                        .filter(_TER5.nombre.ilike("%alfa importaciones%"))
+                        .first()
+                    )
+                if alfa_ter is None:
+                    alfa_ter = _TER5(
+                        nombre="ALFA IMPORTACIONES C.A.",
+                        tipo=_TT5.CLIENTE.value,
+                        tipo_persona=_TP5.JURIDICO.value,
+                        activo=True,
+                    )
+                    bd.add(alfa_ter)
+                    bd.flush()
+                elif alfa_ter.nombre != "ALFA IMPORTACIONES C.A.":
+                    alfa_ter.nombre = "ALFA IMPORTACIONES C.A."
+
+                if vta_18.cliente_id != alfa_ter.id:
+                    vta_18.cliente_id = alfa_ter.id
+                    for cxc_18 in bd.query(_CXC5).filter(_CXC5.venta_id == vta_18.id).all():
+                        cxc_18.cliente_id = alfa_ter.id
+                    creados_0512.append("N-0018:ALFA_IMPORTACIONES")
+
             # 3) GAS-0014: Pago a Kleiber Delivery (06/12/2026 · Mercantil Bs 7.084,49 / $7 · Ref 118166)
             if not bd.query(_GO5).filter(_GO5.codigo == "GAS-0014").first():
                 pg_del = _PG5(
