@@ -3187,7 +3187,7 @@ def _construir_reporte_diario_equipos(
             "estado": eq.estado,
             "sucursal": eq.ubicacion.nombre if eq.ubicacion else "—",
             "compra": eq.compra.numero_compra if eq.compra else "Ingreso directo",
-            "recibido_por": eq.recibido_por.nombre_completo if eq.recibido_por else "—",
+            "recibido_por": eq.recibido_por.nombre if eq.recibido_por else "—",
             "verificado": bool(getattr(eq, "especificaciones_verificadas", False)),
             "precio_promo_usd": float(eq.precio_promo_usd or 0),
         }
@@ -3228,7 +3228,7 @@ def _construir_reporte_diario_equipos(
 
         mod = (eq.modelo or "Sin modelo").strip()
         res_upper = (pr.resultado or "LISTO").strip().upper()
-        tec_nom = pr.tecnico.nombre_completo if pr.tecnico else "Sin técnico"
+        tec_nom = pr.tecnico.nombre if pr.tecnico else "Sin técnico"
 
         prep_por_modelo[mod] = prep_por_modelo.get(mod, 0) + 1
         if res_upper in prep_por_resultado:
@@ -3504,7 +3504,7 @@ def exportar_reporte_diario_equipos_pdf(
     elementos: list[Any] = [
         Paragraph("TEKIO ELECTRONICS · Reporte Diario de Equipos", estilo_titulo),
         Paragraph(
-            f"Fecha: <b>{fecha_obj.strftime('%d/%m/%Y')}</b> &nbsp;|&nbsp; Sucursal: <b>{rep['sucursal_nombre']}</b> &nbsp;|&nbsp; Generado por: {usuario_actual.nombre_completo}",
+            f"Fecha: <b>{fecha_obj.strftime('%d/%m/%Y')}</b> &nbsp;|&nbsp; Sucursal: <b>{rep['sucursal_nombre']}</b> &nbsp;|&nbsp; Generado por: {usuario_actual.nombre}",
             estilo_sub,
         ),
     ]
