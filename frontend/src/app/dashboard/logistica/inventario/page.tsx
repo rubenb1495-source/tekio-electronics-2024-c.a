@@ -92,6 +92,10 @@ export default function PaginaInventario() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroSucursal, setFiltroSucursal] = useState("");
   const [filtroEstado, setFiltroEstado] = useState("");
+  const [modoImpresionSerie, setModoImpresionSerie] = useState<"MODELO" | "LOTE" | "SELECCION">("MODELO");
+  const [modeloSerieSel, setModeloSerieSel] = useState("");
+  const [loteSerieSel, setLoteSerieSel] = useState("");
+  const [imprimiendoSerie, setImprimiendoSerie] = useState(false);
 
   // Trazabilidad
   const [serialBuscar, setSerialBuscar] = useState("");
@@ -302,6 +306,71 @@ export default function PaginaInventario() {
       setError(
         extraerMensajeError(err, "No se pudo exportar el inventario a Excel.")
       );
+    }
+  };
+
+  const modelosDisponiblesSerie = useMemo(() => {
+    const conteo = new Map<string, number>();
+    for (const eq of equipos) {
+      if (eq.estado === "VENDIDO" || eq.estado === "CEMENTERIO") continue;
+      const m = (eq.modelo || "").trim();
+      if (!m) continue;
+      conteo.set(m, (conteo.get(m) || 0) + 1);
+    }
+    return Array.from(conteo.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [equipos]);
+
+  const lotesDisponiblesSerie = useMemo(() => {
+    const mapa = new Map<number, { numero: string; cantidad: number }>();
+    for (const eq of equipos) {
+      if (eq.estado === "VENDIDO" || eq.estado === "CEMENTERIO") continue;
+      if (!eq.compra_id || !eq.numero_compra) continue;
+      const prev = mapa.get(eq.compra_id);
+      if (prev) prev.cantidad += 1;
+      else mapa.set(eq.compra_id, { numero: eq.numero_compra, cantidad: 1 });
+    }
+    return Array.from(mapa.entries()).sort((a, b) => b[0] - a[0]);
+  }, [equipos]);
+
+  const imprimirEtiquetasEnSerie = async (formato: "termica" | "carta") => {
+    setError(null);
+    const params = new URLSearchParams({ formato });
+    if (modoImpresionSerie === "SELECCION") {
+      if (seleccionadosIds.length === 0) {
+        setError("Marca al menos un equipo en la tabla para imprimir los seleccionados.");
+        return;
+      }
+      params.set("ids", seleccionadosIds.join(","));
+    } else if (modoImpresionSerie === "MODELO") {
+      if (!modeloSerieSel) {
+        setError("Selecciona un modelo para imprimir sus etiquetas en serie.");
+        return;
+      }
+      params.set("modelo", modeloSerieSel);
+      if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+      if (filtroEstado) params.set("estado", filtroEstado);
+    } else {
+      if (!loteSerieSel) {
+        setError("Selecciona un lote / compra para imprimir sus etiquetas en serie.");
+        return;
+      }
+      params.set("compra_id", loteSerieSel);
+      if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+      if (filtroEstado) params.set("estado", filtroEstado);
+    }
+
+    setImprimiendoSerie(true);
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/inventario/equipos/etiquetas-lote-pdf?${params.toString()}`
+      );
+      await cargarTodo();
+    } catch (err) {
+      setError(
+        extraerMensajeError(err, "No se pudo generar el PDF de etiquetas en serie.")
+      );
+    } finally {
+      setImprimiendoSerie(false);
     }
   };
 
@@ -647,6 +716,110 @@ export default function PaginaInventario() {
       {/* Pestaña 1: Equipos por serial */}
       {pestana === "equipos" && (
         <div className="space-y-4">
+          {/* Panel de Impresión de Etiquetas en Serie (Por Modelo, Lote/Compra o Selección) */}
+          <div className="bg-white p-4 rounded-2xl border border-[#E85A28]/30 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Printer className="w-4 h-4 text-[#E85A28]" />
+                <span className="text-xs font-black uppercase tracking-wide text-[#191818]">
+                  Imprimir Etiquetas en Serie (cada unidad con su serial y QR único)
+                </span>
+              </div>
+              <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-0.5 text-xs">
+                {(
+                  [
+                    { id: "MODELO", label: "Por Modelo" },
+                    { id: "LOTE", label: "Por Lote / Compra" },
+                    {
+                      id: "SELECCION",
+                      label: `Seleccionados (${seleccionadosIds.length})`,
+                    },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setModoImpresionSerie(m.id)}
+                    className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition-colors ${
+                      modoImpresionSerie === m.id
+                        ? "bg-white text-[#E85A28] shadow-xs"
+                        : "text-neutral-600 hover:text-[#191818]"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {modoImpresionSerie === "MODELO" && (
+                <select
+                  value={modeloSerieSel}
+                  onChange={(e) => setModeloSerieSel(e.target.value)}
+                  className="flex-1 min-w-[240px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#191818]"
+                >
+                  <option value="">Selecciona un modelo del inventario...</option>
+                  {modelosDisponiblesSerie.map(([mod, cant]) => (
+                    <option key={mod} value={mod}>
+                      {mod} ({cant} equipo{cant === 1 ? "" : "s"})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {modoImpresionSerie === "LOTE" && (
+                <select
+                  value={loteSerieSel}
+                  onChange={(e) => setLoteSerieSel(e.target.value)}
+                  className="flex-1 min-w-[240px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#191818]"
+                >
+                  <option value="">Selecciona una compra / lote...</option>
+                  {lotesDisponiblesSerie.map(([cid, info]) => (
+                    <option key={cid} value={String(cid)}>
+                      {info.numero} ({info.cantidad} equipo{info.cantidad === 1 ? "" : "s"})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {modoImpresionSerie === "SELECCION" && (
+                <p className="flex-1 min-w-[240px] text-xs text-neutral-600">
+                  {seleccionadosIds.length > 0 ? (
+                    <>
+                      Listos para imprimir en serie:{" "}
+                      <strong className="text-[#E85A28]">
+                        {seleccionadosIds.length} equipo(s) seleccionado(s)
+                      </strong>{" "}
+                      en la tabla.
+                    </>
+                  ) : (
+                    "Marca los checkboxes de la columna Sel. en la tabla para elegir los equipos a imprimir."
+                  )}
+                </p>
+              )}
+
+              <button
+                type="button"
+                disabled={imprimiendoSerie}
+                onClick={() => void imprimirEtiquetasEnSerie("termica")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                {imprimiendoSerie ? "Generando..." : "Imprimir en Serie · Térmica 40×30"}
+              </button>
+              <button
+                type="button"
+                disabled={imprimiendoSerie}
+                onClick={() => void imprimirEtiquetasEnSerie("carta")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-300 bg-[#F6F6F6] hover:bg-neutral-200 disabled:opacity-50 text-[#191818] text-xs font-bold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Hoja Carta (2×4)
+              </button>
+            </div>
+          </div>
+
           <div className="bg-white p-4 rounded-2xl border border-slate-200 grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="md:col-span-2 relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />

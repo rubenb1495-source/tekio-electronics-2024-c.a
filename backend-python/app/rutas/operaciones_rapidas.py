@@ -2171,6 +2171,66 @@ def actualizar_ficha_tecnica_equipo(
     return serializar_equipo(equipo, puede_ver_costos(usuario_actual.rol))
 
 
+@enrutador.get("/inventario/equipos/etiquetas-lote-pdf")
+def obtener_etiquetas_pdf_en_serie(
+    formato: Literal["termica", "carta"] = Query(default="termica"),
+    ids: str = Query(default=""),
+    modelo: str = Query(default=""),
+    compra_id: int | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    estado: str = Query(default=""),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera un PDF en serie (1 etiqueta por equipo con su serial único) filtrando por modelo, lote/compra o IDs."""
+    from app.servicios.etiquetas_pdf import generar_etiquetas_pdf
+
+    q = bd.query(Equipo).options(joinedload(Equipo.compra), joinedload(Equipo.ubicacion))
+
+    ids_lista = [int(x.strip()) for x in (ids or "").split(",") if x.strip().isdigit()]
+    if ids_lista:
+        q = q.filter(Equipo.id.in_(ids_lista))
+    else:
+        if modelo.strip():
+            q = q.filter(Equipo.modelo.ilike(f"%{modelo.strip()}%"))
+        if compra_id is not None:
+            q = q.filter(Equipo.compra_id == compra_id)
+        if sucursal_id is not None:
+            q = q.filter(Equipo.ubicacion_id == sucursal_id)
+        if estado.strip():
+            q = q.filter(Equipo.estado == estado.strip().upper())
+        else:
+            q = q.filter(Equipo.estado.notin_([EstadoEquipo.VENDIDO.value, EstadoEquipo.CEMENTERIO.value]))
+
+    equipos = q.order_by(Equipo.modelo.asc(), Equipo.serial.asc()).limit(500).all()
+    if not equipos:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontraron equipos que coincidan con el modelo, lote o selección indicada.",
+        )
+
+    ahora = _ahora_caracas_naive()
+    for eq in equipos:
+        if eq.etiqueta_impresa_en is not None:
+            eq.version_etiqueta = int(eq.version_etiqueta or 1) + 1
+        elif not eq.version_etiqueta:
+            eq.version_etiqueta = 1
+        eq.etiqueta_impresa_en = ahora
+    bd.commit()
+
+    datos_lote = [_datos_etiqueta_desde_equipo(eq) for eq in equipos]
+    pdf_bytes = generar_etiquetas_pdf(datos_lote, formato=formato)
+    nombre_archivo = f"etiquetas-serie-{len(equipos)}uds-{formato}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{nombre_archivo}"',
+            "X-Etiquetas-Total": str(len(equipos)),
+        },
+    )
+
+
 @enrutador.get("/inventario/equipos/{id_o_serial}/etiqueta-pdf")
 def obtener_etiqueta_pdf_equipo(
     id_o_serial: str,

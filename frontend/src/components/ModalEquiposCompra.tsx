@@ -301,6 +301,22 @@ export default function ModalEquiposCompra({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {equiposFiltrados.length > 0 && equiposFiltrados.length < equipos.length && (
+              <button
+                type="button"
+                onClick={() =>
+                  void abrirPdfEnPestanaApi(
+                    `/api/inventario/equipos/etiquetas-lote-pdf?formato=termica&ids=${equiposFiltrados
+                      .map((e) => e.id)
+                      .join(",")}`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FDF0EB] border border-[#E85A28]/40 hover:bg-[#E85A28] text-[#E85A28] hover:text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Imprimir filtrados ({equiposFiltrados.length})
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
