@@ -218,6 +218,122 @@ def _dibujar_etiqueta(
     c.restoreState()
 
 
+def _dibujar_etiqueta_40x30(
+    c: canvas.Canvas,
+    w: float,
+    h: float,
+    datos: dict[str, Any],
+    nombre_tienda: str = "TEKIO",
+) -> None:
+    """Layout compacto de alta nitidez para rollo térmico adhesivo 40x30mm."""
+    pad = 1.1 * mm
+    serial = str(datos.get("serial") or "").strip().upper()
+    verificado = bool(datos.get("especificaciones_verificadas"))
+    provisional = bool(datos.get("serial_provisional"))
+    estado = str(datos.get("estado") or "").upper()
+    version = int(datos.get("version_etiqueta") or 1)
+    marca = str(datos.get("marca") or "").strip()
+    modelo = str(datos.get("modelo") or "").strip()
+    procesador = str(datos.get("procesador") or "").strip()
+    ram = str(datos.get("ram_detectada") or "").strip()
+    disco = str(datos.get("disco_detectado") or "").strip()
+    config = str(datos.get("configuracion") or "").strip()
+
+    c.saveState()
+
+    # Franja superior compacta (3.8mm)
+    header_h = 3.8 * mm
+    c.setFillColor(colors.black)
+    c.rect(0.6 * mm, h - header_h - 0.6 * mm, w - 1.2 * mm, header_h, stroke=0, fill=1)
+
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 5.8)
+    c.drawString(pad + 0.3 * mm, h - header_h + 0.5 * mm, f"{_truncar(nombre_tienda, 10)} v{version}")
+
+    if provisional:
+        badge_txt = "PROVISIONAL"
+    elif estado == "HOSPITAL":
+        badge_txt = "HOSPITAL"
+    elif verificado:
+        badge_txt = "VERIFICADO"
+    else:
+        badge_txt = "POR VERIF."
+
+    c.setFont("Helvetica-Bold", 5.2)
+    c.drawRightString(w - pad - 0.3 * mm, h - header_h + 0.6 * mm, badge_txt)
+
+    # QR en la derecha (13.8x13.8mm) para escaneo rápido desde móvil
+    qr_size = 13.8 * mm
+    qr_x = w - pad - qr_size
+    qr_y = 8.4 * mm
+    try:
+        frontend_url = (
+            os.getenv("FRONTEND_URL")
+            or "https://tekio-admin-two.vercel.app"
+        ).rstrip("/")
+        qr_payload = (
+            f"{frontend_url}/escaner?serial={quote(serial)}"
+            if serial
+            else "SIN-SERIAL"
+        )
+        qr_widget = qr.QrCodeWidget(qr_payload)
+        bounds = qr_widget.getBounds()
+        bw = max(1.0, bounds[2] - bounds[0])
+        bh = max(1.0, bounds[3] - bounds[1])
+        d_qr = Drawing(qr_size, qr_size, transform=[qr_size / bw, 0, 0, qr_size / bh, 0, 0])
+        d_qr.add(qr_widget)
+        renderPDF.draw(d_qr, c, qr_x, qr_y)
+    except Exception:
+        pass
+
+    # Bloque de texto a la izquierda del QR
+    top_y = h - header_h - 1.4 * mm
+    c.setFillColor(colors.black)
+    serial_font = 7.4 if len(serial) <= 12 else (6.4 if len(serial) <= 16 else 5.5)
+    c.setFont("Helvetica-Bold", serial_font)
+    c.drawString(pad, top_y - 2.3 * mm, _truncar(serial or "SIN SERIAL", 20))
+
+    c.setFont("Helvetica-Bold", 5.2)
+    titulo_eq = f"{marca} {modelo}".strip() or "Equipo"
+    c.drawString(pad, top_y - 5.2 * mm, _truncar(titulo_eq, 22))
+
+    c.setFont("Helvetica", 4.6)
+    if verificado:
+        linea1 = procesador or config or "Specs OK"
+        linea2 = " · ".join(p for p in [ram, disco] if p) or "Verificado"
+    else:
+        linea1 = "Specs: [Por verificar]"
+        linea2 = "Escanear en preparacion"
+    c.drawString(pad, top_y - 7.8 * mm, _truncar(linea1, 24))
+    c.drawString(pad, top_y - 10.2 * mm, _truncar(linea2, 24))
+
+    # Código de barras Code128 en toda la franja inferior (37.6mm x 5.8mm)
+    bc_y = 1.4 * mm
+    bc_max_w = w - 2 * pad
+    try:
+        bar_w = 0.22 * mm if len(serial) <= 12 else 0.17 * mm
+        bc = code128.Code128(
+            serial or "SIN-SERIAL",
+            barHeight=5.6 * mm,
+            barWidth=bar_w,
+            quiet=False,
+        )
+        if bc.width > bc_max_w and bc.width > 0:
+            scale = bc_max_w / bc.width
+            c.saveState()
+            c.translate(pad, bc_y)
+            c.scale(scale, 1.0)
+            bc.drawOn(c, 0, 0)
+            c.restoreState()
+        else:
+            offset_x = pad + max(0.0, (bc_max_w - bc.width) / 2.0)
+            bc.drawOn(c, offset_x, bc_y)
+    except Exception:
+        pass
+
+    c.restoreState()
+
+
 def generar_etiquetas_pdf(
     equipos_datos: list[dict[str, Any]],
     formato: Literal["termica", "carta"] = "termica",
@@ -251,21 +367,18 @@ def generar_etiquetas_pdf(
         c.save()
         return buf.getvalue()
 
-    # Formato térmica adhesiva estándar 80x50mm (1 etiqueta por página)
-    et_w, et_h = 80 * mm, 50 * mm
+    # Formato térmica adhesiva 40x30mm (1 etiqueta por página)
+    et_w, et_h = 40 * mm, 30 * mm
     c = canvas.Canvas(buf, pagesize=(et_w, et_h))
     for idx, eq_d in enumerate(equipos_datos):
         if idx > 0:
             c.showPage()
-        _dibujar_etiqueta(
+        _dibujar_etiqueta_40x30(
             c,
-            1.2 * mm,
-            1.2 * mm,
-            et_w - 2.4 * mm,
-            et_h - 2.4 * mm,
+            et_w,
+            et_h,
             eq_d,
-            nombre_tienda=nombre_tienda,
-            dibujar_borde=True,
+            nombre_tienda="TEKIO",
         )
     c.save()
     return buf.getvalue()
