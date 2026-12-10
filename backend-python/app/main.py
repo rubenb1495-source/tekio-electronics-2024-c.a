@@ -2416,6 +2416,94 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-CARGADORES-0712] ERROR {_exc_carg}", flush=True)
             bd.rollback()
 
+        # 10x Disco NVMe M.2 2280 256GB (costo $25 c/u) en Depósito (solicitado 10/12)
+        try:
+            from datetime import date as _d_nvme
+            from decimal import Decimal as _D_nvme
+            from sqlalchemy import or_ as _or_nvme
+            from app.modelos import (
+                CatalogoArticulo as _ArtNvme,
+                CatalogoPrecio as _PreNvme,
+                Sucursal as _SucNvme,
+                TipoArticulo as _TipoNvme,
+                Usuario as _UsrNvme,
+            )
+            from app.modelos_logistica import (
+                MovimientoInventario as _MovNvme,
+                TipoMovimientoInventario as _TipMovNvme,
+            )
+
+            _doc_nvme = "ALTA-NVME256-1012"
+            if bd.query(_MovNvme).filter(_MovNvme.documento_ref == _doc_nvme).first() is None:
+                _suc_dep = (
+                    bd.query(_SucNvme)
+                    .filter(
+                        _or_nvme(
+                            _SucNvme.nombre.ilike("%Depósito%"),
+                            _SucNvme.nombre.ilike("%Deposito%"),
+                            _SucNvme.nombre.ilike("%Bodega%"),
+                            _SucNvme.tipo == "BODEGA",
+                        )
+                    )
+                    .order_by(_SucNvme.id.asc())
+                    .first()
+                )
+                _u_dir_n = bd.query(_UsrNvme).filter(_UsrNvme.rol == "DIRECCION").first()
+                if _suc_dep is not None:
+                    _sku_n = "SSD-NVME-2280-256"
+                    _desc_n = "Disco NVMe M.2 2280 256GB"
+                    _costo_n = _D_nvme("25.00")
+                    _art_n = bd.query(_ArtNvme).filter(_ArtNvme.sku == _sku_n).first()
+                    if _art_n is None:
+                        _art_n = _ArtNvme(
+                            sku=_sku_n,
+                            descripcion=_desc_n,
+                            tipo=_TipoNvme.COMPONENTE.value,
+                            categoria="Almacenamiento",
+                            activo=True,
+                        )
+                        bd.add(_art_n)
+                        bd.flush()
+                    if (
+                        bd.query(_PreNvme)
+                        .filter(
+                            _PreNvme.articulo_id == _art_n.id,
+                            _PreNvme.costo_referencia_usd == _costo_n,
+                        )
+                        .first()
+                        is None
+                    ):
+                        bd.add(
+                            _PreNvme(
+                                articulo_id=_art_n.id,
+                                precio_promo_usd=_D_nvme("0.00"),
+                                costo_referencia_usd=_costo_n,
+                                fecha_vigencia=_d_nvme(2026, 12, 10),
+                                creado_por_id=_u_dir_n.id if _u_dir_n else None,
+                            )
+                        )
+                    bd.add(
+                        _MovNvme(
+                            tipo=_TipMovNvme.AJUSTE_POSITIVO.value,
+                            articulo_id=_art_n.id,
+                            equipo_id=None,
+                            sucursal_id=_suc_dep.id,
+                            cantidad=10,
+                            costo_unitario_usd=_costo_n,
+                            documento_ref=_doc_nvme,
+                            motivo=f"Ingreso solicitado por Dirección · 10x {_desc_n} ($25 c/u) en {_suc_dep.nombre}",
+                            usuario_id=_u_dir_n.id if _u_dir_n else None,
+                        )
+                    )
+                    bd.commit()
+                    print(
+                        f"[SYNC-NVME256-1012] Ingresadas 10 uds de {_sku_n} ($25 c/u) en {_suc_dep.nombre}",
+                        flush=True,
+                    )
+        except Exception as _exc_nvme:
+            print(f"[SYNC-NVME256-1012] ERROR {_exc_nvme}", flush=True)
+            bd.rollback()
+
         # Carga idempotente de Activos Fijos de Tekio Central (50 activos / 57 unidades / $5,690.00)
         try:
             from datetime import date as _d_af
