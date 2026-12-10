@@ -2329,8 +2329,13 @@ def obtener_trazabilidad_serial(
         .all()
     )
     componentes_lista: list[dict[str, Any]] = []
+    articulos_comp_vistos: set[int] = set()
     total_comp_usd = Decimal("0.00")
     for ci in componentes_inst:
+        if ci.articulo_id is not None:
+            if ci.articulo_id in articulos_comp_vistos:
+                continue
+            articulos_comp_vistos.add(ci.articulo_id)
         sub = (ci.costo_unitario_usd or Decimal("0")) * Decimal(ci.cantidad or 1)
         total_comp_usd += sub
         ts_ci = getattr(ci, "creado_en", None) or getattr(ci, "fecha", None)
@@ -2348,6 +2353,10 @@ def obtener_trazabilidad_serial(
 
     for pr in preparaciones:
         for pc in pr.componentes:
+            if pc.articulo_id is not None:
+                if pc.articulo_id in articulos_comp_vistos:
+                    continue
+                articulos_comp_vistos.add(pc.articulo_id)
             sub = (pc.costo_unitario_snapshot_usd or Decimal("0")) * Decimal(pc.cantidad or 1)
             total_comp_usd += sub
             fila_pc: dict[str, Any] = {
@@ -2365,10 +2374,17 @@ def obtener_trazabilidad_serial(
     comision_prep = getattr(equipo, "comision_preparacion_usd", Decimal("0")) or Decimal("0")
     if comision_prep == Decimal("0") and preparaciones:
         comision_prep = sum((p.pago_tecnico_usd or Decimal("0") for p in preparaciones), Decimal("0.00"))
+    costo_calculado_componentes = (primer_costo + total_comp_usd + comision_prep).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     costo_final_calc = (
-        equipo.costo_final_usd
-        if (getattr(equipo, "costo_final_usd", None) or Decimal("0")) > Decimal("0")
-        else (primer_costo + total_comp_usd + comision_prep)
+        costo_calculado_componentes
+        if (total_comp_usd > Decimal("0") or comision_prep > Decimal("0"))
+        else (
+            equipo.costo_final_usd
+            if (getattr(equipo, "costo_final_usd", None) or Decimal("0")) > Decimal("0")
+            else primer_costo
+        )
     )
 
     # Incluir preparación registrada por Carga Masiva (28 cols) si existe fecha_revision_tecnica o tecnico_revision

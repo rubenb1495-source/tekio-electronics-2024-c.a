@@ -970,6 +970,37 @@ def crear_venta(
         ):
             tiene_cargador_en_venta = True
 
+    if tiene_equipo_en_venta and not tiene_cargador_en_venta:
+        equipos_ids_v = [
+            det["equipo"].id for det in calc["detalles"] if det.get("equipo") is not None
+        ]
+        if equipos_ids_v:
+            from app.modelos_contabilidad import ComponenteInstaladoEquipo as _CompInstV
+            from app.modelos_taller import Preparacion as _PrepV, PreparacionComponente as _PrepCompV
+
+            eqs_con_carg = set()
+            for ci_v in (
+                bd.query(_CompInstV)
+                .options(joinedload(_CompInstV.articulo))
+                .filter(_CompInstV.equipo_id.in_(equipos_ids_v))
+                .all()
+            ):
+                blob_ci = f"{ci_v.articulo.sku if ci_v.articulo else ''} {ci_v.articulo.descripcion if ci_v.articulo else ''}".lower()
+                if "cargador" in blob_ci or "carg-" in blob_ci or "charger" in blob_ci:
+                    eqs_con_carg.add(ci_v.equipo_id)
+            for pr_v in (
+                bd.query(_PrepV)
+                .options(joinedload(_PrepV.componentes).joinedload(_PrepCompV.articulo))
+                .filter(_PrepV.equipo_id.in_(equipos_ids_v))
+                .all()
+            ):
+                for pc_v in pr_v.componentes or []:
+                    blob_pc = f"{pc_v.articulo.sku if pc_v.articulo else ''} {pc_v.articulo.descripcion if pc_v.articulo else ''}".lower()
+                    if "cargador" in blob_pc or "carg-" in blob_pc or "charger" in blob_pc:
+                        eqs_con_carg.add(pr_v.equipo_id)
+            if all(eid in eqs_con_carg for eid in equipos_ids_v):
+                tiene_cargador_en_venta = True
+
     if tiene_equipo_en_venta and not tiene_cargador_en_venta and not datos.sin_cargador:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

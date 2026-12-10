@@ -2626,6 +2626,28 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         _eq_pf.costo_final_usd = _base_pf + (_eq_pf.costo_taller_usd or _D_c2("0.00"))
                         bd.commit()
                         print(f"[SYNC-CARG-PF242DG2-1012] Sumado CARG-TIPO-C (${_costo_ct}) a PF242DG2.", flush=True)
+                # Recalcular exactamente costo_taller_usd y costo_final_usd de PF242DG2 sin duplicados
+                _comps_pf = bd.query(_CompInstC2).filter(_CompInstC2.equipo_id == _eq_pf.id).all()
+                _vistos_pf: set[int] = set()
+                _suma_comp_pf = _D_c2("0.00")
+                _hubo_dup = False
+                for _cpf in _comps_pf:
+                    if _cpf.articulo_id in _vistos_pf:
+                        bd.delete(_cpf)
+                        _hubo_dup = True
+                    else:
+                        _vistos_pf.add(_cpf.articulo_id)
+                        _suma_comp_pf += _D_c2(str(_cpf.costo_total_usd or _cpf.costo_unitario_usd or 0))
+                _com_pf = _D_c2(str(_eq_pf.comision_preparacion_usd or 0))
+                _base_pf = _D_c2(str(_eq_pf.primer_costo_usd or 0))
+                if _base_pf <= _D_c2("0.00"):
+                    _base_pf = _D_c2(str(_eq_pf.costo_compra_usd or 0)) + _D_c2(str(_eq_pf.costo_flete_usd or 0))
+                _taller_exacto = _com_pf + _suma_comp_pf
+                _final_exacto = _base_pf + _taller_exacto
+                if _hubo_dup or _D_c2(str(_eq_pf.costo_taller_usd or 0)) != _taller_exacto or _D_c2(str(_eq_pf.costo_final_usd or 0)) != _final_exacto:
+                    _eq_pf.costo_taller_usd = _taller_exacto
+                    _eq_pf.costo_final_usd = _final_exacto
+                    bd.commit()
         except Exception as _exc_c2:
             print(f"[SYNC-CARG-PF242DG2-1012] ERROR {_exc_c2}", flush=True)
             bd.rollback()
