@@ -92,6 +92,7 @@ export default function PaginaPreparaciones() {
   const [componentesUsados, setComponentesUsados] = useState<ComponenteFila[]>(
     []
   );
+  const [cargadorPrepId, setCargadorPrepId] = useState("");
   const [repuestosFaltantes, setRepuestosFaltantes] = useState<
     RepuestoFaltanteFila[]
   >([{ descripcion: "", cantidad: "1" }]);
@@ -287,12 +288,19 @@ export default function PaginaPreparaciones() {
     setCargando(true);
     setError(null);
     try {
-      const [respCola, respCat] = await Promise.all([
+      const [respCola, respComp, respAcc] = await Promise.all([
         solicitarApi<EquipoColaTaller[]>("/api/taller/cola"),
-        solicitarApi<CatalogoPaginado>("/api/catalogo?tipo=COMPONENTE&por_pagina=100"),
+        solicitarApi<CatalogoPaginado>("/api/catalogo?tipo=COMPONENTE&por_pagina=200"),
+        solicitarApi<CatalogoPaginado>("/api/catalogo?tipo=ACCESORIO&por_pagina=200").catch(
+          () => ({ elementos: [] } as unknown as CatalogoPaginado)
+        ),
       ]);
       setCola(respCola);
-      setComponentesCatalogo(respCat.elementos);
+      const mapaArt = new Map<number, ArticuloCatalogo>();
+      for (const a of [...(respComp.elementos || []), ...(respAcc.elementos || [])]) {
+        mapaArt.set(a.id, a);
+      }
+      setComponentesCatalogo(Array.from(mapaArt.values()));
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -338,6 +346,15 @@ export default function PaginaPreparaciones() {
         articulo_id: Number(c.articulo_id),
         cantidad: Number(c.cantidad || 1),
       }));
+    if (cargadorPrepId) {
+      const idCarg = Number(cargadorPrepId);
+      const yaExiste = compsValidos.find((c) => c.articulo_id === idCarg);
+      if (yaExiste) {
+        yaExiste.cantidad += 1;
+      } else {
+        compsValidos.push({ articulo_id: idCarg, cantidad: 1 });
+      }
+    }
 
     const faltantesValidos =
       resultado === "HOSPITAL"
@@ -366,9 +383,10 @@ export default function PaginaPreparaciones() {
           nota: nota.trim(),
         }),
       });
-      setExito("Preparación registrada correctamente.");
+      setExito("Preparación registrada correctamente (comisión y cargador/componentes sumados automáticamente al costo del equipo).");
       setEquipoId("");
       setNota("");
+      setCargadorPrepId("");
       setComponentesUsados([]);
       setRepuestosFaltantes([{ descripcion: "", cantidad: "1" }]);
       await cargarDatos();
@@ -616,6 +634,33 @@ export default function PaginaPreparaciones() {
                 <option value="CEMENTERIO">CEMENTERIO (baja)</option>
               </select>
             </div>
+          </div>
+
+          {/* Cargador asignado al equipo (descuenta stock y suma costo automáticamente) */}
+          <div className="p-3.5 rounded-xl bg-[#FDF0EB]/70 border border-[#E85A28]/30 space-y-1.5">
+            <label className="block text-xs font-black uppercase text-[#E85A28]">
+              Cargador asignado al equipo (opcional — descuenta inventario y suma al costo)
+            </label>
+            <select
+              value={cargadorPrepId}
+              onChange={(e) => setCargadorPrepId(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-semibold text-[#191818]"
+            >
+              <option value="">
+                No asignar cargador del inventario (el equipo ya traía cargador o no requiere)
+              </option>
+              {componentesCatalogo
+                .filter((a) =>
+                  `${a.descripcion} ${a.categoria} ${a.sku}`
+                    .toLowerCase()
+                    .match(/cargador|charger|adaptador|fuente/)
+                )
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.sku} — {c.descripcion}
+                  </option>
+                ))}
+            </select>
           </div>
 
           {/* Componentes usados */}

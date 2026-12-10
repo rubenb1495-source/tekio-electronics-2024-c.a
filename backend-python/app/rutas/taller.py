@@ -536,6 +536,8 @@ def registrar_preparacion(
             )
         )
         costo_componentes_total += costo_ref * Decimal(cant)
+        if "cargador" in (art.descripcion or "").lower() or "charger" in (art.descripcion or "").lower():
+            equipo.incluye_cargador = True
 
     # Actualizar estado y costo interno del equipo (Costo Final = Primer Costo + Componentes + Comisión)
     comision_prep = (
