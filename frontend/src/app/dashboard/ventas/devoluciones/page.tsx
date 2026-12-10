@@ -448,6 +448,11 @@ export default function PaginaDevolucionesGarantias() {
 
           {tipoResolucion === "GARANTIA_COMPONENTE" && (
             <>
+              <div className="md:col-span-3 rounded-xl border border-purple-200 bg-purple-50/70 px-3 py-2 text-xs text-purple-900">
+                <strong>Automático:</strong> Al confirmar, el repuesto nuevo se descuenta de tu stock y el
+                componente malo entregado por el cliente se registra automáticamente en{" "}
+                <strong>Inventario → Componentes Dañados</strong> (origen Garantía) para revisión / reclamo a proveedor.
+              </div>
               <div>
                 <label className="block text-xs font-bold text-neutral-600 mb-1">
                   Componente afectado

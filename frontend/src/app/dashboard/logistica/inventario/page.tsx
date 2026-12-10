@@ -22,6 +22,7 @@ import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
 import PanelPreciosPorModelo from "@/components/PanelPreciosPorModelo";
+import PanelComponentesDanados from "@/components/PanelComponentesDanados";
 import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
 import {
   ErrorApi,
@@ -84,6 +85,7 @@ export default function PaginaInventario() {
     | "precios_modelo"
     | "reporte_diario"
     | "kardex"
+    | "danados"
     | "trazabilidad"
     | "ajustes"
   >("equipos");
@@ -807,6 +809,7 @@ export default function PaginaInventario() {
             id: "kardex",
             label: `Componentes y Accesorios (${totalUnidadesComponentes} uds.)`,
           },
+          { id: "danados", label: "Componentes Dañados" },
           { id: "trazabilidad", label: "Trazabilidad" },
           {
             id: "ajustes",
@@ -823,6 +826,7 @@ export default function PaginaInventario() {
                   | "precios_modelo"
                   | "reporte_diario"
                   | "kardex"
+                  | "danados"
                   | "trazabilidad"
                   | "ajustes"
               )
@@ -863,6 +867,24 @@ export default function PaginaInventario() {
       {/* Pestaña: Reporte Diario de Recibidos y Preparados */}
       {pestana === "reporte_diario" && (
         <PanelReporteDiarioEquipos sucursales={sucursales} />
+      )}
+
+      {/* Pestaña: Componentes Dañados / Cementerio de Piezas */}
+      {pestana === "danados" && (
+        <PanelComponentesDanados
+          sucursales={sucursales}
+          verCostos={verCostos}
+          puedeGestionarEstado={
+            usuario?.rol === "DIRECCION" ||
+            usuario?.rol === "ADMINISTRACION" ||
+            usuario?.rol === "LOGISTICA"
+          }
+          puedeEliminar={
+            usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION"
+          }
+          sucursalPorDefectoId={usuario?.sucursal?.id ?? null}
+          onCambioStock={() => void cargarTodo()}
+        />
       )}
 
       {/* Pestaña 1: Equipos por serial */}

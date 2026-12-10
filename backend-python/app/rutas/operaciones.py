@@ -667,6 +667,51 @@ def crear_devolucion_garantia(
         fecha=fecha_op,
     )
     bd.add(registro)
+    bd.flush()
+
+    if tipo == TipoResolucionDevolucion.GARANTIA_COMPONENTE:
+        from app.modelos_logistica import EstadoComponenteDanado, OrigenComponenteDanado
+        from app.rutas.componentes_danados import registrar_componente_danado_interno
+
+        cliente_nom = venta.cliente.nombre if venta.cliente else "Cliente"
+        desc_danado = (
+            articulo_repuesto.descripcion
+            if articulo_repuesto
+            else (datos.componente_afectado.strip() or "Componente devuelto por garantía")
+        )
+        doc_ref_danado = f"{venta.numero_venta} / {numero_op}"
+        if caso_taller:
+            doc_ref_danado += f" / {caso_taller.numero_caso}"
+        motivo_danado = f"Garantía ({cliente_nom})"
+        if datos.componente_afectado.strip():
+            motivo_danado += f" · {datos.componente_afectado.strip()}"
+        motivo_danado += f": {datos.motivo.strip()}"
+        costo_unit_danado = (
+            (costo_garantia_usd / Decimal(max(1, int(datos.cantidad_repuesto or 1)))).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if costo_garantia_usd > 0
+            else None
+        )
+        registrar_componente_danado_interno(
+            bd,
+            usuario_id=usuario_actual.id,
+            sucursal_id=venta.sucursal_id,
+            descripcion=desc_danado,
+            cantidad=int(datos.cantidad_repuesto or 1),
+            origen=OrigenComponenteDanado.GARANTIA.value,
+            estado=EstadoComponenteDanado.PENDIENTE_REVISION.value,
+            motivo_falla=motivo_danado,
+            articulo_id=articulo_repuesto.id if articulo_repuesto else None,
+            sku=articulo_repuesto.sku if articulo_repuesto else "",
+            equipo_id=equipo_origen.id if equipo_origen else None,
+            serial_equipo=equipo_origen.serial if equipo_origen else "",
+            devolucion_id=registro.id,
+            documento_ref=doc_ref_danado,
+            descontado_stock=False,
+            costo_unitario_usd=costo_unit_danado,
+        )
+
     bd.commit()
 
     dev_completa = (

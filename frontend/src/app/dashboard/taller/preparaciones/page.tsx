@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import ModalCargaMasivaPreparacion from "@/components/ModalCargaMasivaPreparacion";
 import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
+import PanelComponentesDanados from "@/components/PanelComponentesDanados";
 import {
   abrirPdfEnPestanaApi,
   descargarPdfApi,
@@ -99,6 +100,7 @@ export default function PaginaPreparaciones() {
   const [guardando, setGuardando] = useState(false);
   const [modalCargaMasiva, setModalCargaMasiva] = useState(false);
   const [mostrarReporteDiario, setMostrarReporteDiario] = useState(false);
+  const [mostrarDanados, setMostrarDanados] = useState(false);
   const [regularizandoCostos, setRegularizandoCostos] = useState(false);
 
   const regularizarCostosMasivos = async () => {
@@ -427,6 +429,17 @@ export default function PaginaPreparaciones() {
           </button>
           <button
             type="button"
+            onClick={() => setMostrarDanados((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+              mostrarDanados
+                ? "bg-[#191818] text-white border-[#191818]"
+                : "border-red-300 bg-red-50 hover:bg-red-600 text-red-700 hover:text-white"
+            }`}
+          >
+            {mostrarDanados ? "Ocultar Piezas Dañadas" : "Reportar Pieza Dañada"}
+          </button>
+          <button
+            type="button"
             onClick={() => setMostrarReporteDiario((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
               mostrarReporteDiario
@@ -462,6 +475,14 @@ export default function PaginaPreparaciones() {
       </div>
 
       {mostrarReporteDiario && <PanelReporteDiarioEquipos />}
+      {mostrarDanados && (
+        <PanelComponentesDanados
+          verCostos={false}
+          puedeGestionarEstado={false}
+          puedeEliminar={false}
+          origenPorDefecto="TALLER_PREPARACION"
+        />
+      )}
 
       <ModalCargaMasivaPreparacion
         abierto={modalCargaMasiva}
