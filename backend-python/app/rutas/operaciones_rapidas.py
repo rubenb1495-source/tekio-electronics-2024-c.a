@@ -3077,12 +3077,13 @@ def listar_grupos_precio_equipos(
         if len(grp["seriales_muestra"]) < 5:
             grp["seriales_muestra"].append(eq.serial)
         if ver_costos:
-            costo_tot = float(
+            suma_costos = float(
                 (eq.costo_compra_usd or 0)
                 + (eq.costo_flete_usd or 0)
                 + (eq.costo_taller_usd or 0)
             )
-            grp["costos"].append(costo_tot)
+            costo_fin = float(getattr(eq, "costo_final_usd", 0) or 0)
+            grp["costos"].append(max(suma_costos, costo_fin))
 
     resultado: list[dict[str, Any]] = []
     for grp in grupos_map.values():

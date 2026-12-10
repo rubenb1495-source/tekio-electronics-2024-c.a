@@ -759,17 +759,32 @@ async def confirmar_carga_masiva_preparacion(
                 costo_comps_equipo += costo_u * Decimal(comp["cantidad"])
                 componentes_descontados += int(comp["cantidad"])
 
-            if costo_comps_equipo > Decimal("0.00"):
-                equipo.costo_taller_usd = _d2(Decimal(equipo.costo_taller_usd or 0) + costo_comps_equipo)
-                base_primer = Decimal(equipo.primer_costo_usd or 0)
-                if base_primer <= Decimal("0.00"):
-                    base_primer = _d2(Decimal(equipo.costo_compra_usd or 0) + Decimal(equipo.costo_flete_usd or 0))
-                equipo.costo_final_usd = _d2(
-                    base_primer
-                    + Decimal(equipo.costo_taller_usd or 0)
-                    + Decimal(equipo.comision_preparacion_usd or 0)
+            # 2b. Sumar costo de componentes/cargadores + comisión de preparación ($1.00 si aún no tenía) al costo del equipo
+            comision_nueva = (
+                Decimal("1.00")
+                if Decimal(equipo.comision_preparacion_usd or 0) <= Decimal("0.00")
+                else Decimal("0.00")
+            )
+            if comision_nueva > Decimal("0.00"):
+                equipo.comision_preparacion_usd = _d2(
+                    Decimal(equipo.comision_preparacion_usd or 0) + comision_nueva
+                )
+            incremento_taller = _d2(costo_comps_equipo + comision_nueva)
+            if incremento_taller > Decimal("0.00"):
+                equipo.costo_taller_usd = _d2(
+                    Decimal(equipo.costo_taller_usd or 0) + incremento_taller
                 )
                 costo_total_componentes += costo_comps_equipo
+            base_primer = Decimal(equipo.primer_costo_usd or 0)
+            if base_primer <= Decimal("0.00"):
+                base_primer = _d2(
+                    Decimal(equipo.costo_compra_usd or 0)
+                    + Decimal(equipo.costo_flete_usd or 0)
+                )
+                equipo.primer_costo_usd = base_primer
+            equipo.costo_final_usd = _d2(
+                base_primer + Decimal(equipo.costo_taller_usd or 0)
+            )
 
             # 3. Requisiciones de repuestos o pase a LISTO
             if fila["requisiciones_crear"]:
@@ -805,8 +820,13 @@ async def confirmar_carga_masiva_preparacion(
                 equipo.estado = EstadoEquipo.LISTO.value
                 equipos_listos += 1
 
-            # 4. Registrar Preparacion y MovimientoInventario del equipo para trazabilidad completa
-            from app.modelos_taller import Preparacion, ResultadoPreparacion, TipoPreparacion
+            # 4. Registrar Preparacion, PreparacionComponente y MovimientoInventario del equipo para trazabilidad completa
+            from app.modelos_taller import (
+                Preparacion,
+                PreparacionComponente,
+                ResultadoPreparacion,
+                TipoPreparacion,
+            )
 
             tec_obj = None
             if equipo.tecnico_revision:
@@ -830,17 +850,26 @@ async def confirmar_carga_masiva_preparacion(
                 .first()
             )
             if prep_existente is None:
-                bd.add(
-                    Preparacion(
-                        equipo_id=equipo.id,
-                        tecnico_id=tec_id_final,
-                        fecha=equipo.fecha_revision_tecnica or hoy,
-                        tipo=TipoPreparacion.ESTANDAR.value,
-                        pago_tecnico_usd=Decimal("1.00"),
-                        resultado=res_prep,
-                        nota=(equipo.observaciones_tecnico or "Carga masiva de preparación (28 cols)")[:500],
-                    )
+                prep_nueva = Preparacion(
+                    equipo_id=equipo.id,
+                    tecnico_id=tec_id_final,
+                    fecha=equipo.fecha_revision_tecnica or hoy,
+                    tipo=TipoPreparacion.ESTANDAR.value,
+                    pago_tecnico_usd=Decimal("1.00"),
+                    resultado=res_prep,
+                    nota=(equipo.observaciones_tecnico or "Carga masiva de preparación (28 cols)")[:500],
                 )
+                bd.add(prep_nueva)
+                bd.flush()
+                for comp in fila["componentes_descontar"]:
+                    bd.add(
+                        PreparacionComponente(
+                            preparacion_id=prep_nueva.id,
+                            articulo_id=comp["articulo_id"],
+                            cantidad=int(comp["cantidad"]),
+                            costo_unitario_snapshot_usd=_d2(comp.get("costo_unitario_usd", 0)),
+                        )
+                    )
             bd.add(
                 MovimientoInventario(
                     tipo=TipoMovimientoInventario.TALLER.value,
