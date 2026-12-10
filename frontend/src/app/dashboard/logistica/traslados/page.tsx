@@ -395,7 +395,7 @@ export default function PaginaTraslados() {
                   className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Etiquetas 40×30
+                  Etiquetas 50×30
                 </button>
                 <button
                   type="button"
@@ -541,11 +541,11 @@ export default function PaginaTraslados() {
                                 `/api/logistica/traslados/${t.id}/etiquetas-pdf?formato=termica`
                               )
                             }
-                            title="Imprimir en serie las etiquetas térmicas 40×30mm con serial y QR de cada equipo del traslado"
+                            title="Imprimir en serie las etiquetas térmicas 50×30mm con serial y QR de cada equipo del traslado"
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
                           >
                             <Printer className="w-3.5 h-3.5" />
-                            Etiquetas 40×30
+                            Etiquetas 50×30
                           </button>
                           <button
                             type="button"

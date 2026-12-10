@@ -897,7 +897,7 @@ export default function PaginaInventario() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
-                {imprimiendoSerie ? "Generando..." : "Imprimir en Serie · Térmica 40×30"}
+                {imprimiendoSerie ? "Generando..." : "Imprimir en Serie · Térmica 50×30"}
               </button>
               <button
                 type="button"
@@ -1123,7 +1123,7 @@ export default function PaginaInventario() {
                             <button
                               type="button"
                               onClick={() => void reimprimirEtiqueta(eq.serial, "termica")}
-                              title="Reimprimir etiqueta térmica (80x50mm)"
+                              title="Reimprimir etiqueta térmica (50x30mm horizontal)"
                               className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-[#191818] hover:text-white text-xs font-bold text-[#191818] transition-colors cursor-pointer"
                             >
                               <Printer className="w-3.5 h-3.5 text-[#E85A28]" />
