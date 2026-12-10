@@ -805,6 +805,57 @@ async def confirmar_carga_masiva_preparacion(
                 equipo.estado = EstadoEquipo.LISTO.value
                 equipos_listos += 1
 
+            # 4. Registrar Preparacion y MovimientoInventario del equipo para trazabilidad completa
+            from app.modelos_taller import Preparacion, ResultadoPreparacion, TipoPreparacion
+
+            tec_obj = None
+            if equipo.tecnico_revision:
+                tec_obj = (
+                    bd.query(Usuario)
+                    .filter(Usuario.nombre.ilike(f"%{equipo.tecnico_revision.strip()}%"))
+                    .first()
+                )
+            tec_id_final = tec_obj.id if tec_obj else usuario_actual.id
+            res_prep = (
+                ResultadoPreparacion.HOSPITAL.value
+                if fila["requisiciones_crear"]
+                else ResultadoPreparacion.LISTO.value
+            )
+            prep_existente = (
+                bd.query(Preparacion)
+                .filter(
+                    Preparacion.equipo_id == equipo.id,
+                    Preparacion.fecha == equipo.fecha_revision_tecnica,
+                )
+                .first()
+            )
+            if prep_existente is None:
+                bd.add(
+                    Preparacion(
+                        equipo_id=equipo.id,
+                        tecnico_id=tec_id_final,
+                        fecha=equipo.fecha_revision_tecnica or hoy,
+                        tipo=TipoPreparacion.ESTANDAR.value,
+                        pago_tecnico_usd=Decimal("1.00"),
+                        resultado=res_prep,
+                        nota=(equipo.observaciones_tecnico or "Carga masiva de preparación (28 cols)")[:500],
+                    )
+                )
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.TALLER.value,
+                    articulo_id=equipo.articulo_id,
+                    equipo_id=equipo.id,
+                    sucursal_id=equipo.ubicacion_id,
+                    cantidad=0,
+                    costo_unitario_usd=costo_comps_equipo,
+                    documento_ref="CARGA-MASIVA-PREP",
+                    motivo=f"Preparación técnica (Carga Masiva) por {equipo.tecnico_revision} -> {equipo.estado}"
+                    + (f" | {equipo.observaciones_tecnico}" if equipo.observaciones_tecnico else ""),
+                    usuario_id=tec_id_final,
+                )
+            )
+
             equipos_actualizados += 1
 
         # Asiento contable cuadrado de reclasificación de componentes -> inventario equipos (1.1.04 / 1.1.05)

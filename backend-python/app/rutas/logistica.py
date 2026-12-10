@@ -2295,7 +2295,7 @@ def obtener_trazabilidad_serial(
         for m in movimientos
     ]
     for aud in auditorias:
-        ts_aud = getattr(aud, "fecha_hora", None) or getattr(aud, "creado_en", None)
+        ts_aud = getattr(aud, "fecha", None) or getattr(aud, "fecha_hora", None) or getattr(aud, "creado_en", None)
         historial_procesos.append(
             {
                 "fecha": ts_aud.isoformat() if ts_aud else None,
@@ -2370,10 +2370,64 @@ def obtener_trazabilidad_serial(
         if (getattr(equipo, "costo_final_usd", None) or Decimal("0")) > Decimal("0")
         else (primer_costo + total_comp_usd + comision_prep)
     )
+
+    # Incluir preparación registrada por Carga Masiva (28 cols) si existe fecha_revision_tecnica o tecnico_revision
+    fecha_rev_tec = getattr(equipo, "fecha_revision_tecnica", None)
+    tecnico_rev = (getattr(equipo, "tecnico_revision", None) or "").strip()
+    obs_tec = (getattr(equipo, "observaciones_tecnico", None) or "").strip()
+    bat_salud = (getattr(equipo, "bateria_salud_real", None) or "").strip()
+    tiene_prep_masiva = bool(fecha_rev_tec or tecnico_rev)
+    fechas_prep_db = {p.fecha for p in preparaciones if p.fecha}
+    mostrar_prep_masiva = tiene_prep_masiva and (
+        not preparaciones or (fecha_rev_tec is not None and fecha_rev_tec not in fechas_prep_db)
+    )
+
+    if mostrar_prep_masiva:
+        fecha_iso_prep = (
+            f"{fecha_rev_tec.isoformat()}T12:00:00"
+            if fecha_rev_tec
+            else (equipo.creado_en.isoformat() if equipo.creado_en else "")
+        )
+        partes_nota_prep = [
+            f"Preparación técnica (Carga Masiva) · Estado: {equipo.estado}",
+            f"Specs: {equipo.configuracion}" if equipo.configuracion else "",
+            f"Batería: {bat_salud}" if bat_salud else "",
+            f"Obs: {obs_tec}" if obs_tec else "",
+        ]
+        motivo_prep = " | ".join(p for p in partes_nota_prep if p)
+        ya_en_movs = any(
+            (m.documento_ref or "").upper() == "CARGA-MASIVA-PREP" for m in movimientos
+        )
+        if not ya_en_movs:
+            linea_tiempo.append(
+                {
+                    "fecha": fecha_iso_prep,
+                    "tipo": "PREPARACION",
+                    "sucursal": equipo.ubicacion.nombre if equipo.ubicacion else None,
+                    "documento_ref": "CARGA-MASIVA-PREP",
+                    "motivo": motivo_prep,
+                    "usuario": tecnico_rev or "Técnico",
+                }
+            )
+            linea_tiempo.sort(key=lambda x: str(x.get("fecha") or ""))
+            historial_procesos.append(
+                {
+                    "fecha": fecha_iso_prep,
+                    "evento": "PREPARACION_MASIVA",
+                    "usuario": tecnico_rev or "Técnico",
+                    "sucursal": equipo.ubicacion.nombre if equipo.ubicacion else None,
+                    "notas": motivo_prep,
+                }
+            )
+            historial_procesos.sort(key=lambda x: str(x.get("fecha") or ""))
+
     preparacion_info: dict[str, Any] = {
         "componentes_agregados": componentes_lista,
-        "cantidad_preparaciones": len(preparaciones),
+        "cantidad_preparaciones": len(preparaciones) + (1 if mostrar_prep_masiva else 0),
         "estado_actual": equipo.estado,
+        "tecnico_revision": tecnico_rev or (preparaciones[-1].tecnico.nombre if preparaciones and preparaciones[-1].tecnico else None),
+        "fecha_revision_tecnica": fecha_rev_tec.isoformat() if fecha_rev_tec else (preparaciones[-1].fecha.isoformat() if preparaciones and preparaciones[-1].fecha else None),
+        "observaciones_tecnico": obs_tec or (preparaciones[-1].nota if preparaciones else ""),
     }
     if incluir_costos:
         preparacion_info["primer_costo_usd"] = redondear_usd(primer_costo)
