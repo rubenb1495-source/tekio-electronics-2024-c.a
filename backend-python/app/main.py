@@ -2504,6 +2504,80 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-NVME256-1012] ERROR {_exc_nvme}", flush=True)
             bd.rollback()
 
+        # Regularización automática idempotente: $1.00 comisión de preparación a equipos ya cargados por Carga Masiva (28 cols)
+        try:
+            from decimal import Decimal as _D_prep
+            from sqlalchemy import or_ as _or_prep
+            from app.modelos import Usuario as _UsrPrep
+            from app.modelos_logistica import Equipo as _EqPrep, EstadoEquipo as _EstEqPrep
+            from app.modelos_taller import (
+                Preparacion as _PrepAuto,
+                ResultadoPreparacion as _ResPrepAuto,
+                TipoPreparacion as _TipPrepAuto,
+            )
+
+            _cands_prep = (
+                bd.query(_EqPrep)
+                .filter(
+                    _or_prep(
+                        _EqPrep.fecha_revision_tecnica.isnot(None),
+                        (_EqPrep.tecnico_revision.isnot(None)) & (_EqPrep.tecnico_revision != ""),
+                    ),
+                    (_EqPrep.comision_preparacion_usd.is_(None))
+                    | (_EqPrep.comision_preparacion_usd <= _D_prep("0.00")),
+                )
+                .all()
+            )
+            if _cands_prep:
+                _usrs_p = bd.query(_UsrPrep).all()
+                _u_def = next((u for u in _usrs_p if u.rol == "DIRECCION"), None) or _usrs_p[0]
+                _n_reg = 0
+                for _eqp in _cands_prep:
+                    _com_p = _D_prep("1.00")
+                    _eqp.comision_preparacion_usd = _com_p
+                    _eqp.costo_taller_usd = (_eqp.costo_taller_usd or _D_prep("0.00")) + _com_p
+                    _base_p = _eqp.primer_costo_usd or _D_prep("0.00")
+                    if _base_p <= _D_prep("0.00"):
+                        _base_p = (_eqp.costo_compra_usd or _D_prep("0.00")) + (_eqp.costo_flete_usd or _D_prep("0.00"))
+                        _eqp.primer_costo_usd = _base_p
+                    _eqp.costo_final_usd = _base_p + (_eqp.costo_taller_usd or _D_prep("0.00"))
+                    _f_p = _eqp.fecha_revision_tecnica or _date.today()
+                    if (
+                        bd.query(_PrepAuto)
+                        .filter(_PrepAuto.equipo_id == _eqp.id, _PrepAuto.fecha == _f_p)
+                        .first()
+                        is None
+                    ):
+                        _tnom = (_eqp.tecnico_revision or "").strip().lower()
+                        _tid = _u_def.id
+                        if _tnom:
+                            for _up in _usrs_p:
+                                if _tnom in (_up.nombre or "").lower() or (_up.nombre or "").lower() in _tnom:
+                                    _tid = _up.id
+                                    break
+                        _rp = (
+                            _ResPrepAuto.HOSPITAL.value
+                            if _eqp.estado in (_EstEqPrep.HOSPITAL.value, _EstEqPrep.POR_INCIDENCIA.value)
+                            else _ResPrepAuto.LISTO.value
+                        )
+                        bd.add(
+                            _PrepAuto(
+                                equipo_id=_eqp.id,
+                                tecnico_id=_tid,
+                                fecha=_f_p,
+                                tipo=_TipPrepAuto.ESTANDAR.value,
+                                pago_tecnico_usd=_com_p,
+                                resultado=_rp,
+                                nota=(_eqp.observaciones_tecnico or "Regularización Carga Masiva de preparación")[:500],
+                            )
+                        )
+                    _n_reg += 1
+                bd.commit()
+                print(f"[SYNC-PREP-COMISION-1012] Regularizados {_n_reg} equipos con $1.00 de preparación.", flush=True)
+        except Exception as _exc_prep_auto:
+            print(f"[SYNC-PREP-COMISION-1012] ERROR {_exc_prep_auto}", flush=True)
+            bd.rollback()
+
         # Carga idempotente de Activos Fijos de Tekio Central (50 activos / 57 unidades / $5,690.00)
         try:
             from datetime import date as _d_af

@@ -2475,6 +2475,54 @@ def obtener_trazabilidad_serial(
     venta_info: dict[str, Any] | None = None
     if det_venta is not None and det_venta.venta is not None:
         v = det_venta.venta
+        # Detectar si en la misma venta se incluyó un cargador bonificado ($0 venta) con costo interno
+        otras_lineas = (
+            bd.query(VentaDetalle)
+            .options(joinedload(VentaDetalle.articulo))
+            .filter(
+                VentaDetalle.venta_id == v.id,
+                VentaDetalle.equipo_id.is_(None),
+            )
+            .all()
+        )
+        costo_cargador_venta = Decimal("0.00")
+        for ol in otras_lineas:
+            desc_ol = (
+                (ol.articulo.descripcion if ol.articulo else "")
+                or getattr(ol, "descripcion", "")
+                or ""
+            )
+            if "cargador" in desc_ol.lower() or "charger" in desc_ol.lower():
+                p_ol = Decimal(
+                    str(
+                        ol.precio_pactado_usd
+                        if ol.precio_pactado_usd is not None
+                        else (ol.precio_promo_usd or 0)
+                    )
+                )
+                c_ol = Decimal(str(getattr(ol, "costo_unitario_usd", 0) or 0))
+                if p_ol <= Decimal("0.00") and c_ol > Decimal("0.00"):
+                    sub_ol = c_ol * Decimal(ol.cantidad or 1)
+                    costo_cargador_venta += sub_ol
+                    fila_carg_vta: dict[str, Any] = {
+                        "sku": ol.articulo.sku if ol.articulo else "CARGADOR",
+                        "descripcion": f"{desc_ol} (incluido en {v.numero_venta})",
+                        "cantidad": int(ol.cantidad or 1),
+                        "fecha": v.fecha.isoformat() if v.fecha else None,
+                        "tecnico": v.asesor.nombre if v.asesor else None,
+                    }
+                    if incluir_costos:
+                        fila_carg_vta["costo_unitario_usd"] = redondear_usd(c_ol)
+                        fila_carg_vta["costo_total_usd"] = redondear_usd(sub_ol)
+                    componentes_lista.append(fila_carg_vta)
+
+        if costo_cargador_venta > Decimal("0.00"):
+            total_comp_usd += costo_cargador_venta
+            costo_final_calc = Decimal(costo_final_calc) + costo_cargador_venta
+            if incluir_costos:
+                preparacion_info["total_componentes_usd"] = redondear_usd(total_comp_usd)
+                preparacion_info["costo_final_usd"] = redondear_usd(costo_final_calc)
+
         precio_vta = det_venta.precio_pactado_usd if det_venta.precio_pactado_usd is not None else det_venta.precio_promo_usd
         venta_info = {
             "venta_id": v.id,
