@@ -2900,7 +2900,7 @@ def listar_grupos_precio_equipos(
     estado: str | None = Query(default=None),
     busqueda: str | None = Query(default=None),
     solo_sin_precio: bool = Query(default=False),
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PRECIO_MASIVO)),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     """Agrupa los equipos activos (excl. VENDIDO y CEMENTERIO) por modelo y especificaciones para asignar precios en lote."""
