@@ -227,6 +227,8 @@ export default function PaginaInventario() {
   const [editCostoTaller, setEditCostoTaller] = useState("");
   const [editNotaEq, setEditNotaEq] = useState("");
   const [guardandoEquipo, setGuardandoEquipo] = useState(false);
+  const [cargadorSelId, setCargadorSelId] = useState("");
+  const [asignandoCargador, setAsignandoCargador] = useState(false);
 
   // Modal ajuste
   const [modalAjuste, setModalAjuste] = useState(false);
@@ -467,8 +469,83 @@ export default function PaginaInventario() {
       eq.costo_taller_usd !== undefined ? String(eq.costo_taller_usd) : ""
     );
     setEditNotaEq(eq.nota || "");
+    setCargadorSelId("");
     setError(null);
     setExito(null);
+  };
+
+  const componentesConStockParaEquipo = useMemo(() => {
+    const mapa = new Map<
+      number,
+      { articulo_id: number; sku: string; descripcion: string; stock: number; costo?: number }
+    >();
+    for (const s of kardex?.saldos || []) {
+      if (s.stock_actual <= 0) continue;
+      const prev = mapa.get(s.articulo_id);
+      if (prev) {
+        prev.stock += s.stock_actual;
+      } else {
+        mapa.set(s.articulo_id, {
+          articulo_id: s.articulo_id,
+          sku: s.sku,
+          descripcion: s.descripcion,
+          stock: s.stock_actual,
+          costo: s.costo_referencia_usd,
+        });
+      }
+    }
+    return Array.from(mapa.values()).sort((a, b) => {
+      const aCarg = a.descripcion.toLowerCase().includes("cargador") ? 0 : 1;
+      const bCarg = b.descripcion.toLowerCase().includes("cargador") ? 0 : 1;
+      if (aCarg !== bCarg) return aCarg - bCarg;
+      return a.descripcion.localeCompare(b.descripcion);
+    });
+  }, [kardex]);
+
+  const asignarCargadorACostoEquipo = async () => {
+    if (!equipoEditar || !cargadorSelId) return;
+    setAsignandoCargador(true);
+    setError(null);
+    setExito(null);
+    try {
+      const compSel = componentesConStockParaEquipo.find(
+        (c) => String(c.articulo_id) === cargadorSelId
+      );
+      const res = await solicitarApi<{
+        equipo?: { costo_taller_usd?: number };
+        costo_taller_usd?: number;
+      }>(`/api/taller/preparaciones/${equipoEditar.id}/componentes`, {
+        method: "POST",
+        body: JSON.stringify({
+          articulo_id: Number(cargadorSelId),
+          cantidad: 1,
+          nota: compSel
+            ? `Asignado desde Inventario: ${compSel.descripcion}`
+            : "Cargador / componente asignado desde Inventario",
+        }),
+      });
+      setEditTraeCargador(true);
+      const nuevoTaller = res?.equipo?.costo_taller_usd ?? res?.costo_taller_usd;
+      if (nuevoTaller !== undefined) {
+        setEditCostoTaller(String(nuevoTaller));
+      } else if (compSel?.costo) {
+        setEditCostoTaller(String(Number(editCostoTaller || 0) + compSel.costo));
+      }
+      setCargadorSelId("");
+      setExito(
+        `Componente "${compSel?.descripcion || "Cargador"}" descontado del stock y sumado al costo del equipo ${equipoEditar.serial}.`
+      );
+      await cargarTodo();
+    } catch (err) {
+      setError(
+        extraerMensajeError(
+          err,
+          "No se pudo asignar el cargador / componente al equipo."
+        )
+      );
+    } finally {
+      setAsignandoCargador(false);
+    }
   };
 
   const manejarGuardarEdicionEquipo = async (
@@ -1668,6 +1745,39 @@ export default function PaginaInventario() {
                   Especificaciones verificadas (etiqueta final)
                 </label>
               </div>
+
+              {/* Asignar Cargador / Componente del inventario y sumarlo al costo real del equipo */}
+              {equipoEditar.estado !== "VENDIDO" &&
+                componentesConStockParaEquipo.length > 0 && (
+                  <div className="p-3 rounded-xl bg-[#FDF0EB]/70 border border-[#E85A28]/30 space-y-2">
+                    <p className="text-[11px] font-black uppercase text-[#E85A28]">
+                      Asignar Cargador o Componente del Inventario (descuenta stock y suma al costo)
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={cargadorSelId}
+                        onChange={(e) => setCargadorSelId(e.target.value)}
+                        className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#191818]"
+                      >
+                        <option value="">Selecciona cargador / componente con stock...</option>
+                        {componentesConStockParaEquipo.map((c) => (
+                          <option key={c.articulo_id} value={c.articulo_id}>
+                            {c.descripcion} [{c.sku}] · Stock: {c.stock}
+                            {verCostos && c.costo ? ` · Costo: ${formatearUsd(c.costo)}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!cargadorSelId || asignandoCargador}
+                        onClick={() => void asignarCargadorACostoEquipo()}
+                        className="px-3 py-1.5 rounded-xl bg-[#191818] hover:bg-neutral-800 disabled:opacity-40 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        {asignandoCargador ? "Asignando..." : "+ Asignar y Sumar Costo"}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

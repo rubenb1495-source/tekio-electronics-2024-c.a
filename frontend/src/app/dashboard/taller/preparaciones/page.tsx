@@ -98,6 +98,41 @@ export default function PaginaPreparaciones() {
   const [guardando, setGuardando] = useState(false);
   const [modalCargaMasiva, setModalCargaMasiva] = useState(false);
   const [mostrarReporteDiario, setMostrarReporteDiario] = useState(false);
+  const [regularizandoCostos, setRegularizandoCostos] = useState(false);
+
+  const regularizarCostosMasivos = async () => {
+    setRegularizandoCostos(true);
+    setError(null);
+    setExito(null);
+    try {
+      const res = await solicitarApi<{
+        equipos_actualizados: number;
+        preparaciones_creadas: number;
+        total_comision_agregada_usd: number;
+      }>("/api/inventario/equipos/regularizar-costos-preparacion", {
+        method: "POST",
+      });
+      if (res.equipos_actualizados === 0) {
+        setExito(
+          "Todos los equipos de Carga Masiva ya tenían su costo de preparación ($1.00) cargado."
+        );
+      } else {
+        setExito(
+          `Regularizados ${res.equipos_actualizados} equipo(s) (+$${res.total_comision_agregada_usd.toFixed(2)} en costos de preparación) y ${res.preparaciones_creadas} preparación(es) registradas.`
+        );
+      }
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        extraerMensajeError(
+          err,
+          "No se pudieron regularizar los costos de preparación."
+        )
+      );
+    } finally {
+      setRegularizandoCostos(false);
+    }
+  };
 
   // Cambio de estado individual y masivo en cola
   const [seleccionadosIds, setSeleccionadosIds] = useState<number[]>([]);
@@ -362,6 +397,16 @@ export default function PaginaPreparaciones() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={regularizandoCostos}
+            onClick={() => void regularizarCostosMasivos()}
+            title="Aplica retroactivamente $1.00 de costo de preparación a equipos ya cargados por Excel 28 cols que quedaron sin comisión"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            {regularizandoCostos ? "Regularizando..." : "Regularizar $1 Prep. Masiva"}
+          </button>
           <button
             type="button"
             onClick={() => setMostrarReporteDiario((v) => !v)}

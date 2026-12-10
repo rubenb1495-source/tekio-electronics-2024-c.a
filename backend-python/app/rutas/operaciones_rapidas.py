@@ -4321,3 +4321,105 @@ def verificar_integridad_mensual(
         },
         "eventos_criticos": eventos_criticos,
     }
+
+
+@enrutador.post("/inventario/equipos/regularizar-costos-preparacion")
+def regularizar_costos_preparacion_masiva(
+    usuario_actual: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Aplica retroactivamente $1.00 de comisión de preparación + registro en Preparaciones a equipos ya cargados por Carga Masiva sin comisión."""
+    from app.modelos_taller import Preparacion, ResultadoPreparacion, TipoPreparacion
+
+    hoy = obtener_fecha_hoy()
+    candidatos = (
+        bd.query(Equipo)
+        .filter(
+            or_(
+                Equipo.fecha_revision_tecnica.isnot(None),
+                (Equipo.tecnico_revision.isnot(None)) & (Equipo.tecnico_revision != ""),
+            ),
+            (Equipo.comision_preparacion_usd.is_(None))
+            | (Equipo.comision_preparacion_usd <= Decimal("0.00")),
+        )
+        .all()
+    )
+
+    usuarios_cache = bd.query(Usuario).all()
+    actualizados = 0
+    preps_creadas = 0
+    seriales_muestra: list[str] = []
+
+    for eq in candidatos:
+        com = Decimal("1.00")
+        eq.comision_preparacion_usd = com
+        eq.costo_taller_usd = _r2(Decimal(eq.costo_taller_usd or 0) + com)
+        base_primer = Decimal(eq.primer_costo_usd or 0)
+        if base_primer <= Decimal("0.00"):
+            base_primer = _r2(
+                Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)
+            )
+            eq.primer_costo_usd = base_primer
+        eq.costo_final_usd = _r2(base_primer + Decimal(eq.costo_taller_usd or 0))
+        actualizados += 1
+        if len(seriales_muestra) < 20:
+            seriales_muestra.append(eq.serial)
+
+        fecha_prep = eq.fecha_revision_tecnica or hoy
+        prep_ex = (
+            bd.query(Preparacion)
+            .filter(Preparacion.equipo_id == eq.id, Preparacion.fecha == fecha_prep)
+            .first()
+        )
+        if prep_ex is None:
+            tec_nom = (eq.tecnico_revision or "").strip().lower()
+            tec_id = usuario_actual.id
+            if tec_nom:
+                for u in usuarios_cache:
+                    if tec_nom in (u.nombre or "").lower() or (u.nombre or "").lower() in tec_nom:
+                        tec_id = u.id
+                        break
+            res_p = (
+                ResultadoPreparacion.HOSPITAL.value
+                if eq.estado in (EstadoEquipo.HOSPITAL.value, EstadoEquipo.POR_INCIDENCIA.value)
+                else ResultadoPreparacion.LISTO.value
+            )
+            bd.add(
+                Preparacion(
+                    equipo_id=eq.id,
+                    tecnico_id=tec_id,
+                    fecha=fecha_prep,
+                    tipo=TipoPreparacion.ESTANDAR.value,
+                    pago_tecnico_usd=com,
+                    resultado=res_p,
+                    nota=(eq.observaciones_tecnico or "Regularización Carga Masiva de preparación")[:500],
+                )
+            )
+            preps_creadas += 1
+
+    if actualizados > 0:
+        registrar_auditoria(
+            bd,
+            usuario=usuario_actual,
+            modulo="TALLER_PREPARACION",
+            accion="REGULARIZAR_COSTOS_PREPARACION_MASIVA",
+            entidad_id=f"LOTE-{hoy.isoformat()}",
+            detalle_anterior={},
+            detalle_nuevo={
+                "equipos_actualizados": actualizados,
+                "preparaciones_creadas": preps_creadas,
+                "comision_unitaria_usd": 1.0,
+                "seriales_muestra": seriales_muestra,
+            },
+        )
+        bd.commit()
+
+    return {
+        "ok": True,
+        "equipos_actualizados": actualizados,
+        "preparaciones_creadas": preps_creadas,
+        "total_comision_agregada_usd": round(actualizados * 1.0, 2),
+        "seriales_muestra": seriales_muestra,
+    }
