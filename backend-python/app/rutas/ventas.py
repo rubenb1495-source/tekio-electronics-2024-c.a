@@ -626,8 +626,27 @@ def serializar_venta(venta: Venta, incluir_costos: bool) -> dict[str, Any]:
             else:
                 base_comercial += sub
 
+        from app.modelos_admin_finanzas import NominaEmpleado as _NomEmpVta
+        from app.servicios.nomina_calculo import resolver_porcentaje_comision_venta
+
+        pct_asesor_vta = Decimal("2.00")
+        if venta.asesor_id is not None:
+            _sess_v = Session.object_session(venta)
+            _emp_v = (
+                _sess_v.query(_NomEmpVta)
+                .filter(_NomEmpVta.usuario_id == venta.asesor_id)
+                .first()
+                if _sess_v is not None
+                else None
+            )
+            pct_asesor_vta = resolver_porcentaje_comision_venta(
+                _emp_v, getattr(venta, "origen_venta", "PASILLO") or "PASILLO"
+            )
+
         com_asesor = (
-            (base_comercial * Decimal("0.01")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            (base_comercial * pct_asesor_vta / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
             if venta.asesor_id is not None
             else Decimal("0.00")
         )
@@ -648,10 +667,11 @@ def serializar_venta(venta: Venta, incluir_costos: bool) -> dict[str, Any]:
 
         datos["costo_total_usd"] = redondear_usd(total_costo)
         datos["costo_equipo_final_usd"] = redondear_usd(total_costo)
+        datos["comision_asesora_usd"] = redondear_usd(com_asesor)
         datos["comision_total_venta_usd"] = redondear_usd(comision_total)
         datos["margen_neto_real_usd"] = redondear_usd(margen_neto_real)
         datos["margen_neto_real_pct"] = margen_pct
-        datos["utilidad_real_usd"] = redondear_usd(total_real - total_costo)
+        datos["utilidad_real_usd"] = redondear_usd(total_real - total_costo - com_asesor)
         datos["precio_regular_bs"] = redondear_usd(getattr(venta, "precio_regular_bs", Decimal("0")) or Decimal("0"))
         datos["monto_financiado_cashea_usd"] = redondear_usd(getattr(venta, "monto_financiado_cashea_usd", Decimal("0")) or Decimal("0"))
         datos["comision_cashea_venta_total_usd"] = redondear_usd(getattr(venta, "comision_cashea_venta_total_usd", Decimal("0")) or Decimal("0"))

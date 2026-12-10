@@ -2578,6 +2578,58 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-PREP-COMISION-1012] ERROR {_exc_prep_auto}", flush=True)
             bd.rollback()
 
+        # Asignar costo real de CARG-TIPO-C al serial PF242DG2 si aún no lo tiene cargado
+        try:
+            from decimal import Decimal as _D_c2
+            from app.modelos import CatalogoArticulo as _ArtC2, CatalogoPrecio as _PreC2, Usuario as _UsrC2
+            from app.modelos_contabilidad import ComponenteInstaladoEquipo as _CompInstC2
+            from app.modelos_logistica import Equipo as _EqC2
+
+            _eq_pf = bd.query(_EqC2).filter(_EqC2.serial == "PF242DG2").first()
+            _art_ct = bd.query(_ArtC2).filter(_ArtC2.sku == "CARG-TIPO-C").first()
+            if _eq_pf is not None and _art_ct is not None:
+                _ya_c2 = (
+                    bd.query(_CompInstC2)
+                    .filter(
+                        _CompInstC2.equipo_id == _eq_pf.id,
+                        _CompInstC2.articulo_id == _art_ct.id,
+                    )
+                    .first()
+                )
+                if _ya_c2 is None:
+                    _pre_ct = (
+                        bd.query(_PreC2)
+                        .filter(_PreC2.articulo_id == _art_ct.id)
+                        .order_by(_PreC2.fecha_vigencia.desc(), _PreC2.id.desc())
+                        .first()
+                    )
+                    _costo_ct = _D_c2(str(_pre_ct.costo_referencia_usd)) if (_pre_ct and _pre_ct.costo_referencia_usd) else _D_c2("0.00")
+                    if _costo_ct > _D_c2("0.00"):
+                        _u_d2 = bd.query(_UsrC2).filter(_UsrC2.rol == "DIRECCION").first()
+                        bd.add(
+                            _CompInstC2(
+                                equipo_id=_eq_pf.id,
+                                articulo_id=_art_ct.id,
+                                cantidad=1,
+                                costo_unitario_usd=_costo_ct,
+                                costo_total_usd=_costo_ct,
+                                nota="Cargador CARG-TIPO-C incluido en venta (asignado a costo del equipo)",
+                                instalado_por_id=_u_d2.id if _u_d2 else None,
+                            )
+                        )
+                        _eq_pf.incluye_cargador = True
+                        _eq_pf.costo_taller_usd = (_eq_pf.costo_taller_usd or _D_c2("0.00")) + _costo_ct
+                        _base_pf = _eq_pf.primer_costo_usd or _D_c2("0.00")
+                        if _base_pf <= _D_c2("0.00"):
+                            _base_pf = (_eq_pf.costo_compra_usd or _D_c2("0.00")) + (_eq_pf.costo_flete_usd or _D_c2("0.00"))
+                            _eq_pf.primer_costo_usd = _base_pf
+                        _eq_pf.costo_final_usd = _base_pf + (_eq_pf.costo_taller_usd or _D_c2("0.00"))
+                        bd.commit()
+                        print(f"[SYNC-CARG-PF242DG2-1012] Sumado CARG-TIPO-C (${_costo_ct}) a PF242DG2.", flush=True)
+        except Exception as _exc_c2:
+            print(f"[SYNC-CARG-PF242DG2-1012] ERROR {_exc_c2}", flush=True)
+            bd.rollback()
+
         # Carga idempotente de Activos Fijos de Tekio Central (50 activos / 57 unidades / $5,690.00)
         try:
             from datetime import date as _d_af

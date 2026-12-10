@@ -2474,56 +2474,106 @@ def obtener_trazabilidad_serial(
     )
     venta_info: dict[str, Any] | None = None
     if det_venta is not None and det_venta.venta is not None:
+        from app.modelos import CatalogoPrecio as _CatPreTraz
+        from app.modelos_admin_finanzas import NominaEmpleado as _NomEmpTraz
+        from app.servicios.nomina_calculo import resolver_porcentaje_comision_venta
+
         v = det_venta.venta
-        # Detectar si en la misma venta se incluyó un cargador bonificado ($0 venta) con costo interno
-        otras_lineas = (
-            bd.query(VentaDetalle)
-            .options(joinedload(VentaDetalle.articulo))
-            .filter(
-                VentaDetalle.venta_id == v.id,
-                VentaDetalle.equipo_id.is_(None),
-            )
-            .all()
+        # 6a. Detectar cargador(es) entregados en la misma venta (si no estaban ya en componentes instalados)
+        ya_tiene_cargador_en_comp = any(
+            "cargador" in (c.get("descripcion") or "").lower()
+            or "carg-" in (c.get("sku") or "").lower()
+            for c in componentes_lista
         )
-        costo_cargador_venta = Decimal("0.00")
-        for ol in otras_lineas:
-            desc_ol = (
-                (ol.articulo.descripcion if ol.articulo else "")
-                or getattr(ol, "descripcion", "")
-                or ""
+        if not ya_tiene_cargador_en_comp:
+            cant_equipos_en_venta = (
+                bd.query(func.count(VentaDetalle.id))
+                .filter(VentaDetalle.venta_id == v.id, VentaDetalle.equipo_id.isnot(None))
+                .scalar()
+                or 1
             )
-            if "cargador" in desc_ol.lower() or "charger" in desc_ol.lower():
-                p_ol = Decimal(
-                    str(
-                        ol.precio_pactado_usd
-                        if ol.precio_pactado_usd is not None
-                        else (ol.precio_promo_usd or 0)
-                    )
+            otras_lineas = (
+                bd.query(VentaDetalle)
+                .options(joinedload(VentaDetalle.articulo))
+                .filter(
+                    VentaDetalle.venta_id == v.id,
+                    VentaDetalle.equipo_id.is_(None),
                 )
-                c_ol = Decimal(str(getattr(ol, "costo_unitario_usd", 0) or 0))
-                if p_ol <= Decimal("0.00") and c_ol > Decimal("0.00"):
-                    sub_ol = c_ol * Decimal(ol.cantidad or 1)
-                    costo_cargador_venta += sub_ol
-                    fila_carg_vta: dict[str, Any] = {
-                        "sku": ol.articulo.sku if ol.articulo else "CARGADOR",
-                        "descripcion": f"{desc_ol} (incluido en {v.numero_venta})",
-                        "cantidad": int(ol.cantidad or 1),
-                        "fecha": v.fecha.isoformat() if v.fecha else None,
-                        "tecnico": v.asesor.nombre if v.asesor else None,
-                    }
-                    if incluir_costos:
-                        fila_carg_vta["costo_unitario_usd"] = redondear_usd(c_ol)
-                        fila_carg_vta["costo_total_usd"] = redondear_usd(sub_ol)
-                    componentes_lista.append(fila_carg_vta)
+                .all()
+            )
+            costo_cargador_venta = Decimal("0.00")
+            for ol in otras_lineas:
+                sku_ol = (ol.articulo.sku if ol.articulo else "") or ""
+                cat_ol = (ol.articulo.categoria if ol.articulo else "") or ""
+                desc_ol = (
+                    (ol.articulo.descripcion if ol.articulo else "")
+                    or getattr(ol, "descripcion", "")
+                    or ""
+                )
+                blob_ol = f"{sku_ol} {cat_ol} {desc_ol}".lower()
+                if "cargador" in blob_ol or "charger" in blob_ol or "carg-" in blob_ol:
+                    sub_ol = Decimal(str(getattr(ol, "costo_total_snapshot_usd", 0) or 0))
+                    if sub_ol <= Decimal("0.00") and ol.articulo_id is not None:
+                        pre_art = (
+                            bd.query(_CatPreTraz)
+                            .filter(_CatPreTraz.articulo_id == ol.articulo_id)
+                            .order_by(_CatPreTraz.fecha_vigencia.desc(), _CatPreTraz.id.desc())
+                            .first()
+                        )
+                        if pre_art and pre_art.costo_referencia_usd:
+                            sub_ol = Decimal(str(pre_art.costo_referencia_usd)) * Decimal(ol.cantidad or 1)
+                    if sub_ol > Decimal("0.00"):
+                        parte_eq = (sub_ol / Decimal(max(1, int(cant_equipos_en_venta)))).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        )
+                        costo_cargador_venta += parte_eq
+                        fila_carg_vta: dict[str, Any] = {
+                            "sku": sku_ol or "CARGADOR",
+                            "descripcion": f"{desc_ol} (cargador en venta {v.numero_venta})",
+                            "cantidad": 1,
+                            "fecha": v.fecha.isoformat() if v.fecha else None,
+                            "tecnico": v.asesor.nombre if v.asesor else None,
+                        }
+                        if incluir_costos:
+                            fila_carg_vta["costo_unitario_usd"] = redondear_usd(parte_eq)
+                            fila_carg_vta["costo_total_usd"] = redondear_usd(parte_eq)
+                        componentes_lista.append(fila_carg_vta)
 
-        if costo_cargador_venta > Decimal("0.00"):
-            total_comp_usd += costo_cargador_venta
-            costo_final_calc = Decimal(costo_final_calc) + costo_cargador_venta
-            if incluir_costos:
-                preparacion_info["total_componentes_usd"] = redondear_usd(total_comp_usd)
-                preparacion_info["costo_final_usd"] = redondear_usd(costo_final_calc)
+            if costo_cargador_venta > Decimal("0.00"):
+                total_comp_usd += costo_cargador_venta
+                costo_final_calc = Decimal(costo_final_calc) + costo_cargador_venta
+                if incluir_costos:
+                    preparacion_info["total_componentes_usd"] = redondear_usd(total_comp_usd)
+                    preparacion_info["costo_final_usd"] = redondear_usd(costo_final_calc)
 
-        precio_vta = det_venta.precio_pactado_usd if det_venta.precio_pactado_usd is not None else det_venta.precio_promo_usd
+        precio_vta = Decimal(
+            str(
+                det_venta.precio_pactado_usd
+                if det_venta.precio_pactado_usd is not None
+                else det_venta.precio_promo_usd
+            )
+        )
+
+        # 6b. Comisión automática por venta de la asesora (según ficha NominaEmpleado y origen PASILLO/LEAD)
+        com_venta_pct = Decimal("0.00")
+        com_venta_usd = Decimal("0.00")
+        if v.asesor_id is not None and precio_vta > Decimal("0.00"):
+            emp_as = (
+                bd.query(_NomEmpTraz)
+                .filter(_NomEmpTraz.usuario_id == v.asesor_id)
+                .first()
+            )
+            com_venta_pct = resolver_porcentaje_comision_venta(
+                emp_as, getattr(v, "origen_venta", "PASILLO") or "PASILLO"
+            )
+            com_venta_usd = (precio_vta * com_venta_pct / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+
+        costo_total_con_com = (Decimal(costo_final_calc) + com_venta_usd).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
         venta_info = {
             "venta_id": v.id,
             "numero_venta": v.numero_venta,
@@ -2536,7 +2586,10 @@ def obtener_trazabilidad_serial(
         }
         if incluir_costos:
             venta_info["costo_final_usd"] = redondear_usd(costo_final_calc)
-            venta_info["ganancia_real_usd"] = redondear_usd(Decimal(precio_vta) - Decimal(costo_final_calc))
+            venta_info["comision_venta_pct"] = float(com_venta_pct)
+            venta_info["comision_venta_asesora_usd"] = redondear_usd(com_venta_usd)
+            venta_info["costo_total_con_comision_usd"] = redondear_usd(costo_total_con_com)
+            venta_info["ganancia_real_usd"] = redondear_usd(precio_vta - costo_total_con_com)
 
     # 7. Incidentes Futuros (Post-venta: Garantías, Servicio Técnico y Devoluciones)
     casos = (

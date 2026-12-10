@@ -101,6 +101,9 @@ interface TrazabilidadRespuesta {
     precio_venta_usd: number;
     estado: string;
     costo_final_usd?: number;
+    comision_venta_pct?: number;
+    comision_venta_asesora_usd?: number;
+    costo_total_con_comision_usd?: number;
     ganancia_real_usd?: number;
   } | null;
   incidentes_postventa: {
@@ -352,9 +355,30 @@ function ContenidoTrazabilidadSerial() {
                   <p>Asesor: <strong>{data.venta.asesor}</strong> · Cliente: <strong>{data.venta.cliente}</strong></p>
                   <p>Precio de venta: <strong className="text-[#191818]">{formatearUsd(data.venta.precio_venta_usd)}</strong></p>
                   {verCostos && (
-                    <p className="pt-1 text-sm font-black text-emerald-700">
-                      Ganancia Real (vs Costo Final): {formatearUsd(data.venta.ganancia_real_usd)}
-                    </p>
+                    <div className="pt-2 border-t border-neutral-100 space-y-1">
+                      <p>
+                        Costo Final Equipo (Compra + Flete + Prep. + Cargador):{" "}
+                        <strong className="text-[#191818]">{formatearUsd(data.venta.costo_final_usd)}</strong>
+                      </p>
+                      <p>
+                        Comisión de Venta Asesora
+                        {data.venta.comision_venta_pct !== undefined
+                          ? ` (${data.venta.comision_venta_pct}%)`
+                          : ""}:{" "}
+                        <strong className="text-[#E85A28]">
+                          {formatearUsd(data.venta.comision_venta_asesora_usd ?? 0)}
+                        </strong>
+                      </p>
+                      <p>
+                        Costo Total c/ Comisión:{" "}
+                        <strong className="text-[#191818]">
+                          {formatearUsd(data.venta.costo_total_con_comision_usd ?? data.venta.costo_final_usd)}
+                        </strong>
+                      </p>
+                      <p className="pt-1 text-sm font-black text-emerald-700">
+                        Utilidad Real Neta: {formatearUsd(data.venta.ganancia_real_usd)}
+                      </p>
+                    </div>
                   )}
                 </div>
               ) : (
