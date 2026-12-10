@@ -753,7 +753,9 @@ def _construir_lista_precios(
 
     equipos_listos = consulta.all()
 
-    agrupado: dict[tuple[str, str, str], dict[str, Any]] = {}
+    from app.utils.normalizador_specs import perfil_comercial_equipo
+
+    agrupado: dict[str, dict[str, Any]] = {}
     for eq in equipos_listos:
         art = eq.articulo
         cat_item = (
@@ -764,8 +766,9 @@ def _construir_lista_precios(
         if categoria and categoria.strip().lower() not in cat_item.lower():
             continue
 
-        modelo_base = (eq.modelo or (art.descripcion if art else "") or "Equipo").strip()
-        caract = (getattr(eq, "configuracion", "") or "").strip()
+        perfil = perfil_comercial_equipo(eq)
+        modelo_base = perfil["modelo"] or (art.descripcion if art else "") or "Equipo"
+        caract = perfil["caracteristicas"]
         if caract and caract.lower() in modelo_base.lower():
             caract = ""
         descripcion_completa = f"{modelo_base} · {caract}" if caract else modelo_base
@@ -784,7 +787,8 @@ def _construir_lista_precios(
             else None
         )
 
-        clave = (modelo_base.lower(), caract.lower(), f"{p_promo:.2f}")
+        # Agrupar SOLO por modelo + características diferenciadoras (CPU, RAM, Disco, Gráfica dedicada, Táctil)
+        clave = perfil["clave_str"]
         if clave not in agrupado:
             item_base: dict[str, Any] = {
                 "modelo": modelo_base,
@@ -792,6 +796,7 @@ def _construir_lista_precios(
                 "descripcion": descripcion_completa,
                 "categoria": cat_item,
                 "disponibles": 0,
+                "_p_promo": p_promo,
             }
             if modo == "REGULAR":
                 item_base["precio_usd"] = redondear_usd(p_reg)
@@ -799,7 +804,19 @@ def _construir_lista_precios(
             else:
                 item_base["precio_usd"] = redondear_usd(p_promo)
             agrupado[clave] = item_base
+        else:
+            # Si alguna unidad del mismo modelo+specs ya tiene precio asignado (> 0), prevalece el precio vigente
+            if p_promo > agrupado[clave]["_p_promo"]:
+                agrupado[clave]["_p_promo"] = p_promo
+                if modo == "REGULAR":
+                    agrupado[clave]["precio_usd"] = redondear_usd(p_reg)
+                    agrupado[clave]["precio_bs"] = float(p_bs) if p_bs is not None else None
+                else:
+                    agrupado[clave]["precio_usd"] = redondear_usd(p_promo)
         agrupado[clave]["disponibles"] += 1
+
+    for it in agrupado.values():
+        it.pop("_p_promo", None)
 
     items = sorted(agrupado.values(), key=lambda x: (x["categoria"], x["modelo"], x["caracteristicas"]))
     respuesta: dict[str, Any] = {

@@ -3014,21 +3014,27 @@ def listar_grupos_precio_equipos(
     if estado:
         consulta = consulta.filter(Equipo.estado == estado.strip().upper())
 
+    from app.utils.normalizador_specs import perfil_comercial_equipo
+
     equipos = consulta.order_by(Equipo.modelo.asc(), Equipo.serial.asc()).all()
     ver_costos = puede_ver_costos(usuario_actual.rol)
     texto_busq = (busqueda or "").strip().lower()
 
-    grupos_map: dict[tuple[str, str, str, str, str, str], dict[str, Any]] = {}
+    grupos_map: dict[str, dict[str, Any]] = {}
     for eq in equipos:
-        clave = _clave_especificacion_equipo(eq)
+        perfil = perfil_comercial_equipo(eq)
+        clave_str = perfil["clave_str"]
         if texto_busq:
             blob = " ".join(
                 [
-                    getattr(eq, "marca", None) or "",
-                    eq.modelo or "",
-                    getattr(eq, "procesador", None) or "",
-                    getattr(eq, "ram_detectada", None) or "",
-                    getattr(eq, "disco_detectado", None) or "",
+                    perfil["marca"],
+                    perfil["modelo"],
+                    perfil["procesador"],
+                    perfil["ram"],
+                    perfil["almacenamiento"],
+                    perfil["grafica"],
+                    "tactil touch" if perfil["tactil"] else "",
+                    perfil["caracteristicas"],
                     eq.configuracion or "",
                     eq.categoria or "",
                 ]
@@ -3036,16 +3042,17 @@ def listar_grupos_precio_equipos(
             if texto_busq not in blob:
                 continue
 
-        grp = grupos_map.get(clave)
+        grp = grupos_map.get(clave_str)
         if grp is None:
+            extras = [p for p in [perfil["grafica"], ("Pantalla Táctil" if perfil["tactil"] else "")] if p]
             grp = {
-                "clave": "|".join(clave),
-                "marca": (getattr(eq, "marca", None) or "").strip(),
-                "modelo": (eq.modelo or "").strip() or "Sin modelo",
-                "procesador": (getattr(eq, "procesador", None) or "").strip(),
-                "ram": (getattr(eq, "ram_detectada", None) or "").strip(),
-                "almacenamiento": (getattr(eq, "disco_detectado", None) or "").strip(),
-                "configuracion": (eq.configuracion or "").strip(),
+                "clave": clave_str,
+                "marca": perfil["marca"],
+                "modelo": perfil["modelo"],
+                "procesador": perfil["procesador"],
+                "ram": perfil["ram"],
+                "almacenamiento": perfil["almacenamiento"],
+                "configuracion": " · ".join(extras) if extras else perfil["caracteristicas"],
                 "categoria": (eq.categoria or "").strip() or "Laptop",
                 "cantidad": 0,
                 "sin_precio": 0,
@@ -3056,7 +3063,7 @@ def listar_grupos_precio_equipos(
                 "equipo_ids": [],
                 "seriales_muestra": [],
             }
-            grupos_map[clave] = grp
+            grupos_map[clave_str] = grp
 
         precio_val = float(eq.precio_promo_usd or 0)
         grp["cantidad"] += 1
