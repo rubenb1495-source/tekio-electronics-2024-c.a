@@ -29,6 +29,7 @@ import {
 } from "@/servicios/api";
 import type { ArticuloCatalogo, CatalogoPaginado, Sucursal } from "@/tipos/dominio";
 import type {
+  EquipoInventario,
   GuiaResumen,
   ResultadoRecepcionGuia,
   Verificador,
@@ -176,6 +177,12 @@ function ContenidoRecepcionUnificada() {
   const [procesandoCompra, setProcesandoCompra] = useState(false);
   const refEscanerCompra = useRef<HTMLInputElement>(null);
 
+  // Lista práctica de equipos precargados de la compra seleccionada
+  const [equiposCompraDb, setEquiposCompraDb] = useState<EquipoInventario[]>([]);
+  const [cargandoEqCompra, setCargandoEqCompra] = useState(false);
+  const [busquedaPrecargados, setBusquedaPrecargados] = useState("");
+  const [filtroPrecargados, setFiltroPrecargados] = useState<"EN_TRANSITO" | "RECIBIDOS" | "TODOS">("EN_TRANSITO");
+
   // Modo 2: Carga Masiva (.xlsx / .csv)
   const [archivoMasivo, setArchivoMasivo] = useState<File | null>(null);
   const [previewMasiva, setPreviewMasiva] = useState<RespuestaPreviewMasiva | null>(null);
@@ -261,6 +268,107 @@ function ContenidoRecepcionUnificada() {
     [comprasPendientes, compraId]
   );
 
+  const cargarEquiposCompra = useCallback(async (cId: string) => {
+    if (!cId) {
+      setEquiposCompraDb([]);
+      return;
+    }
+    setCargandoEqCompra(true);
+    try {
+      const resp = await solicitarApi<{ equipos: EquipoInventario[] }>(
+        `/api/compras/${cId}/equipos`
+      );
+      setEquiposCompraDb(resp.equipos || []);
+    } catch {
+      setEquiposCompraDb([]);
+    } finally {
+      setCargandoEqCompra(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargarEquiposCompra(compraId);
+  }, [compraId, cargarEquiposCompra]);
+
+  const serialesEnBandeja = useMemo(
+    () => new Set(equiposLista.map((e) => e.serial.trim().toUpperCase())),
+    [equiposLista]
+  );
+
+  const equiposPrecargadosFiltrados = useMemo(() => {
+    const q = busquedaPrecargados.trim().toLowerCase();
+    return equiposCompraDb.filter((e) => {
+      if (filtroPrecargados === "EN_TRANSITO" && e.estado !== "EN_TRANSITO") return false;
+      if (filtroPrecargados === "RECIBIDOS" && e.estado === "EN_TRANSITO") return false;
+      if (!q) return true;
+      return [
+        e.serial,
+        e.marca || "",
+        e.modelo || "",
+        e.procesador || "",
+        e.ram_detectada || "",
+        e.disco_detectado || "",
+        e.configuracion || "",
+        e.estado || "",
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [equiposCompraDb, busquedaPrecargados, filtroPrecargados]);
+
+  const totalEnTransitoCompra = useMemo(
+    () => equiposCompraDb.filter((e) => e.estado === "EN_TRANSITO").length,
+    [equiposCompraDb]
+  );
+  const totalYaRecibidosCompra = equiposCompraDb.length - totalEnTransitoCompra;
+
+  const convertirPrecargadoAFila = (eq: EquipoInventario): FilaEquipoEscaneado => ({
+    uid: `${Date.now()}-${eq.id}-${Math.random()}`,
+    serial: (eq.serial || "").trim().toUpperCase(),
+    generar_serial_provisional: false,
+    marca: (eq.marca || "").trim(),
+    modelo: (eq.modelo || modeloDefault || "").trim(),
+    procesador: (eq.procesador || "").trim(),
+    articulo_id: eq.articulo_id ? String(eq.articulo_id) : "",
+    ram: (eq.ram_detectada || "").trim(),
+    almacenamiento: (eq.disco_detectado || "").trim(),
+    condicion_llegada: "BUENO",
+    incluye_cargador: eq.incluye_cargador ?? true,
+    observaciones_llegada: (eq.nota || "").trim(),
+    estado_inicial: "POR_PREPARAR",
+    primer_costo_usd:
+      eq.costo_compra_usd !== undefined && Number(eq.costo_compra_usd) > 0
+        ? String(eq.costo_compra_usd)
+        : "",
+  });
+
+  const alternarPrecargadoEnBandeja = (eq: EquipoInventario) => {
+    const sn = (eq.serial || "").trim().toUpperCase();
+    if (!sn) return;
+    setError(null);
+    setEquiposLista((prev) => {
+      if (prev.some((x) => x.serial.trim().toUpperCase() === sn)) {
+        return prev.filter((x) => x.serial.trim().toUpperCase() !== sn);
+      }
+      return [...prev, convertirPrecargadoAFila(eq)];
+    });
+  };
+
+  const cargarTodosFiltradosEnBandeja = () => {
+    const candidatos = equiposPrecargadosFiltrados.filter(
+      (e) =>
+        e.estado === "EN_TRANSITO" &&
+        !serialesEnBandeja.has((e.serial || "").trim().toUpperCase())
+    );
+    if (candidatos.length === 0) return;
+    setError(null);
+    setEquiposLista((prev) => [
+      ...prev,
+      ...candidatos.map((e) => convertirPrecargadoAFila(e)),
+    ]);
+  };
+
   const articulosComponentes = useMemo(
     () => articulos.filter((a) => a.tipo === "COMPONENTE" || a.tipo === "ACCESORIO"),
     [articulos]
@@ -276,24 +384,29 @@ function ContenidoRecepcionUnificada() {
       return;
     }
     setError(null);
+    const matchPre = equiposCompraDb.find(
+      (e) => (e.serial || "").trim().toUpperCase() === sn
+    );
     setEquiposLista((prev) => [
       ...prev,
-      {
-        uid: `${Date.now()}-${Math.random()}`,
-        serial: sn,
-        generar_serial_provisional: false,
-        marca: "",
-        modelo: modeloDefault.trim(),
-        procesador: "",
-        articulo_id: "",
-        ram: "",
-        almacenamiento: "",
-        condicion_llegada: "BUENO",
-        incluye_cargador: true,
-        observaciones_llegada: "",
-        estado_inicial: "POR_PREPARAR",
-        primer_costo_usd: "",
-      },
+      matchPre
+        ? convertirPrecargadoAFila(matchPre)
+        : {
+            uid: `${Date.now()}-${Math.random()}`,
+            serial: sn,
+            generar_serial_provisional: false,
+            marca: "",
+            modelo: modeloDefault.trim(),
+            procesador: "",
+            articulo_id: "",
+            ram: "",
+            almacenamiento: "",
+            condicion_llegada: "BUENO",
+            incluye_cargador: true,
+            observaciones_llegada: "",
+            estado_inicial: "POR_PREPARAR",
+            primer_costo_usd: "",
+          },
     ]);
     setInputEscaner("");
     refEscanerCompra.current?.focus();
@@ -463,6 +576,7 @@ function ContenidoRecepcionUnificada() {
       setGastosEnvioVzla("");
       setCerrarCompra(false);
       await cargarTodo();
+      await cargarEquiposCompra(compraId);
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -560,6 +674,7 @@ function ContenidoRecepcionUnificada() {
       setArchivoMasivo(null);
       setCerrarCompra(false);
       await cargarTodo();
+      await cargarEquiposCompra(compraId);
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -607,6 +722,7 @@ function ContenidoRecepcionUnificada() {
       setSerialesGuia([]);
       setGuiaId("");
       await cargarTodo();
+      await cargarEquiposCompra(compraId);
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -917,6 +1033,185 @@ function ContenidoRecepcionUnificada() {
 
           {modoCarga === "UNO_A_UNO" ? (
             <form onSubmit={confirmarRecepcionUnoAUno} className="space-y-5">
+              {/* Lista práctica de Equipos Precargados / En Tránsito de la Compra */}
+              {compraId && (
+                <div className="bg-white/90 backdrop-blur-md border border-[#E85A28]/30 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-black uppercase tracking-wide text-[#191818]">
+                        Lista de Equipos de la Compra ({equiposCompraDb.length} registrados)
+                      </h3>
+                      <p className="text-[11px] text-neutral-500">
+                        {equiposCompraDb.length > 0
+                          ? "Haz clic en '+ Recibir' para pasar cada serial precargado (con su modelo, CPU, RAM y disco) a esta recepción, o escanéalo arriba."
+                          : "Esta compra no tiene seriales precargados. Escanea o agrega las filas directamente abajo."}
+                      </p>
+                    </div>
+                    {equiposCompraDb.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: "EN_TRANSITO", label: `En Tránsito (${totalEnTransitoCompra})` },
+                            { id: "RECIBIDOS", label: `Recibidos (${totalYaRecibidosCompra})` },
+                            { id: "TODOS", label: `Todos (${equiposCompraDb.length})` },
+                          ] as const
+                        ).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setFiltroPrecargados(f.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              filtroPrecargados === f.id
+                                ? "bg-[#E85A28] text-white"
+                                : "bg-[#F6F6F6] text-neutral-600 hover:bg-neutral-200"
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {cargandoEqCompra ? (
+                    <div className="h-20 rounded-xl bg-neutral-100 animate-pulse" />
+                  ) : equiposCompraDb.length > 0 ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={busquedaPrecargados}
+                          onChange={(e) => setBusquedaPrecargados(e.target.value)}
+                          placeholder="Filtrar lista por serial, modelo, procesador, RAM o disco..."
+                          className="flex-1 min-w-[220px] px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs text-[#191818]"
+                        />
+                        {filtroPrecargados !== "RECIBIDOS" &&
+                          equiposPrecargadosFiltrados.some(
+                            (e) =>
+                              e.estado === "EN_TRANSITO" &&
+                              !serialesEnBandeja.has((e.serial || "").trim().toUpperCase())
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={cargarTodosFiltradosEnBandeja}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Cargar En Tránsito filtrados (
+                              {
+                                equiposPrecargadosFiltrados.filter(
+                                  (e) =>
+                                    e.estado === "EN_TRANSITO" &&
+                                    !serialesEnBandeja.has(
+                                      (e.serial || "").trim().toUpperCase()
+                                    )
+                                ).length
+                              }
+                              )
+                            </button>
+                          )}
+                      </div>
+
+                      <div className="max-h-72 overflow-y-auto border border-neutral-200 rounded-xl">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-[#F6F6F6] border-b border-neutral-200 text-[10px] uppercase text-neutral-600 sticky top-0">
+                            <tr>
+                              <th className="px-3 py-2">Serial</th>
+                              <th className="px-3 py-2">Modelo</th>
+                              <th className="px-3 py-2">Procesador / Specs</th>
+                              <th className="px-3 py-2">Estado</th>
+                              <th className="px-3 py-2 text-right">Acción</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-neutral-100 bg-white">
+                            {equiposPrecargadosFiltrados.length === 0 ? (
+                              <tr>
+                                <td
+                                  colSpan={5}
+                                  className="px-3 py-5 text-center text-neutral-400"
+                                >
+                                  No hay equipos en esta vista con el filtro actual.
+                                </td>
+                              </tr>
+                            ) : (
+                              equiposPrecargadosFiltrados.map((eq) => {
+                                const snNorm = (eq.serial || "").trim().toUpperCase();
+                                const enBandeja = serialesEnBandeja.has(snNorm);
+                                const esTransito = eq.estado === "EN_TRANSITO";
+                                const specs = [
+                                  eq.procesador,
+                                  eq.ram_detectada,
+                                  eq.disco_detectado,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ");
+                                return (
+                                  <tr
+                                    key={eq.id}
+                                    className={
+                                      enBandeja
+                                        ? "bg-[#FDF0EB]/60"
+                                        : "hover:bg-neutral-50"
+                                    }
+                                  >
+                                    <td className="px-3 py-2 font-mono font-bold text-[#191818]">
+                                      {eq.serial}
+                                    </td>
+                                    <td className="px-3 py-2 font-semibold text-[#191818]">
+                                      {[eq.marca, eq.modelo].filter(Boolean).join(" ") || "—"}
+                                    </td>
+                                    <td className="px-3 py-2 text-neutral-600">
+                                      {specs || eq.configuracion || "Por verificar"}
+                                    </td>
+                                    <td className="px-3 py-2">
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                          esTransito
+                                            ? "bg-amber-100 text-amber-800"
+                                            : "bg-emerald-100 text-emerald-700"
+                                        }`}
+                                      >
+                                        {eq.estado}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2 text-right">
+                                      {esTransito ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => alternarPrecargadoEnBandeja(eq)}
+                                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                            enBandeja
+                                              ? "bg-emerald-600 text-white hover:bg-red-600"
+                                              : "bg-[#FDF0EB] border border-[#E85A28]/40 text-[#E85A28] hover:bg-[#E85A28] hover:text-white"
+                                          }`}
+                                        >
+                                          {enBandeja ? "✓ En recepción" : "+ Recibir"}
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void imprimirEtiquetaEquipo(eq.serial, "termica")
+                                          }
+                                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-neutral-300 bg-white hover:bg-[#191818] hover:text-white text-[11px] font-bold cursor-pointer"
+                                        >
+                                          <Printer className="w-3 h-3 text-[#E85A28]" />
+                                          Etiqueta 50×30
+                                        </button>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+              )}
+
               {/* Barra de escáner */}
               <div className="bg-white/85 backdrop-blur-md border border-neutral-200/80 rounded-2xl p-5 space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">

@@ -176,10 +176,10 @@ def _dibujar_etiqueta(
     c.setFont("Helvetica", 6.0)
     c.setFillColor(COLOR_GRIS_TEXTO)
 
-    if verificado:
-        cpu_txt = procesador or "CPU n/d"
-        ram_txt = ram or "RAM n/d"
-        ssd_txt = disco or "Disco n/d"
+    if verificado or procesador or ram or disco or config:
+        cpu_txt = procesador or "CPU por verificar"
+        ram_txt = ram or "—"
+        ssd_txt = disco or "—"
         if not procesador and not ram and not disco and config:
             c.drawString(info_x, line_y, _truncar(config, info_max_chars + 4))
         else:
@@ -293,19 +293,30 @@ def _dibujar_etiqueta_50x30(
     c.setFont("Helvetica-Bold", serial_font)
     c.drawString(pad, top_y - 2.6 * mm, _truncar(serial or "SIN SERIAL", 24))
 
-    c.setFont("Helvetica-Bold", 5.8)
+    c.setFont("Helvetica-Bold", 6.0)
     titulo_eq = f"{marca} {modelo}".strip() or "Equipo"
-    c.drawString(pad, top_y - 5.7 * mm, _truncar(titulo_eq, 27))
+    c.drawString(pad, top_y - 5.6 * mm, _truncar(titulo_eq, 27))
 
-    c.setFont("Helvetica", 5.1)
-    if verificado:
-        linea1 = procesador or config or "Specs OK"
-        linea2 = " · ".join(p for p in [ram, disco] if p) or "Verificado"
+    # Siempre mostrar Procesador y RAM/Disco si existen (aunque aún falte verificar)
+    c.setFont("Helvetica-Bold", 5.2)
+    if procesador:
+        linea1 = f"CPU: {procesador}"
+    elif config:
+        linea1 = config
     else:
-        linea1 = "Specs: [Por verificar]"
+        linea1 = "CPU: [Por verificar]"
+
+    c.drawString(pad, top_y - 8.4 * mm, _truncar(linea1, 29))
+
+    c.setFont("Helvetica", 4.9)
+    specs_mem = " · ".join(p for p in [ram, disco] if p)
+    if specs_mem:
+        linea2 = specs_mem
+    elif verificado:
+        linea2 = "Verificado"
+    else:
         linea2 = "Escanear en preparacion"
-    c.drawString(pad, top_y - 8.5 * mm, _truncar(linea1, 30))
-    c.drawString(pad, top_y - 11.1 * mm, _truncar(linea2, 30))
+    c.drawString(pad, top_y - 11.0 * mm, _truncar(linea2, 30))
 
     # Código de barras Code128 en toda la franja inferior (47.2mm x 5.8mm)
     bc_y = 1.4 * mm
