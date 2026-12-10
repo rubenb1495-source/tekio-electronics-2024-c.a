@@ -4039,3 +4039,277 @@ def exportar_reporte_diario_equipos_pdf(
             "Content-Disposition": f'inline; filename="reporte_equipos_{fecha_obj.isoformat()}.pdf"'
         },
     )
+
+
+# ==============================================================================
+# 16. AUDITORÍA DE INTEGRIDAD MENSUAL (SOLO LECTURA — VERIFICACIÓN TOTAL DE BD)
+# ==============================================================================
+
+@enrutador.get("/finanzas/auditoria/integridad-mensual")
+def verificar_integridad_mensual(
+    fecha_inicio: date | None = Query(default=None),
+    fecha_fin: date | None = Query(default=None),
+    usuario_actual: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Ejecuta una auditoría completa de solo lectura sobre todas las tablas operativas y financieras del período."""
+    from datetime import timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from sqlalchemy import func as _func
+
+    from app.modelos_activos_fijos import ActivoFijo
+    from app.modelos_admin_finanzas import AuditoriaSistema
+    from app.modelos_finanzas import VentaDetalle
+    from app.modelos_logistica import Traslado
+    from app.modelos_taller import CasoPostventa, OrdenRecepcionTecnica, Preparacion
+
+    hoy = obtener_fecha_hoy()
+    f_ini = fecha_inicio or hoy.replace(day=1)
+    f_fin = fecha_fin or hoy
+
+    tz_caracas = ZoneInfo("America/Caracas")
+    dt_ini_utc = datetime(f_ini.year, f_ini.month, f_ini.day, 0, 0, 0, tzinfo=tz_caracas).astimezone(timezone.utc)
+    dt_fin_utc = (
+        datetime(f_fin.year, f_fin.month, f_fin.day, 0, 0, 0, tzinfo=tz_caracas) + timedelta(days=1)
+    ).astimezone(timezone.utc)
+
+    # 1. Ventas del período
+    ventas_mes = (
+        bd.query(Venta)
+        .filter(Venta.fecha >= f_ini, Venta.fecha <= f_fin)
+        .order_by(Venta.id.asc())
+        .all()
+    )
+    ventas_activas = [v for v in ventas_mes if (v.estado or "").upper() != "ANULADA"]
+    ventas_anuladas = [v for v in ventas_mes if (v.estado or "").upper() == "ANULADA"]
+    total_ventas_usd = round(sum(float(v.total_promo_usd or 0) for v in ventas_activas), 2)
+    ventas_sin_detalle = 0
+    if ventas_activas:
+        ids_v = [v.id for v in ventas_activas]
+        con_det = {
+            r[0]
+            for r in bd.query(VentaDetalle.venta_id)
+            .filter(VentaDetalle.venta_id.in_(ids_v))
+            .distinct()
+            .all()
+        }
+        ventas_sin_detalle = sum(1 for vid in ids_v if vid not in con_det)
+
+    # 2. Pagos / Tesorería del período
+    pagos_mes = (
+        bd.query(Pago)
+        .filter(Pago.fecha >= f_ini, Pago.fecha <= f_fin)
+        .all()
+    )
+    pagos_ingresos = [p for p in pagos_mes if (p.tipo_movimiento or "").upper() == "INGRESO"]
+    pagos_egresos = [p for p in pagos_mes if (p.tipo_movimiento or "").upper() == "EGRESO"]
+    pagos_sin_instrumento = sum(1 for p in pagos_mes if p.instrumento_id is None)
+    instrumentos_activos = (
+        bd.query(_func.count(InstrumentoFinanciero.id))
+        .filter(InstrumentoFinanciero.activo.is_(True))
+        .scalar()
+        or 0
+    )
+
+    # 3. Compras del período
+    compras_mes = (
+        bd.query(Compra)
+        .filter(Compra.fecha >= f_ini, Compra.fecha <= f_fin)
+        .all()
+    )
+    compras_por_estado: dict[str, int] = {}
+    total_compras_usd = 0.0
+    for c in compras_mes:
+        est = (c.estado or "SIN_ESTADO").upper()
+        compras_por_estado[est] = compras_por_estado.get(est, 0) + 1
+        total_compras_usd += float(c.total_usd or 0)
+
+    # 4. Inventario de Equipos (global + actividad del período)
+    eq_estados_rows = (
+        bd.query(Equipo.estado, _func.count(Equipo.id))
+        .group_by(Equipo.estado)
+        .all()
+    )
+    equipos_por_estado = {str(est): int(cnt) for est, cnt in eq_estados_rows}
+    total_equipos = sum(equipos_por_estado.values())
+    seriales_duplicados = (
+        bd.query(Equipo.serial)
+        .group_by(Equipo.serial)
+        .having(_func.count(Equipo.id) > 1)
+        .count()
+    )
+    equipos_sin_ubicacion = (
+        bd.query(_func.count(Equipo.id))
+        .filter(Equipo.ubicacion_id.is_(None))
+        .scalar()
+        or 0
+    )
+    equipos_recibidos_mes = (
+        bd.query(_func.count(Equipo.id))
+        .filter(Equipo.fecha_recepcion >= f_ini, Equipo.fecha_recepcion <= f_fin)
+        .scalar()
+        or 0
+    )
+    preparaciones_mes = (
+        bd.query(_func.count(Preparacion.id))
+        .filter(Preparacion.fecha >= f_ini, Preparacion.fecha <= f_fin)
+        .scalar()
+        or 0
+    )
+    catalogo_skus_activos = (
+        bd.query(_func.count(CatalogoArticulo.id))
+        .filter(CatalogoArticulo.activo.is_(True))
+        .scalar()
+        or 0
+    )
+
+    # 5. Traslados del período
+    traslados_mes = (
+        bd.query(Traslado)
+        .filter(Traslado.fecha_envio >= dt_ini_utc, Traslado.fecha_envio < dt_fin_utc)
+        .all()
+    )
+    traslados_por_estado: dict[str, int] = {}
+    for t in traslados_mes:
+        est = (t.estado or "").upper()
+        traslados_por_estado[est] = traslados_por_estado.get(est, 0) + 1
+
+    # 6. Gastos Operativos, Activos Fijos y CxC
+    gastos_mes = (
+        bd.query(GastoOperativo)
+        .filter(GastoOperativo.fecha >= f_ini, GastoOperativo.fecha <= f_fin)
+        .all()
+    )
+    total_gastos_usd = round(sum(float(g.monto_usd or 0) for g in gastos_mes), 2)
+    activos_fijos_total = bd.query(_func.count(ActivoFijo.id)).scalar() or 0
+
+    cxc_todas = bd.query(CuentaPorCobrar).all()
+    cxc_pendientes = [c for c in cxc_todas if (c.estado or "").upper() == "PENDIENTE"]
+    cxc_pagadas = [c for c in cxc_todas if (c.estado or "").upper() == "PAGADA"]
+    cxc_saldo_total_usd = round(sum(float(c.saldo_pendiente_usd or 0) for c in cxc_pendientes), 2)
+
+    # 7. Taller / Servicio Técnico
+    ordenes_st_mes = (
+        bd.query(_func.count(OrdenRecepcionTecnica.id))
+        .filter(
+            OrdenRecepcionTecnica.fecha_recepcion >= dt_ini_utc,
+            OrdenRecepcionTecnica.fecha_recepcion < dt_fin_utc,
+        )
+        .scalar()
+        or 0
+    )
+    casos_postventa_total = bd.query(_func.count(CasoPostventa.id)).scalar() or 0
+
+    # 8. Bitácora de auditoría: eventos del período y acciones críticas (anulaciones / eliminaciones / correcciones)
+    aud_total_mes = (
+        bd.query(_func.count(AuditoriaSistema.id))
+        .filter(AuditoriaSistema.fecha >= dt_ini_utc, AuditoriaSistema.fecha < dt_fin_utc)
+        .scalar()
+        or 0
+    )
+    aud_criticas_rows = (
+        bd.query(AuditoriaSistema)
+        .filter(
+            AuditoriaSistema.fecha >= dt_ini_utc,
+            AuditoriaSistema.fecha < dt_fin_utc,
+            or_(
+                AuditoriaSistema.accion.ilike("%ANUL%"),
+                AuditoriaSistema.accion.ilike("%ELIMIN%"),
+                AuditoriaSistema.accion.ilike("%BAJA%"),
+                AuditoriaSistema.accion.ilike("%RESET%"),
+                AuditoriaSistema.accion.ilike("%CORRECCION%"),
+            ),
+        )
+        .order_by(AuditoriaSistema.fecha.desc())
+        .limit(30)
+        .all()
+    )
+    eventos_criticos = [
+        {
+            "id": a.id,
+            "fecha": a.fecha.astimezone(tz_caracas).strftime("%Y-%m-%d %H:%M")
+            if a.fecha and a.fecha.tzinfo
+            else str(a.fecha or ""),
+            "usuario": a.usuario_nombre or "Sistema",
+            "rol": a.usuario_rol or "",
+            "modulo": a.modulo,
+            "accion": a.accion,
+            "entidad_id": a.entidad_id or "—",
+        }
+        for a in aud_criticas_rows
+    ]
+
+    checks = [
+        {
+            "nombre": "Seriales únicos en Inventario",
+            "estado": "OK" if seriales_duplicados == 0 else "ALERTA",
+            "detalle": "0 seriales duplicados en toda la base de datos."
+            if seriales_duplicados == 0
+            else f"Se detectaron {seriales_duplicados} serial(es) duplicados.",
+        },
+        {
+            "nombre": "Equipos con sucursal válida",
+            "estado": "OK" if equipos_sin_ubicacion == 0 else "ALERTA",
+            "detalle": f"Todos los {total_equipos} equipos tienen sucursal asignada."
+            if equipos_sin_ubicacion == 0
+            else f"{equipos_sin_ubicacion} equipo(s) sin ubicación.",
+        },
+        {
+            "nombre": "Integridad de Notas de Venta",
+            "estado": "OK" if ventas_sin_detalle == 0 else "ALERTA",
+            "detalle": f"Las {len(ventas_activas)} notas activas del período tienen ítems válidos."
+            if ventas_sin_detalle == 0
+            else f"{ventas_sin_detalle} nota(s) sin detalle de ítems.",
+        },
+        {
+            "nombre": "Movimientos de Tesorería / Pagos",
+            "estado": "OK" if pagos_sin_instrumento == 0 else "ALERTA",
+            "detalle": f"Los {len(pagos_mes)} movimientos del período están vinculados a cajas/bancos."
+            if pagos_sin_instrumento == 0
+            else f"{pagos_sin_instrumento} movimiento(s) sin caja/banco asociado.",
+        },
+    ]
+
+    estado_general = "INTEGRO" if all(c["estado"] == "OK" for c in checks) else "CON_OBSERVACIONES"
+
+    return {
+        "fecha_inicio": f_ini.isoformat(),
+        "fecha_fin": f_fin.isoformat(),
+        "verificado_en": datetime.now(tz_caracas).strftime("%d/%m/%Y %H:%M:%S"),
+        "estado_general": estado_general,
+        "checks": checks,
+        "resumen": {
+            "ventas_activas": len(ventas_activas),
+            "ventas_anuladas": len(ventas_anuladas),
+            "ventas_total_promo_usd": total_ventas_usd,
+            "primera_nota": ventas_mes[0].numero_venta if ventas_mes else "—",
+            "ultima_nota": ventas_mes[-1].numero_venta if ventas_mes else "—",
+            "pagos_total": len(pagos_mes),
+            "pagos_ingresos": len(pagos_ingresos),
+            "pagos_egresos": len(pagos_egresos),
+            "instrumentos_activos": int(instrumentos_activos),
+            "compras_mes": len(compras_mes),
+            "compras_total_usd": round(total_compras_usd, 2),
+            "compras_por_estado": compras_por_estado,
+            "equipos_total_bd": total_equipos,
+            "equipos_por_estado": equipos_por_estado,
+            "equipos_recibidos_mes": int(equipos_recibidos_mes),
+            "preparaciones_mes": int(preparaciones_mes),
+            "catalogo_skus_activos": int(catalogo_skus_activos),
+            "traslados_mes": len(traslados_mes),
+            "traslados_por_estado": traslados_por_estado,
+            "gastos_mes": len(gastos_mes),
+            "gastos_total_usd": total_gastos_usd,
+            "activos_fijos_total": int(activos_fijos_total),
+            "cxc_pendientes": len(cxc_pendientes),
+            "cxc_pagadas": len(cxc_pagadas),
+            "cxc_saldo_pendiente_usd": cxc_saldo_total_usd,
+            "ordenes_st_mes": int(ordenes_st_mes),
+            "casos_postventa_total": int(casos_postventa_total),
+            "auditoria_eventos_mes": int(aud_total_mes),
+        },
+        "eventos_criticos": eventos_criticos,
+    }
