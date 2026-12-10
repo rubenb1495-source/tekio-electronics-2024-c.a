@@ -170,6 +170,7 @@ function ContenidoRecepcionUnificada() {
   // Modo 1: Uno a Uno (Escáner / Manual)
   const [inputEscaner, setInputEscaner] = useState("");
   const [modeloDefault, setModeloDefault] = useState("");
+  const [procesadorDefault, setProcesadorDefault] = useState("");
   const [completarEnPreparacion, setCompletarEnPreparacion] = useState(true);
   const [ultimaRecepcion, setUltimaRecepcion] = useState<UltimaRecepcionEtiquetas | null>(null);
   const [equiposLista, setEquiposLista] = useState<FilaEquipoEscaneado[]>([]);
@@ -329,7 +330,7 @@ function ContenidoRecepcionUnificada() {
     generar_serial_provisional: false,
     marca: (eq.marca || "").trim(),
     modelo: (eq.modelo || modeloDefault || "").trim(),
-    procesador: (eq.procesador || "").trim(),
+    procesador: (eq.procesador || procesadorDefault || "").trim(),
     articulo_id: eq.articulo_id ? String(eq.articulo_id) : "",
     ram: (eq.ram_detectada || "").trim(),
     almacenamiento: (eq.disco_detectado || "").trim(),
@@ -397,7 +398,7 @@ function ContenidoRecepcionUnificada() {
             generar_serial_provisional: false,
             marca: "",
             modelo: modeloDefault.trim(),
-            procesador: "",
+            procesador: procesadorDefault.trim(),
             articulo_id: "",
             ram: "",
             almacenamiento: "",
@@ -422,7 +423,7 @@ function ContenidoRecepcionUnificada() {
         generar_serial_provisional: false,
         marca: "",
         modelo: modeloDefault.trim(),
-        procesador: "",
+        procesador: procesadorDefault.trim(),
         articulo_id: "",
         ram: "",
         almacenamiento: "",
@@ -444,7 +445,7 @@ function ContenidoRecepcionUnificada() {
         generar_serial_provisional: true,
         marca: "",
         modelo: modeloDefault.trim(),
-        procesador: "",
+        procesador: procesadorDefault.trim(),
         articulo_id: "",
         ram: "",
         almacenamiento: "",
@@ -1214,7 +1215,7 @@ function ContenidoRecepcionUnificada() {
 
               {/* Barra de escáner */}
               <div className="bg-white/85 backdrop-blur-md border border-neutral-200/80 rounded-2xl p-5 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
                   <div className="md:col-span-2">
                     <label className="block text-xs font-bold text-[#191818] mb-1">
                       Escáner de Seriales (pistola láser + Enter)
@@ -1243,6 +1244,18 @@ function ContenidoRecepcionUnificada() {
                       value={modeloDefault}
                       onChange={(e) => setModeloDefault(e.target.value)}
                       placeholder="Ej. Lenovo ThinkPad T14"
+                      className="w-full px-3 py-2.5 rounded-xl border border-neutral-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-600 mb-1">
+                      Procesador por defecto (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={procesadorDefault}
+                      onChange={(e) => setProcesadorDefault(e.target.value)}
+                      placeholder="Ej. Core i5 11va"
                       className="w-full px-3 py-2.5 rounded-xl border border-neutral-300 bg-white text-xs"
                     />
                   </div>
@@ -1291,6 +1304,7 @@ function ContenidoRecepcionUnificada() {
                         <tr>
                           <th className="px-2.5 py-2">Serial *</th>
                           <th className="px-2.5 py-2">Modelo / SKU</th>
+                          <th className="px-2.5 py-2">Procesador</th>
                           <th className="px-2.5 py-2">RAM / SSD</th>
                           <th className="px-2.5 py-2">Condición</th>
                           <th className="px-2.5 py-2 text-center">Cargador</th>
@@ -1365,6 +1379,19 @@ function ContenidoRecepcionUnificada() {
                                   setEquiposLista(copia);
                                 }}
                                 className="w-36 px-2 py-1 rounded-lg border border-neutral-300 text-xs"
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                type="text"
+                                value={eq.procesador}
+                                placeholder="Ej. i5 11va"
+                                onChange={(e) => {
+                                  const copia = [...equiposLista];
+                                  copia[idx] = { ...eq, procesador: e.target.value };
+                                  setEquiposLista(copia);
+                                }}
+                                className="w-28 px-2 py-1 rounded-lg border border-neutral-300 text-xs"
                               />
                             </td>
                             <td className="px-2 py-2 flex gap-1">
