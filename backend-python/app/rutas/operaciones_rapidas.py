@@ -1396,6 +1396,102 @@ def exportar_inventario_equipos_excel(
     )
 
 
+ROLES_PRECIO_MASIVO = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.LIDER,
+    RolUsuario.LIDER_VENTAS,
+    RolUsuario.LOGISTICA,
+)
+
+
+class PrecioMasivoEquiposEntrada(BaseModel):
+    precio_promo_usd: Decimal = Field(ge=0)
+    equipo_ids: list[int] | None = None
+    modelo: str | None = Field(default=None, max_length=150)
+    configuracion: str | None = Field(default=None, max_length=300)
+    sucursal_id: int | None = None
+    estado: str | None = None
+    solo_sin_precio: bool = False
+    motivo: str = Field(default="", max_length=300)
+
+
+@enrutador.patch("/inventario/equipos/precio-masivo")
+def actualizar_precio_masivo_equipos(
+    datos: PrecioMasivoEquiposEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PRECIO_MASIVO)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Actualiza el precio_promo_usd en lote por grupo de modelo + especificaciones/características (excluye VENDIDO y CEMENTERIO)."""
+    consulta = bd.query(Equipo).filter(
+        Equipo.estado.notin_(
+            [EstadoEquipo.VENDIDO.value, EstadoEquipo.CEMENTERIO.value]
+        )
+    )
+    if datos.equipo_ids:
+        consulta = consulta.filter(Equipo.id.in_(datos.equipo_ids))
+    else:
+        if not (datos.modelo and datos.modelo.strip()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Debes indicar equipo_ids o un modelo para aplicar el precio masivo.",
+            )
+        consulta = consulta.filter(Equipo.modelo.ilike(datos.modelo.strip()))
+        if datos.configuracion is not None and datos.configuracion.strip():
+            consulta = consulta.filter(
+                Equipo.configuracion.ilike(datos.configuracion.strip())
+            )
+        if datos.sucursal_id:
+            consulta = consulta.filter(Equipo.ubicacion_id == datos.sucursal_id)
+        if datos.estado:
+            consulta = consulta.filter(Equipo.estado == datos.estado.strip().upper())
+
+    if datos.solo_sin_precio:
+        consulta = consulta.filter(
+            (Equipo.precio_promo_usd.is_(None)) | (Equipo.precio_promo_usd <= 0)
+        )
+
+    equipos = consulta.all()
+    if not equipos:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontraron equipos elegibles para actualizar el precio.",
+        )
+
+    nuevo_precio = _r2(datos.precio_promo_usd)
+    seriales_act: list[str] = []
+    precios_previos: set[float] = set()
+    for eq in equipos:
+        precios_previos.add(float(eq.precio_promo_usd or 0))
+        eq.precio_promo_usd = nuevo_precio
+        seriales_act.append(eq.serial)
+
+    modelo_ref = (datos.modelo or equipos[0].modelo or "LOTE").strip()
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="INVENTARIO",
+        accion="PRECIO_MASIVO_POR_MODELO",
+        entidad_id=modelo_ref[:60],
+        detalle_anterior={"precios_previos_usd": sorted(precios_previos)[:10]},
+        detalle_nuevo={
+            "precio_nuevo_usd": float(nuevo_precio),
+            "cantidad_actualizada": len(equipos),
+            "solo_sin_precio": datos.solo_sin_precio,
+            "motivo": datos.motivo.strip(),
+            "seriales_muestra": seriales_act[:15],
+        },
+    )
+    bd.commit()
+    return {
+        "ok": True,
+        "actualizados": len(equipos),
+        "precio_promo_usd": float(nuevo_precio),
+        "modelo": modelo_ref,
+        "seriales": seriales_act[:20],
+    }
+
+
 @enrutador.patch("/inventario/equipos/{equipo_id}")
 def editar_equipo_rapido(
     equipo_id: int,
@@ -3025,93 +3121,6 @@ def listar_grupos_precio_equipos(
         )
     )
     return resultado
-
-
-class PrecioMasivoEquiposEntrada(BaseModel):
-    precio_promo_usd: Decimal = Field(ge=0)
-    equipo_ids: list[int] | None = None
-    modelo: str | None = Field(default=None, max_length=150)
-    configuracion: str | None = Field(default=None, max_length=300)
-    sucursal_id: int | None = None
-    estado: str | None = None
-    solo_sin_precio: bool = False
-    motivo: str = Field(default="", max_length=300)
-
-
-@enrutador.patch("/inventario/equipos/precio-masivo")
-def actualizar_precio_masivo_equipos(
-    datos: PrecioMasivoEquiposEntrada,
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PRECIO_MASIVO)),
-    bd: Session = Depends(obtener_bd),
-) -> dict[str, Any]:
-    """Actualiza el precio_promo_usd en lote por grupo de modelo + especificaciones/características (excluye VENDIDO y CEMENTERIO)."""
-    consulta = bd.query(Equipo).filter(
-        Equipo.estado.notin_(
-            [EstadoEquipo.VENDIDO.value, EstadoEquipo.CEMENTERIO.value]
-        )
-    )
-    if datos.equipo_ids:
-        consulta = consulta.filter(Equipo.id.in_(datos.equipo_ids))
-    else:
-        if not (datos.modelo and datos.modelo.strip()):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Debes indicar equipo_ids o un modelo para aplicar el precio masivo.",
-            )
-        consulta = consulta.filter(Equipo.modelo.ilike(datos.modelo.strip()))
-        if datos.configuracion is not None and datos.configuracion.strip():
-            consulta = consulta.filter(
-                Equipo.configuracion.ilike(datos.configuracion.strip())
-            )
-        if datos.sucursal_id:
-            consulta = consulta.filter(Equipo.ubicacion_id == datos.sucursal_id)
-        if datos.estado:
-            consulta = consulta.filter(Equipo.estado == datos.estado.strip().upper())
-
-    if datos.solo_sin_precio:
-        consulta = consulta.filter(
-            (Equipo.precio_promo_usd.is_(None)) | (Equipo.precio_promo_usd <= 0)
-        )
-
-    equipos = consulta.all()
-    if not equipos:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No se encontraron equipos elegibles para actualizar el precio.",
-        )
-
-    nuevo_precio = _r2(datos.precio_promo_usd)
-    seriales_act: list[str] = []
-    precios_previos: set[float] = set()
-    for eq in equipos:
-        precios_previos.add(float(eq.precio_promo_usd or 0))
-        eq.precio_promo_usd = nuevo_precio
-        seriales_act.append(eq.serial)
-
-    modelo_ref = (datos.modelo or equipos[0].modelo or "LOTE").strip()
-    registrar_auditoria(
-        bd,
-        usuario=usuario_actual,
-        modulo="INVENTARIO",
-        accion="PRECIO_MASIVO_POR_MODELO",
-        entidad_id=modelo_ref[:60],
-        detalle_anterior={"precios_previos_usd": sorted(precios_previos)[:10]},
-        detalle_nuevo={
-            "precio_nuevo_usd": float(nuevo_precio),
-            "cantidad_actualizada": len(equipos),
-            "solo_sin_precio": datos.solo_sin_precio,
-            "motivo": datos.motivo.strip(),
-            "seriales_muestra": seriales_act[:15],
-        },
-    )
-    bd.commit()
-    return {
-        "ok": True,
-        "actualizados": len(equipos),
-        "precio_promo_usd": float(nuevo_precio),
-        "modelo": modelo_ref,
-        "seriales": seriales_act[:20],
-    }
 
 
 # ==============================================================================
