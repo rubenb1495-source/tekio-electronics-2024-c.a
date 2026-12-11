@@ -2966,6 +2966,33 @@ def _aplicar_correcciones_0912_idempotentes() -> list[str]:
                     f"COMPRA_CHIMENEAS:{comp_chim.numero_compra}:{inst_bin.nombre}_192.00"
                 )
 
+        # 4) Corregir precio_promo_usd erróneo ($192.00) en CARG-TIPO-C cargado por confusión con total de compra
+        from app.modelos import CatalogoArticulo as _ArtCt, CatalogoPrecio as _PrecCt
+
+        art_carg_c = bd.query(_ArtCt).filter(_ArtCt.sku == "CARG-TIPO-C").first()
+        if art_carg_c is not None:
+            precios_err = (
+                bd.query(_PrecCt)
+                .filter(
+                    _PrecCt.articulo_id == art_carg_c.id,
+                    _PrecCt.precio_promo_usd == _D9("192.00"),
+                )
+                .all()
+            )
+            if precios_err:
+                for _pe in precios_err:
+                    bd.delete(_pe)
+                bd.flush()
+                ultimo_p = (
+                    bd.query(_PrecCt)
+                    .filter(_PrecCt.articulo_id == art_carg_c.id)
+                    .order_by(_PrecCt.fecha_vigencia.desc(), _PrecCt.id.desc())
+                    .first()
+                )
+                acciones.append(
+                    f"CARG_TIPO_C_PRECIO_FIX:eliminados={len(precios_err)}:vigente={ultimo_p.precio_promo_usd if ultimo_p else 0}"
+                )
+
         if acciones:
             bd.commit()
         return acciones

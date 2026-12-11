@@ -1427,7 +1427,8 @@ export default function PaginaCompras() {
                             type="number"
                             step="0.01"
                             min="0"
-                            placeholder="P. Venta USD (opc.)"
+                            placeholder="P. Venta unit. (dejar vacío)"
+                            title="Precio de venta UNITARIO al público (opcional — dejar vacío para mantener el precio actual del catálogo)"
                             value={comp.precio_promo_usd}
                             onChange={(e) => {
                               const copia = [...componentesCompra];
