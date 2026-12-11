@@ -721,8 +721,20 @@ async def confirmar_carga_masiva_preparacion(
             if equipo is None:
                 raise HTTPException(status_code=404, detail=f"Equipo {fila['serial']} no encontrado.")
 
-            # 1. Actualizar ficha técnica completa
-            if fila["marca_modelo"]:
+            # 1. Actualizar ficha técnica completa (BLINDAJE: nunca sobrescribir modelo real ya cargado)
+            _modelo_actual_norm = (equipo.modelo or "").strip().lower()
+            _es_modelo_generico = _modelo_actual_norm in {
+                "",
+                "equipo",
+                "laptop",
+                "pc",
+                "sin modelo",
+                "generico",
+                "genérico",
+                "n/a",
+                "por verificar",
+            }
+            if fila["marca_modelo"] and _es_modelo_generico:
                 equipo.modelo = fila["marca_modelo"][:160]
             partes_cfg = [p for p in [fila["procesador"], fila["ram_detectada"], fila["disco_detectado"]] if p]
             if partes_cfg:

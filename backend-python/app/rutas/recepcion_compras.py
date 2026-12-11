@@ -100,6 +100,7 @@ class EquipoRecepcionEntrada(ModeloEntradaLimpio):
     generar_serial_provisional: bool = False
     marca: str = Field(default="", max_length=100)
     modelo: str = Field(default="", max_length=160)
+    confirmar_cambio_modelo: bool = False
     descripcion: str = Field(default="", max_length=255)
     articulo_id: int | None = None
     procesador: str = Field(default="", max_length=160)
@@ -512,9 +513,24 @@ def _ejecutar_recepcion_compra_atomica(
             if eq_precargado is not None:
                 if art is not None:
                     eq_precargado.articulo_id = art.id
-                if marca_final:
+                _marca_prev = (eq_precargado.marca or "").strip()
+                _modelo_prev = (eq_precargado.modelo or "").strip()
+                _modelo_prev_gen = _modelo_prev.lower() in {
+                    "",
+                    "equipo",
+                    "laptop",
+                    "pc",
+                    "sin modelo",
+                    "generico",
+                    "genérico",
+                    "n/a",
+                    "por verificar",
+                }
+                if marca_final and (not _marca_prev or eq_in.confirmar_cambio_modelo):
                     eq_precargado.marca = marca_final
-                if eq_in.modelo.strip() or eq_in.descripcion.strip():
+                if (eq_in.modelo.strip() or eq_in.descripcion.strip()) and (
+                    _modelo_prev_gen or eq_in.confirmar_cambio_modelo
+                ):
                     eq_precargado.modelo = modelo_final
                 if cpu_final:
                     eq_precargado.procesador = cpu_final

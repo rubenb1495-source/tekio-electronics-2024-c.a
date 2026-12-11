@@ -8,12 +8,14 @@ import {
   CheckCircle2,
   Clock,
   FileSpreadsheet,
+  Lock,
   Pencil,
   Plus,
   Printer,
   Search,
   ShieldCheck,
   Truck,
+  Unlock,
   X,
   XCircle,
 } from "lucide-react";
@@ -214,6 +216,7 @@ export default function PaginaInventario() {
   const [editSerial, setEditSerial] = useState("");
   const [editMarca, setEditMarca] = useState("");
   const [editModelo, setEditModelo] = useState("");
+  const [modeloDesbloqueado, setModeloDesbloqueado] = useState(false);
   const [editProcesador, setEditProcesador] = useState("");
   const [editRam, setEditRam] = useState("");
   const [editAlmacenamiento, setEditAlmacenamiento] = useState("");
@@ -493,6 +496,7 @@ export default function PaginaInventario() {
 
   const abrirModalEditarEquipo = (eq: EquipoInventario) => {
     setEquipoEditar(eq);
+    setModeloDesbloqueado(false);
     setEditSerial(eq.serial);
     setEditMarca(eq.marca || "");
     setEditModelo(eq.modelo || "");
@@ -605,11 +609,18 @@ export default function PaginaInventario() {
     setExito(null);
     try {
       const serialLimpio = editSerial.trim().replace(/\s+/g, "").toUpperCase();
+      const modeloOriginalNorm = (equipoEditar.modelo || "").trim().toLowerCase();
+      const teniaModeloReal =
+        modeloOriginalNorm !== "" &&
+        !["equipo", "laptop", "pc", "sin modelo", "generico", "genérico", "n/a", "por verificar"].includes(
+          modeloOriginalNorm
+        );
       // 1. Actualizar ficha técnica (serial, marca, CPU, RAM, SSD, cargador, verificación, auditoría)
       const fichaPayload: Record<string, unknown> = {
         serial: serialLimpio,
         marca: editMarca.trim(),
         modelo: editModelo.trim(),
+        confirmar_cambio_modelo: modeloDesbloqueado,
         procesador: editProcesador.trim(),
         ram: editRam.trim(),
         almacenamiento: editAlmacenamiento.trim(),
@@ -633,7 +644,7 @@ export default function PaginaInventario() {
       // 2. Actualizar ubicación, categoría, precio promo y costos (si aplica)
       const payload: Record<string, unknown> = {
         serial: serialLimpio,
-        modelo: editModelo.trim(),
+        ...(modeloDesbloqueado || !teniaModeloReal ? { modelo: editModelo.trim() } : {}),
         configuracion: editConfiguracion.trim(),
         categoria: editCategoria.trim(),
         ubicacion_id: editUbicacionId ? Number(editUbicacionId) : undefined,
@@ -1759,29 +1770,70 @@ export default function PaginaInventario() {
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono uppercase"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Marca
-                  </label>
-                  <input
-                    type="text"
-                    value={editMarca}
-                    onChange={(e) => setEditMarca(e.target.value)}
-                    placeholder="Ej: HP, Lenovo, Dell"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Modelo
-                  </label>
-                  <input
-                    type="text"
-                    value={editModelo}
-                    onChange={(e) => setEditModelo(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
+                {(() => {
+                  const modOrig = (equipoEditar.modelo || "").trim().toLowerCase();
+                  const bloqueadoPorDefecto =
+                    modOrig !== "" &&
+                    !["equipo", "laptop", "pc", "sin modelo", "generico", "genérico", "n/a", "por verificar"].includes(
+                      modOrig
+                    ) &&
+                    !modeloDesbloqueado;
+                  return (
+                    <>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Marca {bloqueadoPorDefecto && <span className="text-[10px] font-normal text-neutral-400">(Protegida)</span>}
+                        </label>
+                        <input
+                          type="text"
+                          value={editMarca}
+                          readOnly={bloqueadoPorDefecto}
+                          onChange={(e) => setEditMarca(e.target.value)}
+                          placeholder="Ej: HP, Lenovo, Dell"
+                          className={`w-full px-3 py-2 rounded-xl border text-sm ${
+                            bloqueadoPorDefecto
+                              ? "border-neutral-200 bg-neutral-100 text-neutral-700 cursor-not-allowed"
+                              : "border-slate-300 bg-white"
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <label className="block text-xs font-bold text-slate-700">
+                            Modelo
+                          </label>
+                          {bloqueadoPorDefecto ? (
+                            <button
+                              type="button"
+                              onClick={() => setModeloDesbloqueado(true)}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[10px] font-bold text-amber-800 cursor-pointer"
+                              title="Desbloquear marca y modelo para corregir un error de carga (se registrará en auditoría)"
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                              Corregir modelo
+                            </button>
+                          ) : modeloDesbloqueado ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#E85A28]">
+                              <Unlock className="w-2.5 h-2.5" />
+                              Cambio auditado
+                            </span>
+                          ) : null}
+                        </div>
+                        <input
+                          type="text"
+                          value={editModelo}
+                          readOnly={bloqueadoPorDefecto}
+                          onChange={(e) => setEditModelo(e.target.value)}
+                          className={`w-full px-3 py-2 rounded-xl border text-sm ${
+                            bloqueadoPorDefecto
+                              ? "border-neutral-200 bg-neutral-100 text-neutral-700 font-semibold cursor-not-allowed"
+                              : "border-[#E85A28] bg-white"
+                          }`}
+                        />
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
