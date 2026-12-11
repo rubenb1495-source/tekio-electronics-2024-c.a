@@ -1744,18 +1744,63 @@ def descargar_planilla_traslado_pdf(
     enviado_nom = traslado.enviado_por.nombre if traslado.enviado_por else "Equipo Logística"
     recibido_nom = traslado.recibido_por.nombre if traslado.recibido_por else "Pendiente de recepción"
 
+    from xml.sax.saxutils import escape as _xml_escape
+
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,
         pagesize=letter,
-        leftMargin=1.8 * cm,
-        rightMargin=1.8 * cm,
-        topMargin=1.8 * cm,
-        bottomMargin=1.8 * cm,
+        leftMargin=1.4 * cm,
+        rightMargin=1.4 * cm,
+        topMargin=1.5 * cm,
+        bottomMargin=1.5 * cm,
     )
     base = getSampleStyleSheet()
-    st_sub = ParagraphStyle("TrSub", parent=base["Normal"], fontSize=9, textColor=colors.HexColor("#555555"), spaceAfter=4)
-    st_tit = ParagraphStyle("TrTit", parent=base["Heading1"], fontName="Helvetica-Bold", fontSize=14, textColor=colors.HexColor("#191818"), spaceAfter=8)
+    st_sub = ParagraphStyle(
+        "TrSub",
+        parent=base["Normal"],
+        fontSize=9,
+        leading=12,
+        textColor=colors.HexColor("#555555"),
+        spaceAfter=4,
+    )
+    st_hdr = ParagraphStyle(
+        "TrHdr",
+        parent=base["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=8.5,
+        leading=10.5,
+        textColor=colors.white,
+    )
+    st_hdr_c = ParagraphStyle("TrHdrC", parent=st_hdr, alignment=1)
+    st_hdr_r = ParagraphStyle("TrHdrR", parent=st_hdr, alignment=2)
+    st_celda = ParagraphStyle(
+        "TrCelda",
+        parent=base["Normal"],
+        fontName="Helvetica",
+        fontSize=8,
+        leading=10.5,
+        textColor=colors.HexColor("#191818"),
+        wordWrap="LTR",
+        splitLongWords=1,
+    )
+    st_celda_c = ParagraphStyle("TrCeldaC", parent=st_celda, alignment=1)
+    st_celda_r = ParagraphStyle("TrCeldaR", parent=st_celda, alignment=2)
+    st_serial = ParagraphStyle(
+        "TrSerial",
+        parent=st_celda,
+        fontName="Helvetica-Bold",
+        fontSize=7.8,
+        leading=10,
+    )
+    st_firma = ParagraphStyle(
+        "TrFirma",
+        parent=base["Normal"],
+        fontSize=8,
+        leading=10.5,
+        alignment=1,
+        textColor=colors.HexColor("#191818"),
+    )
 
     elementos: list[Any] = [
         *construir_encabezado_corporativo(
@@ -1763,59 +1808,80 @@ def descargar_planilla_traslado_pdf(
             subtitulo=f"Fecha/Hora (America/Caracas): {fecha_caracas} · Estado: {traslado.estado}",
             sede=origen_nom,
             tipo_documento="LOGISTICA",
-            ancho_util=17.8 * cm,
+            ancho_util=18.6 * cm,
         ),
         Paragraph(
-            f"Sucursal Origen: <b>{origen_nom}</b> → Sucursal Destino: <b>{destino_nom}</b> · Despachado por: <b>{enviado_nom}</b>",
+            f"Sucursal Origen: <b>{_xml_escape(origen_nom)}</b> → Sucursal Destino: <b>{_xml_escape(destino_nom)}</b> · Despachado por: <b>{_xml_escape(enviado_nom)}</b>",
             st_sub,
         ),
     ]
     if traslado.nota:
-        elementos.append(Paragraph(f"Observaciones de envío: {traslado.nota}", st_sub))
+        elementos.append(Paragraph(f"Observaciones de envío: {_xml_escape(traslado.nota)}", st_sub))
     if traslado.nota_recepcion:
-        elementos.append(Paragraph(f"Observaciones de recepción ({recibido_nom}): {traslado.nota_recepcion}", st_sub))
-    elementos.append(Spacer(1, 0.3 * cm))
+        elementos.append(
+            Paragraph(
+                f"Observaciones de recepción ({_xml_escape(recibido_nom)}): {_xml_escape(traslado.nota_recepcion)}",
+                st_sub,
+            )
+        )
+    elementos.append(Spacer(1, 0.25 * cm))
 
-    filas: list[list[str]] = [["#", "Tipo", "Serial / SKU", "Descripción / Configuración", "Cant."]]
+    filas: list[list[Any]] = [
+        [
+            Paragraph("#", st_hdr_c),
+            Paragraph("Tipo", st_hdr),
+            Paragraph("Serial / SKU", st_hdr),
+            Paragraph("Descripción / Configuración", st_hdr),
+            Paragraph("Cant.", st_hdr_r),
+        ]
+    ]
     for idx, det in enumerate(traslado.detalles, start=1):
         if det.equipo is not None:
+            modelo_txt = _xml_escape((det.equipo.modelo or "Equipo").strip())
+            conf_txt = _xml_escape((det.equipo.configuracion or "").strip())
+            desc_html = (
+                f"<b>{modelo_txt}</b><br/><font color='#555555' size='7.3'>{conf_txt}</font>"
+                if conf_txt
+                else f"<b>{modelo_txt}</b>"
+            )
             filas.append(
                 [
-                    str(idx),
-                    "EQUIPO",
-                    det.equipo.serial,
-                    f"{det.equipo.modelo} {det.equipo.configuracion}".strip() or "Equipo",
-                    "1",
+                    Paragraph(str(idx), st_celda_c),
+                    Paragraph("EQUIPO", st_celda),
+                    Paragraph(_xml_escape(det.equipo.serial or ""), st_serial),
+                    Paragraph(desc_html, st_celda),
+                    Paragraph("1", st_celda_r),
                 ]
             )
         elif det.articulo is not None:
             filas.append(
                 [
-                    str(idx),
-                    det.articulo.tipo,
-                    det.articulo.sku,
-                    det.articulo.descripcion,
-                    str(det.cantidad),
+                    Paragraph(str(idx), st_celda_c),
+                    Paragraph(_xml_escape(det.articulo.tipo or ""), st_celda),
+                    Paragraph(_xml_escape(det.articulo.sku or ""), st_serial),
+                    Paragraph(_xml_escape(det.articulo.descripcion or ""), st_celda),
+                    Paragraph(str(det.cantidad), st_celda_r),
                 ]
             )
 
-    tabla = Table(filas, colWidths=[1.0 * cm, 2.5 * cm, 4.2 * cm, 8.6 * cm, 1.5 * cm])
-    tabla.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#191818")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-                ("ALIGN", (0, 0), (0, -1), "CENTER"),
-                ("ALIGN", (4, 0), (4, -1), "RIGHT"),
-                ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#DDDDDD")),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ]
-        )
+    tabla = Table(
+        filas,
+        colWidths=[0.9 * cm, 2.2 * cm, 3.6 * cm, 10.5 * cm, 1.4 * cm],
+        repeatRows=1,
     )
+    estilos_tabla: list[Any] = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#191818")),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#DDDDDD")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]
+    for r_idx in range(1, len(filas)):
+        if r_idx % 2 == 0:
+            estilos_tabla.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor("#F8F8F8")))
+    tabla.setStyle(TableStyle(estilos_tabla))
     elementos.append(tabla)
     total_unidades = sum(int(d.cantidad or 1) for d in (traslado.detalles or []))
     elementos.append(Spacer(1, 0.25 * cm))
@@ -1829,17 +1895,25 @@ def descargar_planilla_traslado_pdf(
 
     firmas = Table(
         [
-            ["______________________", "______________________", "______________________"],
-            [f"Despachado por:\n{enviado_nom}", "Transportado por:\n(Nombre y Cédula)", f"Recibido conforme por:\n{recibido_nom}"],
+            [
+                Paragraph("______________________", st_firma),
+                Paragraph("______________________", st_firma),
+                Paragraph("______________________", st_firma),
+            ],
+            [
+                Paragraph(f"<b>Despachado por:</b><br/>{_xml_escape(enviado_nom)}", st_firma),
+                Paragraph("<b>Transportado por:</b><br/>(Nombre y Cédula)", st_firma),
+                Paragraph(f"<b>Recibido conforme por:</b><br/>{_xml_escape(recibido_nom)}", st_firma),
+            ],
         ],
-        colWidths=[5.9 * cm, 5.9 * cm, 5.9 * cm],
+        colWidths=[6.2 * cm, 6.2 * cm, 6.2 * cm],
     )
     firmas.setStyle(
         TableStyle(
             [
                 ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
-                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
             ]
         )
     )
