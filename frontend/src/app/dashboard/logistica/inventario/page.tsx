@@ -479,12 +479,25 @@ export default function PaginaInventario() {
 
   const reimprimirEtiqueta = async (
     serial: string,
-    formato: "termica" | "carta"
+    formato: "termica" | "carta",
+    tipo: "recepcion" | "final" = "final",
+    eqRef?: EquipoInventario
   ) => {
+    if (tipo === "final" && eqRef) {
+      const faltaRam = !(eqRef.ram_detectada || "").trim() && !/\b\d+\s*GB\b/i.test(eqRef.configuracion || "");
+      const faltaDisco = !(eqRef.disco_detectado || "").trim() && !/(SSD|NVMe|HDD|\d+\s*TB|\b(?:128|256|512)\s*GB)/i.test(eqRef.configuracion || "");
+      if (faltaRam || faltaDisco) {
+        const faltantes = [faltaRam ? "RAM" : "", faltaDisco ? "Disco" : ""].filter(Boolean).join(" y ");
+        const ok = window.confirm(
+          `El equipo ${serial} aún no tiene ${faltantes} cargados en su ficha.\n\n¿Deseas imprimir la Etiqueta Final de todos modos (mostrará "Sin ${faltantes}")? Pulsa Cancelar para completar primero la ficha técnica.`
+        );
+        if (!ok) return;
+      }
+    }
     setError(null);
     try {
       await abrirPdfEnPestanaApi(
-        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}`
+        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}&tipo=${tipo}`
       );
       await cargarTodo();
     } catch (err) {
@@ -1277,17 +1290,26 @@ export default function PaginaInventario() {
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              onClick={() => void reimprimirEtiqueta(eq.serial, "termica")}
-                              title="Reimprimir etiqueta térmica (50x30mm horizontal)"
+                              onClick={() => void reimprimirEtiqueta(eq.serial, "termica", "recepcion", eq)}
+                              title="Imprimir Etiqueta de Recepción (50×30mm) sin exigir RAM/Disco"
                               className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-[#191818] hover:text-white text-xs font-bold text-[#191818] transition-colors cursor-pointer"
                             >
-                              <Printer className="w-3.5 h-3.5 text-[#E85A28]" />
-                              Térmica
+                              <Printer className="w-3.5 h-3.5 text-amber-600" />
+                              Recepción
                             </button>
                             <button
                               type="button"
-                              onClick={() => void reimprimirEtiqueta(eq.serial, "carta")}
-                              title="Reimprimir etiqueta en hoja Carta"
+                              onClick={() => void reimprimirEtiqueta(eq.serial, "termica", "final", eq)}
+                              title="Imprimir Etiqueta Final (50×30mm) con CPU, RAM y Disco"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              Final (RAM/Disco)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void reimprimirEtiqueta(eq.serial, "carta", "final", eq)}
+                              title="Imprimir Etiqueta Final en hoja Carta (2×4)"
                               className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-200 bg-[#F6F6F6] hover:bg-neutral-200 text-xs font-bold text-slate-700 transition-colors cursor-pointer"
                             >
                               Carta

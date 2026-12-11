@@ -458,10 +458,16 @@ function ContenidoRecepcionUnificada() {
     ]);
   };
 
-  const imprimirEtiquetaEquipo = async (serial: string, formato: "termica" | "carta") => {
+  const [tipoEtiquetaRec, setTipoEtiquetaRec] = useState<"recepcion" | "final">("recepcion");
+
+  const imprimirEtiquetaEquipo = async (
+    serial: string,
+    formato: "termica" | "carta",
+    tipo: "recepcion" | "final" = tipoEtiquetaRec
+  ) => {
     try {
       await abrirPdfEnPestanaApi(
-        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}`
+        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}&tipo=${tipo}`
       );
     } catch (err) {
       setError(
@@ -470,10 +476,14 @@ function ContenidoRecepcionUnificada() {
     }
   };
 
-  const imprimirEtiquetasLote = async (cId: number, formato: "termica" | "carta") => {
+  const imprimirEtiquetasLote = async (
+    cId: number,
+    formato: "termica" | "carta",
+    tipo: "recepcion" | "final" = tipoEtiquetaRec
+  ) => {
     try {
       await abrirPdfEnPestanaApi(
-        `/api/compras/${cId}/etiquetas-pdf?formato=${formato}`
+        `/api/compras/${cId}/etiquetas-pdf?formato=${formato}&tipo=${tipo}`
       );
     } catch (err) {
       setError(
@@ -833,17 +843,41 @@ function ContenidoRecepcionUnificada() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-neutral-200 bg-[#F6F6F6] p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setTipoEtiquetaRec("recepcion")}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                    tipoEtiquetaRec === "recepcion"
+                      ? "bg-[#191818] text-white"
+                      : "text-neutral-600 hover:text-[#191818]"
+                  }`}
+                >
+                  Etiqueta Recepción
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTipoEtiquetaRec("final")}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                    tipoEtiquetaRec === "final"
+                      ? "bg-[#E85A28] text-white"
+                      : "text-neutral-600 hover:text-[#191818]"
+                  }`}
+                >
+                  Etiqueta Final (RAM/Disco)
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => void imprimirEtiquetasLote(ultimaRecepcion.compra_id, "termica")}
+                onClick={() => void imprimirEtiquetasLote(ultimaRecepcion.compra_id, "termica", tipoEtiquetaRec)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
-                Imprimir Todas (Térmica)
+                Imprimir Todas (Térmica 50×30)
               </button>
               <button
                 type="button"
-                onClick={() => void imprimirEtiquetasLote(ultimaRecepcion.compra_id, "carta")}
+                onClick={() => void imprimirEtiquetasLote(ultimaRecepcion.compra_id, "carta", tipoEtiquetaRec)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#191818]/20 bg-[#F6F6F6] hover:bg-neutral-200 text-[#191818] text-xs font-bold cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />

@@ -2448,6 +2448,7 @@ def actualizar_ficha_tecnica_equipo(
 @enrutador.get("/inventario/equipos/etiquetas-lote-pdf")
 def obtener_etiquetas_pdf_en_serie(
     formato: Literal["termica", "carta"] = Query(default="termica"),
+    tipo: Literal["auto", "recepcion", "final"] = Query(default="auto"),
     ids: str = Query(default=""),
     modelo: str = Query(default=""),
     compra_id: int | None = Query(default=None),
@@ -2493,8 +2494,8 @@ def obtener_etiquetas_pdf_en_serie(
     bd.commit()
 
     datos_lote = [_datos_etiqueta_desde_equipo(eq) for eq in equipos]
-    pdf_bytes = generar_etiquetas_pdf(datos_lote, formato=formato)
-    nombre_archivo = f"etiquetas-serie-{len(equipos)}uds-{formato}.pdf"
+    pdf_bytes = generar_etiquetas_pdf(datos_lote, formato=formato, tipo=tipo)
+    nombre_archivo = f"etiquetas-serie-{len(equipos)}uds-{tipo}-{formato}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -2509,10 +2510,11 @@ def obtener_etiquetas_pdf_en_serie(
 def obtener_etiqueta_pdf_equipo(
     id_o_serial: str,
     formato: Literal["termica", "carta"] = Query(default="termica"),
+    tipo: Literal["auto", "recepcion", "final"] = Query(default="auto"),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
-    """Genera o reimprime la etiqueta PDF (Code128 + QR) del equipo por su serial."""
+    """Genera o reimprime la etiqueta PDF (Code128 + QR) del equipo por su serial (tipo: recepcion | final | auto)."""
     from app.servicios.etiquetas_pdf import generar_etiquetas_pdf
 
     equipo = _buscar_equipo_por_id_o_serial(bd, id_o_serial)
@@ -2524,14 +2526,19 @@ def obtener_etiqueta_pdf_equipo(
     bd.commit()
     bd.refresh(equipo)
 
-    pdf_bytes = generar_etiquetas_pdf([_datos_etiqueta_desde_equipo(equipo)], formato=formato)
-    nombre_archivo = f"etiqueta-{equipo.serial}-v{equipo.version_etiqueta}-{formato}.pdf"
+    pdf_bytes = generar_etiquetas_pdf(
+        [_datos_etiqueta_desde_equipo(equipo)],
+        formato=formato,
+        tipo=tipo,
+    )
+    nombre_archivo = f"etiqueta-{equipo.serial}-{tipo}-v{equipo.version_etiqueta}-{formato}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'inline; filename="{nombre_archivo}"',
             "X-Etiqueta-Version": str(equipo.version_etiqueta),
+            "X-Etiqueta-Tipo": tipo,
         },
     )
 
@@ -2585,10 +2592,11 @@ def obtener_etiqueta_pdf_articulo_sku(
 def obtener_etiquetas_pdf_lote_compra(
     compra_id: int,
     formato: Literal["termica", "carta"] = Query(default="termica"),
+    tipo: Literal["auto", "recepcion", "final"] = Query(default="recepcion"),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
-    """Genera en lote el PDF de etiquetas (térmica o carta) para todos los equipos recibidos en la compra."""
+    """Genera en lote el PDF de etiquetas (térmica o carta, tipo recepcion|final) para todos los equipos de la compra."""
     from app.servicios.etiquetas_pdf import generar_etiquetas_pdf
 
     compra = bd.query(Compra).filter(Compra.id == compra_id).first()
@@ -2618,12 +2626,15 @@ def obtener_etiquetas_pdf_lote_compra(
     bd.commit()
 
     datos_lote = [_datos_etiqueta_desde_equipo(eq) for eq in equipos]
-    pdf_bytes = generar_etiquetas_pdf(datos_lote, formato=formato)
-    nombre_archivo = f"etiquetas-{compra.numero_compra}-{formato}.pdf"
+    pdf_bytes = generar_etiquetas_pdf(datos_lote, formato=formato, tipo=tipo)
+    nombre_archivo = f"etiquetas-{compra.numero_compra}-{tipo}-{formato}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{nombre_archivo}"'},
+        headers={
+            "Content-Disposition": f'inline; filename="{nombre_archivo}"',
+            "X-Etiqueta-Tipo": tipo,
+        },
     )
 
 

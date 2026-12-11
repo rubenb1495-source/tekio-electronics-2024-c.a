@@ -582,25 +582,37 @@ export default function PaginaPreparaciones() {
                     type="button"
                     onClick={() =>
                       void abrirPdfEnPestanaApi(
-                        `/api/inventario/equipos/${equipoId}/etiqueta-pdf?formato=termica`
+                        `/api/inventario/equipos/${equipoId}/etiqueta-pdf?formato=termica&tipo=recepcion`
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#FDF0EB] border border-[#E85A28]/30 text-[#E85A28] hover:bg-[#E85A28] hover:text-white text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-[#191818] text-xs font-bold cursor-pointer"
                   >
-                    <Printer className="w-3.5 h-3.5" />
-                    Reimprimir Etiqueta (Térmica)
+                    <Printer className="w-3.5 h-3.5 text-amber-600" />
+                    Etiqueta Recepción
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       void abrirPdfEnPestanaApi(
-                        `/api/inventario/equipos/${equipoId}/etiqueta-pdf?formato=carta`
+                        `/api/inventario/equipos/${equipoId}/etiqueta-pdf?formato=termica&tipo=final`
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-[#191818] text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    Etiqueta (Carta)
+                    Etiqueta Final (con RAM/Disco)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void abrirPdfEnPestanaApi(
+                        `/api/inventario/equipos/${equipoId}/etiqueta-pdf?formato=carta&tipo=final`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 bg-[#F6F6F6] hover:bg-neutral-200 text-neutral-700 text-xs font-bold cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Final (Carta)
                   </button>
                 </div>
               )}
