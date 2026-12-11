@@ -2877,6 +2877,95 @@ def _aplicar_correcciones_0912_idempotentes() -> list[str]:
                 cxc_cris.observaciones = obs_obj
                 acciones.append(f"CXC_CRISTIHAN:{cxc_cris.id}:115->75")
 
+        # 3) Agregar pago Binance $192.00 a la compra de CHIMENEAS PLUS (idempotente)
+        from app.modelos_logistica import Compra as _CompCh
+        from app.modelos_finanzas import (
+            EstadoVerificacionPago as _EvpCh,
+            InstrumentoFinanciero as _InstCh,
+            Pago as _PagoCh,
+            TipoMovimientoPago as _TmpCh,
+        )
+
+        comp_chim = (
+            bd.query(_CompCh)
+            .join(_TER9, _TER9.id == _CompCh.proveedor_id)
+            .filter(_TER9.nombre.ilike("%CHIMENEAS%"))
+            .order_by(_CompCh.id.desc())
+            .first()
+        )
+        if comp_chim is None:
+            comp_chim = (
+                bd.query(_CompCh)
+                .filter(
+                    (_CompCh.nota.ilike("%CHIMENEAS%"))
+                    | (_CompCh.descripcion_lote.ilike("%CHIMENEAS%"))
+                )
+                .order_by(_CompCh.id.desc())
+                .first()
+            )
+        inst_bin = (
+            bd.query(_InstCh)
+            .filter(_InstCh.nombre.ilike("%BINANCE%"), _InstCh.activo.is_(True))
+            .order_by(_InstCh.id.asc())
+            .first()
+        )
+        if comp_chim is not None and inst_bin is not None:
+            monto_bin = _D9("192.00")
+            pago_ya = (
+                bd.query(_PagoCh)
+                .filter(
+                    _PagoCh.tipo_documento == "COMPRA",
+                    _PagoCh.referencia == comp_chim.numero_compra,
+                    _PagoCh.instrumento_id == inst_bin.id,
+                    _PagoCh.usd_nominal == monto_bin,
+                )
+                .first()
+            )
+            if pago_ya is None:
+                saldo_prev = _D9(str(comp_chim.saldo_pendiente_usd or 0))
+                bd.add(
+                    _PagoCh(
+                        venta_id=None,
+                        instrumento_id=inst_bin.id,
+                        fecha=comp_chim.fecha,
+                        tipo_movimiento=_TmpCh.EGRESO.value,
+                        tipo_documento="COMPRA",
+                        monto_moneda_origen=monto_bin,
+                        moneda=inst_bin.moneda,
+                        usd_nominal=monto_bin,
+                        usd_real=monto_bin,
+                        cubre_promo_usd=monto_bin,
+                        referencia=comp_chim.numero_compra,
+                        estado_verificacion=_EvpCh.CONFIRMADO.value,
+                        nota=f"Pago compra {comp_chim.numero_compra} · CHIMENEAS PLUS ({inst_bin.nombre} $192.00)",
+                    )
+                )
+                if saldo_prev > _D9("0.00"):
+                    descuento_cxp = min(saldo_prev, monto_bin)
+                    comp_chim.saldo_pendiente_usd = (saldo_prev - descuento_cxp).quantize(_D9("0.01"))
+                    try:
+                        from app.servicios.contabilidad_service import crear_asiento_automatico as _asiento_ch
+                        _asiento_ch(
+                            bd,
+                            fecha=comp_chim.fecha,
+                            referencia=f"PAG-{comp_chim.numero_compra}",
+                            modulo_origen="COMPRAS_PAGO",
+                            descripcion=f"Pago compra {comp_chim.numero_compra} CHIMENEAS PLUS vía {inst_bin.nombre}",
+                            lineas=[
+                                {"codigo_cuenta": "2.1.01", "debe_usd": descuento_cxp, "descripcion": f"Cancelación CxP {comp_chim.numero_compra}"},
+                                {"codigo_cuenta": "1.1.01", "haber_usd": descuento_cxp, "descripcion": f"Egreso {inst_bin.nombre} {comp_chim.numero_compra}"},
+                            ],
+                        )
+                    except Exception:
+                        pass
+                nota_prev = (comp_chim.nota or "").strip()
+                if "BINANCE" not in nota_prev.upper():
+                    tag_fin = f"Financiamiento: {inst_bin.nombre} ($192.00)"
+                    comp_chim.nota = f"{nota_prev} | {tag_fin}".strip(" |") if nota_prev else tag_fin
+                acciones.append(
+                    f"COMPRA_CHIMENEAS:{comp_chim.numero_compra}:{inst_bin.nombre}_192.00"
+                )
+
         if acciones:
             bd.commit()
         return acciones
