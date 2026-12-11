@@ -55,6 +55,25 @@ interface EquipoFormulario {
   estado: EstadoEquipo;
 }
 
+interface ComponenteFormulario {
+  articulo_id: string;
+  descripcion: string;
+  sku: string;
+  tipo: "COMPONENTE" | "ACCESORIO";
+  cantidad: string;
+  costo_unitario_usd: string;
+  precio_promo_usd: string;
+  ubicacion_id: string;
+}
+
+interface ArticuloCatalogoBasico {
+  id: number;
+  sku: string;
+  descripcion: string;
+  tipo: string;
+  categoria?: string;
+}
+
 type TipoPagoCompra = "CONTADO" | "CREDITO" | "PRESTAMO";
 
 interface PagoCompraFormulario {
@@ -89,6 +108,7 @@ export default function PaginaCompras() {
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoBasico[]>([]);
   const [prestamos, setPrestamos] = useState<PrestamoBasico[]>([]);
+  const [articulosComponentes, setArticulosComponentes] = useState<ArticuloCatalogoBasico[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
@@ -126,6 +146,7 @@ export default function PaginaCompras() {
       estado: "POR_PREPARAR",
     },
   ]);
+  const [componentesCompra, setComponentesCompra] = useState<ComponenteFormulario[]>([]);
   const [guardando, setGuardando] = useState(false);
   const [recibiendoId, setRecibiendoId] = useState<number | null>(null);
 
@@ -136,18 +157,27 @@ export default function PaginaCompras() {
     setCargando(true);
     setError(null);
     try {
-      const [respCompras, respProv, respSuc, respInst, respPrest] = await Promise.all([
+      const [respCompras, respProv, respSuc, respInst, respPrest, respComp, respAcc] = await Promise.all([
         solicitarApi<ComprasPaginadas>("/api/logistica/compras"),
         solicitarApi<Tercero[]>("/api/logistica/terceros"),
         solicitarApi<Sucursal[]>("/api/sucursales"),
         solicitarApi<InstrumentoBasico[]>("/api/finanzas/instrumentos?solo_liquidos=true").catch(() => []),
         solicitarApi<PrestamoBasico[]>("/api/finanzas/prestamos").catch(() => []),
+        solicitarApi<ArticuloCatalogoBasico[]>("/api/catalogo/articulos?tipo=COMPONENTE").catch(() => []),
+        solicitarApi<ArticuloCatalogoBasico[]>("/api/catalogo/articulos?tipo=ACCESORIO").catch(() => []),
       ]);
       setCompras(respCompras.elementos);
       setProveedores(respProv);
       setSucursales(respSuc);
       setInstrumentos(respInst.filter((i) => i.activo !== false));
       setPrestamos(respPrest.filter((p) => p.estado === "ACTIVO"));
+      const mapaArt = new Map<number, ArticuloCatalogoBasico>();
+      [...respComp, ...respAcc].forEach((a) => mapaArt.set(a.id, a));
+      setArticulosComponentes(
+        Array.from(mapaArt.values()).sort((a, b) =>
+          a.descripcion.localeCompare(b.descripcion, "es")
+        )
+      );
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -309,15 +339,35 @@ export default function PaginaCompras() {
           origen === "INVENTARIO_EXISTENTE" ? eq.estado : undefined,
       }));
 
-    if (equiposLimpios.length === 0) {
-      setError("Agrega al menos un equipo con serial.");
+    const componentesLimpios = componentesCompra
+      .filter((c) => c.articulo_id !== "" || c.descripcion.trim() !== "")
+      .map((c) => ({
+        articulo_id: c.articulo_id ? Number(c.articulo_id) : null,
+        descripcion: c.descripcion.trim(),
+        sku: c.sku.trim().toUpperCase(),
+        tipo: c.tipo,
+        cantidad: Math.max(1, Number(c.cantidad || 1)),
+        costo_unitario_usd:
+          c.costo_unitario_usd === "" ? null : Number(c.costo_unitario_usd),
+        precio_promo_usd:
+          c.precio_promo_usd === "" ? null : Number(c.precio_promo_usd),
+        ubicacion_id: c.ubicacion_id ? Number(c.ubicacion_id) : null,
+      }));
+
+    if (equiposLimpios.length === 0 && componentesLimpios.length === 0) {
+      setError("Agrega al menos un equipo con serial o un componente detallado.");
       return;
     }
 
-    const monto = equiposLimpios.reduce(
+    const montoEquipos = equiposLimpios.reduce(
       (acc, eq) => acc + Number(eq.costo_compra_usd || 0),
       0
     );
+    const montoComponentes = componentesLimpios.reduce(
+      (acc, c) => acc + Number(c.costo_unitario_usd || 0) * Number(c.cantidad || 1),
+      0
+    );
+    const monto = Number((montoEquipos + montoComponentes).toFixed(2));
 
     const pagosLimpios = pagosCompra
       .filter((p) => Number(p.monto_usd) > 0)
@@ -352,6 +402,7 @@ export default function PaginaCompras() {
           recibida: compraRecibida,
           nota: nota.trim(),
           equipos: equiposLimpios,
+          componentes: componentesLimpios,
           pagos_compra: pagosLimpios,
         }),
       });
@@ -362,6 +413,7 @@ export default function PaginaCompras() {
       setEnvioVzlaUsd("0");
       setCompraRecibida(false);
       setPagosCompra([]);
+      setComponentesCompra([]);
       setEquipos([
         {
           serial: "",
@@ -1126,6 +1178,11 @@ export default function PaginaCompras() {
                 pagosCompra,
                 setPagosCompra,
                 equipos.reduce((acc, eq) => acc + Number(eq.costo_compra_usd || 0), 0) +
+                  componentesCompra.reduce(
+                    (acc, c) =>
+                      acc + Number(c.costo_unitario_usd || 0) * Math.max(1, Number(c.cantidad || 1)),
+                    0
+                  ) +
                   Number(aduanaUsd || 0) +
                   Number(envioVzlaUsd || 0)
               )}
@@ -1133,7 +1190,7 @@ export default function PaginaCompras() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-bold uppercase text-slate-600">
-                    Equipos por serial
+                    Equipos por serial (opcional si solo compras componentes)
                   </p>
                   <button
                     type="button"
@@ -1164,8 +1221,10 @@ export default function PaginaCompras() {
                   >
                     <input
                       type="text"
-                      required
-                      placeholder="Serial *"
+                      required={componentesCompra.length === 0}
+                      placeholder={
+                        componentesCompra.length === 0 ? "Serial *" : "Serial (opcional)"
+                      }
                       value={eq.serial}
                       onChange={(e) => {
                         const copia = [...equipos];
@@ -1253,6 +1312,234 @@ export default function PaginaCompras() {
                     </button>
                   </div>
                 ))}
+              </div>
+
+              {/* Componentes y Accesorios detallados */}
+              <div className="space-y-2 pt-2 border-t border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold uppercase text-slate-700">
+                      Componentes y Accesorios detallados
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Elige del catálogo o deja en &quot;Nuevo artículo&quot; y escribe la descripción para crearlo automáticamente.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setComponentesCompra((prev) => [
+                        ...prev,
+                        {
+                          articulo_id: "",
+                          descripcion: "",
+                          sku: "",
+                          tipo: "COMPONENTE",
+                          cantidad: "1",
+                          costo_unitario_usd: "",
+                          precio_promo_usd: "",
+                          ubicacion_id: "",
+                        },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FDF0EB] hover:bg-[#E85A28] text-[#E85A28] hover:text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    + Añadir componente / accesorio
+                  </button>
+                </div>
+
+                {componentesCompra.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2.5 text-xs text-slate-500">
+                    Sin componentes detallados en esta compra. Haz clic en <strong>+ Añadir componente / accesorio</strong> para cargar RAM, discos, cargadores, baterías, etc.
+                  </div>
+                ) : (
+                  componentesCompra.map((comp, idx) => {
+                    const subtotalComp =
+                      Number(comp.costo_unitario_usd || 0) *
+                      Math.max(1, Number(comp.cantidad || 1));
+                    return (
+                      <div
+                        key={idx}
+                        className="space-y-2 p-3 rounded-xl bg-[#FDF8F6] border border-[#E85A28]/25"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                          <select
+                            value={comp.articulo_id}
+                            onChange={(e) => {
+                              const copia = [...componentesCompra];
+                              const selId = e.target.value;
+                              const art = articulosComponentes.find(
+                                (a) => String(a.id) === selId
+                              );
+                              copia[idx] = {
+                                ...copia[idx],
+                                articulo_id: selId,
+                                descripcion: art ? art.descripcion : copia[idx].descripcion,
+                                sku: art ? art.sku : copia[idx].sku,
+                                tipo:
+                                  art && art.tipo === "ACCESORIO"
+                                    ? "ACCESORIO"
+                                    : copia[idx].tipo,
+                              };
+                              setComponentesCompra(copia);
+                            }}
+                            className="sm:col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          >
+                            <option value="">+ Nuevo componente / accesorio (escribir abajo)</option>
+                            {articulosComponentes.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                [{a.sku}] {a.descripcion} ({a.tipo})
+                              </option>
+                            ))}
+                          </select>
+
+                          <input
+                            type="number"
+                            min={1}
+                            placeholder="Cant. *"
+                            value={comp.cantidad}
+                            onChange={(e) => {
+                              const copia = [...componentesCompra];
+                              copia[idx] = { ...copia[idx], cantidad: e.target.value };
+                              setComponentesCompra(copia);
+                            }}
+                            className="sm:col-span-1 px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-center font-bold"
+                          />
+
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="Costo c/u USD *"
+                            value={comp.costo_unitario_usd}
+                            onChange={(e) => {
+                              const copia = [...componentesCompra];
+                              copia[idx] = {
+                                ...copia[idx],
+                                costo_unitario_usd: e.target.value,
+                              };
+                              setComponentesCompra(copia);
+                            }}
+                            className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="P. Venta USD (opc.)"
+                            value={comp.precio_promo_usd}
+                            onChange={(e) => {
+                              const copia = [...componentesCompra];
+                              copia[idx] = {
+                                ...copia[idx],
+                                precio_promo_usd: e.target.value,
+                              };
+                              setComponentesCompra(copia);
+                            }}
+                            className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+
+                          <select
+                            value={comp.ubicacion_id}
+                            onChange={(e) => {
+                              const copia = [...componentesCompra];
+                              copia[idx] = {
+                                ...copia[idx],
+                                ubicacion_id: e.target.value,
+                              };
+                              setComponentesCompra(copia);
+                            }}
+                            className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          >
+                            <option value="">Depósito (Bodega)</option>
+                            {sucursales
+                              .filter((s) => s.estado === "ACTIVA")
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.nombre}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                          {!comp.articulo_id ? (
+                            <>
+                              <input
+                                type="text"
+                                placeholder="Descripción del componente nuevo *"
+                                value={comp.descripcion}
+                                onChange={(e) => {
+                                  const copia = [...componentesCompra];
+                                  copia[idx] = {
+                                    ...copia[idx],
+                                    descripcion: e.target.value,
+                                  };
+                                  setComponentesCompra(copia);
+                                }}
+                                className="sm:col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                              />
+                              <input
+                                type="text"
+                                placeholder="SKU (opcional)"
+                                value={comp.sku}
+                                onChange={(e) => {
+                                  const copia = [...componentesCompra];
+                                  copia[idx] = {
+                                    ...copia[idx],
+                                    sku: e.target.value.toUpperCase(),
+                                  };
+                                  setComponentesCompra(copia);
+                                }}
+                                className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono bg-white"
+                              />
+                              <select
+                                value={comp.tipo}
+                                onChange={(e) => {
+                                  const copia = [...componentesCompra];
+                                  copia[idx] = {
+                                    ...copia[idx],
+                                    tipo: e.target.value as "COMPONENTE" | "ACCESORIO",
+                                  };
+                                  setComponentesCompra(copia);
+                                }}
+                                className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                              >
+                                <option value="COMPONENTE">COMPONENTE</option>
+                                <option value="ACCESORIO">ACCESORIO</option>
+                              </select>
+                            </>
+                          ) : (
+                            <div className="sm:col-span-9 text-[11px] text-slate-600 px-1">
+                              Artículo del catálogo seleccionado:{" "}
+                              <strong>{comp.descripcion}</strong>{" "}
+                              {comp.sku ? `(${comp.sku})` : ""}
+                            </div>
+                          )}
+
+                          <div className="sm:col-span-2 text-right text-xs font-bold text-[#191818]">
+                            Sub: {formatearUsd(subtotalComp)}
+                          </div>
+                          <div className="sm:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setComponentesCompra((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="inline-flex items-center justify-center p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                              title="Quitar componente"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-2">

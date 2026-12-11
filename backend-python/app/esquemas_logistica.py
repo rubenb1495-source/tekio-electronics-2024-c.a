@@ -104,9 +104,14 @@ class EquipoCompraEntrada(ModeloEntradaLimpio):
 
 
 class ComponenteCompraEntrada(ModeloEntradaLimpio):
-    articulo_id: int
+    articulo_id: int | None = None
+    sku: str = Field(default="", max_length=80)
+    descripcion: str = Field(default="", max_length=255)
+    tipo: str = Field(default="COMPONENTE", max_length=20)  # COMPONENTE | ACCESORIO
+    categoria: str = Field(default="Componentes", max_length=100)
     cantidad: int = Field(gt=0)
     costo_unitario_usd: Decimal | None = Field(default=None, ge=0)
+    precio_promo_usd: Decimal | None = Field(default=None, ge=0)
     ubicacion_id: int | None = None
 
 

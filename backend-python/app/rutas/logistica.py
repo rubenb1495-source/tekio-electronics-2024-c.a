@@ -359,13 +359,54 @@ def crear_compra(
                     ),
                 )
 
+    componentes_resueltos: list[tuple[Any, CatalogoArticulo]] = []
     for comp in datos.componentes:
-        art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == comp.articulo_id).first()
-        if art is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"El artículo ID {comp.articulo_id} no existe en el catálogo.",
-            )
+        art: CatalogoArticulo | None = None
+        if comp.articulo_id is not None:
+            art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == comp.articulo_id).first()
+            if art is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"El artículo ID {comp.articulo_id} no existe en el catálogo.",
+                )
+        else:
+            desc_c = (comp.descripcion or "").strip()
+            sku_c = (comp.sku or "").strip().upper()
+            if not desc_c and not sku_c:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cada componente debe seleccionar un artículo del catálogo o indicar una descripción.",
+                )
+            if sku_c:
+                art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.sku == sku_c).first()
+            if art is None and desc_c:
+                art = (
+                    bd.query(CatalogoArticulo)
+                    .filter(CatalogoArticulo.descripcion.ilike(desc_c))
+                    .first()
+                )
+            if art is None:
+                tipo_art = (comp.tipo or "COMPONENTE").strip().upper()
+                if tipo_art not in ("COMPONENTE", "ACCESORIO"):
+                    tipo_art = "COMPONENTE"
+                if not sku_c:
+                    pref = "ACC" if tipo_art == "ACCESORIO" else "COMP"
+                    base_cnt = bd.query(CatalogoArticulo.id).count() + 1
+                    sku_c = f"{pref}-{base_cnt:04d}"
+                    while bd.query(CatalogoArticulo.id).filter(CatalogoArticulo.sku == sku_c).first() is not None:
+                        base_cnt += 1
+                        sku_c = f"{pref}-{base_cnt:04d}"
+                art = CatalogoArticulo(
+                    sku=sku_c,
+                    descripcion=desc_c or sku_c,
+                    tipo=tipo_art,
+                    categoria=(comp.categoria or "Componentes").strip() or "Componentes",
+                    stock_minimo=2,
+                    activo=True,
+                )
+                bd.add(art)
+                bd.flush()
+
         if datos.origen == OrigenCompra.INVENTARIO_EXISTENTE:
             if comp.costo_unitario_usd is None or comp.ubicacion_id is None:
                 raise HTTPException(
@@ -375,6 +416,7 @@ def crear_compra(
                         "costo_unitario_usd y ubicacion_id obligatorios."
                     ),
                 )
+        componentes_resueltos.append((comp, art))
 
     bodega = obtener_bodega(bd)
     tipo_efectivo = (
@@ -395,7 +437,7 @@ def crear_compra(
     else:
         es_lote_en_transito = (
             datos.origen == OrigenCompra.IMPORTACION
-            or (tipo_efectivo == "INTERNACIONAL" and len(datos.equipos) == 0)
+            or (tipo_efectivo == "INTERNACIONAL" and len(datos.equipos) == 0 and len(datos.componentes) == 0)
         )
     es_inmediata = not es_lote_en_transito
     estado_compra = "EN_TRANSITO" if es_lote_en_transito else EstadoCompra.RECIBIDA.value
@@ -447,7 +489,7 @@ def crear_compra(
         envio_usd=datos.envio_usd,
         aduana_usd=datos.aduana_usd,
         otros_gastos_usd=datos.otros_gastos_usd,
-        cantidad_esperada=datos.cantidad_esperada or len(datos.equipos),
+        cantidad_esperada=datos.cantidad_esperada or total_unidades_compra,
         descripcion_lote=datos.descripcion_lote.strip(),
         llega_preparada=datos.llega_preparada,
         estado=estado_compra,
@@ -522,7 +564,10 @@ def crear_compra(
                 )
             )
 
-    for comp in datos.componentes:
+    from app.modelos import CatalogoPrecio
+
+    costo_comp_total = Decimal("0.00")
+    for comp, art in componentes_resueltos:
         ubicacion_id = comp.ubicacion_id or bodega.id
         costo_unit = Decimal("0") if es_consignacion else (comp.costo_unitario_usd or Decimal("0"))
         if gastos_prorrateo > Decimal("0") and not es_consignacion:
@@ -539,25 +584,41 @@ def crear_compra(
         else:
             flete_comp = Decimal("0")
 
+        costo_unit_total = (costo_unit + flete_comp).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if not es_consignacion:
+            costo_comp_total += (costo_unit_total * Decimal(comp.cantidad)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+
         bd.add(
             CompraComponente(
                 compra_id=compra.id,
-                articulo_id=comp.articulo_id,
+                articulo_id=art.id,
                 cantidad=comp.cantidad,
                 cantidad_recibida=comp.cantidad if es_inmediata else 0,
                 costo_unitario_usd=costo_unit,
                 costo_flete_unitario_usd=flete_comp,
             )
         )
+        if comp.precio_promo_usd is not None and comp.precio_promo_usd > Decimal("0"):
+            bd.add(
+                CatalogoPrecio(
+                    articulo_id=art.id,
+                    precio_promo_usd=comp.precio_promo_usd,
+                    costo_referencia_usd=costo_unit_total if costo_unit_total > 0 else None,
+                    fecha_vigencia=datos.fecha,
+                    creado_por_id=usuario_actual.id,
+                )
+            )
         if es_inmediata:
             bd.add(
                 MovimientoInventario(
                     tipo=TipoMovimientoInventario.COMPRA.value,
-                    articulo_id=comp.articulo_id,
+                    articulo_id=art.id,
                     equipo_id=None,
                     sucursal_id=ubicacion_id,
                     cantidad=comp.cantidad,
-                    costo_unitario_usd=costo_unit + flete_comp,
+                    costo_unitario_usd=costo_unit_total,
                     documento_ref=numero_compra,
                     motivo=f"Ingreso de componentes ({datos.origen.value})",
                     usuario_id=usuario_actual.id,
@@ -569,10 +630,7 @@ def crear_compra(
         (e.costo_compra_usd + e.costo_flete_usd for e in equipos_creados if not e.es_consignacion),
         Decimal("0.00"),
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    costo_comp_total = sum(
-        ((c.costo_unitario_usd or Decimal("0")) * c.cantidad for c in datos.componentes),
-        Decimal("0.00"),
-    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    costo_comp_total = costo_comp_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     total_inv_compra = (costo_eq_total + costo_comp_total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if total_inv_compra == Decimal("0.00") and not es_consignacion:
         total_inv_compra = (datos.monto_mercancia_usd + gastos_prorrateo).quantize(
