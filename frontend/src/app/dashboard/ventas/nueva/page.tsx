@@ -756,7 +756,9 @@ export default function PaginaNuevaVentaPOS() {
     try {
       const resp = await solicitarApi<{
         encontrado: boolean;
+        tipo_item?: string;
         serial: string;
+        sku?: string;
         listo_para_venta: boolean;
         estado: string;
         motivo_bloqueo: string;
@@ -771,9 +773,56 @@ export default function PaginaNuevaVentaPOS() {
           estado: string;
           precio_promo_usd: number;
         } | null;
+        articulo?: {
+          id: number;
+          sku: string;
+          descripcion: string;
+          tipo: string;
+          categoria: string;
+          precio_promo_usd: number;
+          stock_total: number;
+        } | null;
       }>(`/api/ventas/buscar-serial/${encodeURIComponent(limpio)}`);
 
-      if (resp.listo_para_venta && resp.equipo) {
+      if (resp.tipo_item === "ARTICULO" && resp.articulo) {
+        const art = resp.articulo;
+        if (resp.listo_para_venta) {
+          setCarrito((prev) => {
+            const idx = prev.findIndex(
+              (c) => c.tipo === "ARTICULO" && c.articulo_id === art.id
+            );
+            if (idx >= 0) {
+              const copia = [...prev];
+              copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + 1 };
+              return copia;
+            }
+            return [
+              ...prev,
+              {
+                tipo: "ARTICULO",
+                articulo_id: art.id,
+                etiqueta: `[${art.sku}] ${art.descripcion}`,
+                cantidad: 1,
+                precio_promo_usd: art.precio_promo_usd,
+              },
+            ];
+          });
+          setAvisoQrOk(
+            `${art.tipo} ${art.sku} (${art.descripcion}) agregado al carrito por QR.`
+          );
+        } else {
+          setAlertaEquipoNoListo({
+            serial: art.sku,
+            marca: art.tipo,
+            modelo: art.descripcion,
+            estado: resp.estado || "SIN_STOCK",
+            ubicacion: "",
+            motivo_bloqueo:
+              resp.motivo_bloqueo ||
+              `El artículo ${art.sku} (${art.descripcion}) no tiene stock disponible para venta.`,
+          });
+        }
+      } else if (resp.listo_para_venta && resp.equipo) {
         const eq = resp.equipo;
         setCarrito((prev) => {
           if (prev.some((c) => c.equipo_id === eq.id)) return prev;
@@ -795,7 +844,7 @@ export default function PaginaNuevaVentaPOS() {
         setAlertaEquipoNoListo({
           serial: resp.serial || limpio.toUpperCase(),
           marca: resp.equipo?.marca || "",
-          modelo: resp.equipo?.modelo || "Equipo no identificado",
+          modelo: resp.equipo?.modelo || "Artículo / Equipo no identificado",
           estado: resp.estado || "NO_LISTO",
           ubicacion: resp.equipo?.ubicacion || "",
           motivo_bloqueo:
@@ -820,7 +869,7 @@ export default function PaginaNuevaVentaPOS() {
     if (cargando || serialQueryProcesadoRef.current) return;
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const serialParam = params.get("serial");
+    const serialParam = params.get("serial") || params.get("sku");
     if (serialParam && serialParam.trim()) {
       serialQueryProcesadoRef.current = true;
       void procesarSerialEscaneado(serialParam.trim());

@@ -514,6 +514,7 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     ("/api/logistica/importar", ("inventario_equipos", "compras_logistica")),
     ("/api/logistica/plantillas", ("inventario_equipos", "compras_logistica")),
     ("/api/inventario/componentes-danados", ("inventario_equipos", "taller_preparaciones", "garantias")),
+    ("/api/inventario/articulos", ("inventario_equipos", "catalogo_precios", "taller_preparaciones", "ventas_pos")),
     ("/api/inventario/equipos/grupos-precio", ("catalogo_precios", "inventario_equipos", "ventas_pos")),
     ("/api/inventario/equipos", ("inventario_equipos", "taller_preparaciones", "recepcion_serial")),
     ("/api/inventario", "inventario_equipos"),

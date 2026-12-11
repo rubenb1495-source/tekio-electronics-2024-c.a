@@ -295,20 +295,65 @@ export default function PaginaInventario() {
 
   usarAutoRefresco(cargarTodo);
 
-  // Leer ?serial=... al abrir Inventario desde escáner móvil + escuchar escaneos en vivo
+  const saldosCompRef = React.useRef(kardex?.saldos || []);
+  useEffect(() => {
+    saldosCompRef.current = kardex?.saldos || [];
+  }, [kardex?.saldos]);
+
+  // Leer ?serial=... o ?sku=... al abrir Inventario + escuchar escaneos en vivo (Equipos o Componentes/Accesorios)
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const sn = new URLSearchParams(window.location.search).get("serial");
-      if (sn && sn.trim()) {
+      const qs = new URLSearchParams(window.location.search);
+      const skuParam = qs.get("sku");
+      const sn = qs.get("serial");
+      if (skuParam && skuParam.trim()) {
+        setPestana("kardex");
+        setBusquedaComp(skuParam.trim().toUpperCase());
+      } else if (sn && sn.trim()) {
         setPestana("equipos");
         setBusqueda(sn.trim().toUpperCase());
       }
     }
-    return suscribirEscaneoMovil((sn) => {
-      setPestana("equipos");
-      setBusqueda(sn);
+    return suscribirEscaneoMovil((codigo) => {
+      const norm = codigo.trim().toUpperCase();
+      const esSkuComp = saldosCompRef.current.some(
+        (s) => (s.sku || "").trim().toUpperCase() === norm
+      );
+      if (esSkuComp) {
+        setPestana("kardex");
+        setBusquedaComp(norm);
+      } else {
+        setPestana("equipos");
+        setBusqueda(norm);
+      }
     });
   }, []);
+
+  const imprimirEtiquetaArticulo = async (
+    articuloId: number,
+    sku: string,
+    formato: "termica" | "carta",
+    stockSugerido?: number
+  ) => {
+    const respCopias = window.prompt(
+      `¿Cuántas etiquetas QR deseas imprimir para ${sku}? (1 a 100)`,
+      String(Math.min(100, Math.max(1, stockSugerido && stockSugerido > 1 ? 1 : 1)))
+    );
+    if (respCopias === null) return;
+    const copias = Math.min(100, Math.max(1, parseInt(respCopias, 10) || 1));
+    setError(null);
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/inventario/articulos/${articuloId}/etiqueta-pdf?formato=${formato}&copias=${copias}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo generar la etiqueta QR del componente."
+      );
+    }
+  };
 
   const exportarEquiposExcel = async () => {
     setError(null);
@@ -1373,6 +1418,37 @@ export default function PaginaInventario() {
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void imprimirEtiquetaArticulo(
+                                  s.articulo_id,
+                                  s.sku,
+                                  "termica",
+                                  s.stock_actual
+                                )
+                              }
+                              title="Imprimir etiqueta térmica 50×30mm con QR y código de barras del SKU"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-[#191818] hover:text-white text-xs font-bold text-[#191818] transition-colors cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5 text-[#E85A28]" />
+                              QR 50×30
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void imprimirEtiquetaArticulo(
+                                  s.articulo_id,
+                                  s.sku,
+                                  "carta",
+                                  s.stock_actual
+                                )
+                              }
+                              title="Imprimir etiqueta en hoja Carta (2×4) con QR del SKU"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 hover:bg-neutral-200 text-xs font-semibold text-neutral-700 cursor-pointer"
+                            >
+                              Carta
+                            </button>
                             {puedeEditarInventario && (
                               <button
                                 type="button"
