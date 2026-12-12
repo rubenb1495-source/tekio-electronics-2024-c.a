@@ -871,3 +871,138 @@ def registrar_movimiento_tesoreria(
         .first()
     )
     return _serializar_tesoreria(mov_completo)
+
+
+from pydantic import BaseModel as _PydBaseModel, Field as _PydField
+
+
+class EditarDescripcionMovimientoEntrada(_PydBaseModel):
+    tipo_entidad: str = _PydField(
+        pattern="^(PAGO|GASTO|NOMINA|TESORERIA)$",
+        description="Tipo de registro: PAGO, GASTO, NOMINA o TESORERIA",
+    )
+    entidad_id: int = _PydField(gt=0)
+    descripcion: str = _PydField(min_length=1, max_length=600)
+    referencia: str | None = _PydField(default=None, max_length=120)
+
+
+@enrutador.patch("/finanzas/tesoreria/editar-descripcion")
+def editar_descripcion_movimiento(
+    datos: EditarDescripcionMovimientoEntrada,
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Edita ÚNICAMENTE la descripción/nota (y referencia opcional) de cualquier
+    gasto, recibo de nómina, pago/salida/entrada o transferencia/cambio de divisa.
+    Nunca altera montos, fechas, cuentas ni cuadre contable, y registra auditoría.
+    """
+    from app.modelos_admin_finanzas import GastoOperativo, NominaRecibo
+    from app.servicios.auditoria_service import registrar_auditoria
+
+    nueva_desc = datos.descripcion.strip()
+    if not nueva_desc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="La descripción no puede quedar vacía.",
+        )
+    nueva_ref = datos.referencia.strip() if datos.referencia is not None else None
+    tipo = datos.tipo_entidad.upper()
+    anterior: dict[str, Any] = {}
+    nuevo: dict[str, Any] = {"descripcion": nueva_desc}
+    if nueva_ref is not None:
+        nuevo["referencia"] = nueva_ref
+
+    if tipo == "PAGO":
+        pago = bd.query(Pago).filter(Pago.id == datos.entidad_id).first()
+        if pago is None:
+            raise HTTPException(status_code=404, detail="Pago / movimiento no encontrado.")
+        anterior = {"nota": pago.nota, "referencia": pago.referencia}
+        pago.nota = nueva_desc
+        if nueva_ref is not None:
+            pago.referencia = nueva_ref
+
+        # Sincronizar registro padre si este pago proviene de gasto o tesorería
+        gasto_link = (
+            bd.query(GastoOperativo)
+            .filter(GastoOperativo.pago_egreso_id == pago.id)
+            .first()
+        )
+        if gasto_link is not None:
+            gasto_link.descripcion = nueva_desc
+            if nueva_ref is not None:
+                gasto_link.referencia_pago = nueva_ref
+
+        tes_link = (
+            bd.query(MovimientoTesoreria)
+            .filter(
+                (MovimientoTesoreria.pago_egreso_id == pago.id)
+                | (MovimientoTesoreria.pago_ingreso_id == pago.id)
+            )
+            .first()
+        )
+        if tes_link is not None:
+            tes_link.notas = nueva_desc
+            if nueva_ref is not None:
+                tes_link.referencia = nueva_ref
+
+    elif tipo == "GASTO":
+        gasto = bd.query(GastoOperativo).filter(GastoOperativo.id == datos.entidad_id).first()
+        if gasto is None:
+            raise HTTPException(status_code=404, detail="Gasto operativo no encontrado.")
+        anterior = {"descripcion": gasto.descripcion, "referencia_pago": gasto.referencia_pago}
+        gasto.descripcion = nueva_desc
+        if nueva_ref is not None:
+            gasto.referencia_pago = nueva_ref
+        if gasto.pago_egreso_id:
+            pago_g = bd.query(Pago).filter(Pago.id == gasto.pago_egreso_id).first()
+            if pago_g is not None:
+                pago_g.nota = f"{gasto.codigo} · {gasto.categoria} · {nueva_desc}"
+                if nueva_ref is not None:
+                    pago_g.referencia = nueva_ref
+
+    elif tipo == "NOMINA":
+        recibo = bd.query(NominaRecibo).filter(NominaRecibo.id == datos.entidad_id).first()
+        if recibo is None:
+            raise HTTPException(status_code=404, detail="Recibo de nómina no encontrado.")
+        anterior = {"notas": recibo.notas}
+        recibo.notas = nueva_desc
+        if recibo.periodo and recibo.periodo.pago_egreso_id:
+            pago_n = bd.query(Pago).filter(Pago.id == recibo.periodo.pago_egreso_id).first()
+            if pago_n is not None and nueva_ref is not None:
+                pago_n.referencia = nueva_ref
+
+    elif tipo == "TESORERIA":
+        mov = bd.query(MovimientoTesoreria).filter(MovimientoTesoreria.id == datos.entidad_id).first()
+        if mov is None:
+            raise HTTPException(status_code=404, detail="Movimiento de tesorería no encontrado.")
+        anterior = {"notas": mov.notas, "referencia": mov.referencia}
+        mov.notas = nueva_desc
+        if nueva_ref is not None:
+            mov.referencia = nueva_ref
+        for pid in (mov.pago_egreso_id, mov.pago_ingreso_id):
+            if pid:
+                p_link = bd.query(Pago).filter(Pago.id == pid).first()
+                if p_link is not None:
+                    p_link.nota = nueva_desc
+                    if nueva_ref is not None:
+                        p_link.referencia = nueva_ref
+
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="FINANZAS",
+        accion="EDITAR_DESCRIPCION_MOVIMIENTO",
+        entidad_id=f"{tipo}-{datos.entidad_id}",
+        detalle_anterior=anterior,
+        detalle_nuevo=nuevo,
+    )
+    bd.commit()
+    return {
+        "ok": True,
+        "tipo_entidad": tipo,
+        "entidad_id": datos.entidad_id,
+        "descripcion": nueva_desc,
+        "referencia": nueva_ref,
+        "mensaje": "Descripción actualizada correctamente y registrada en auditoría.",
+    }

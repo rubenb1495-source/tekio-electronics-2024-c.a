@@ -12,6 +12,9 @@ import {
   X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalEditarDescripcion, {
+  type ObjetivoEdicionDescripcion,
+} from "@/componentes/ModalEditarDescripcion";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import {
@@ -37,6 +40,7 @@ export default function PaginaFinanzasPagos() {
   const { usuario } = usarSesion();
   const { esAdmin, esDireccion } = usePermisos();
   const [pagos, setPagos] = useState<PagoBandeja[]>([]);
+  const [editDescObj, setEditDescObj] = useState<ObjetivoEdicionDescripcion | null>(null);
   const [cuentas, setCuentas] = useState<CuentaPorCobrarResumen[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
@@ -473,6 +477,23 @@ export default function PaginaFinanzasPagos() {
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
+                          onClick={() =>
+                            setEditDescObj({
+                              tipo_entidad: "PAGO",
+                              entidad_id: p.id,
+                              titulo: `Pago #${p.id} · ${p.numero_venta || p.tipo_documento} (${p.fecha})`,
+                              descripcionActual: p.nota || "",
+                              referenciaActual: p.referencia || "",
+                            })
+                          }
+                          title="Editar descripción o referencia"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Editar
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void copiarPagoWa(p)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
                         >
@@ -865,6 +886,14 @@ export default function PaginaFinanzasPagos() {
           </div>
         </div>
       )}
+      <ModalEditarDescripcion
+        objetivo={editDescObj}
+        alCerrar={() => setEditDescObj(null)}
+        alGuardar={async (msg) => {
+          setExito(msg);
+          await cargarDatos();
+        }}
+      />
     </div>
   );
 }

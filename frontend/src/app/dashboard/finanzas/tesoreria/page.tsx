@@ -13,6 +13,7 @@ import {
   Eye,
   FileSpreadsheet,
   Landmark,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
@@ -21,6 +22,9 @@ import {
   X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalEditarDescripcion, {
+  type ObjetivoEdicionDescripcion,
+} from "@/componentes/ModalEditarDescripcion";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import { copiarTextoPortapapeles } from "@/lib/whatsapp";
@@ -151,6 +155,7 @@ export default function PaginaTesoreriaDivisas() {
 
   // Estado del Libro Detallado de Bancos y Cajas
   const [libro, setLibro] = useState<RespuestaLibroMovimientos | null>(null);
+  const [editDescObj, setEditDescObj] = useState<ObjetivoEdicionDescripcion | null>(null);
   const [cargandoLibro, setCargandoLibro] = useState(true);
   const [filtroInstrumentoId, setFiltroInstrumentoId] = useState("");
   const [filtroTipoMovimiento, setFiltroTipoMovimiento] = useState<"" | "INGRESO" | "EGRESO">("");
@@ -1102,6 +1107,23 @@ export default function PaginaTesoreriaDivisas() {
                                 <Eye className="w-3.5 h-3.5 text-[#E85A28]" />
                                 Ver
                               </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditDescObj({
+                                    tipo_entidad: "PAGO",
+                                    entidad_id: m.id,
+                                    titulo: `Movimiento #${m.id} · ${m.tipo_documento} (${m.fecha})`,
+                                    descripcionActual: m.nota || "",
+                                    referenciaActual: m.referencia || "",
+                                  })
+                                }
+                                title="Editar descripción o referencia"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold cursor-pointer transition-colors"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                Editar
+                              </button>
                               {puedeAnular && (
                                 <button
                                   type="button"
@@ -1840,6 +1862,14 @@ export default function PaginaTesoreriaDivisas() {
           </div>
         </div>
       )}
+      <ModalEditarDescripcion
+        objetivo={editDescObj}
+        alCerrar={() => setEditDescObj(null)}
+        alGuardar={async (msg) => {
+          setExito(msg);
+          await Promise.all([cargar(), cargarLibro()]);
+        }}
+      />
     </div>
   );
 }

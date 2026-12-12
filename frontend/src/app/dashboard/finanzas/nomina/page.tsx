@@ -8,12 +8,16 @@ import {
   ExternalLink,
   Eye,
   FileDown,
+  Pencil,
   Plus,
   Search,
   UserPlus,
   Users,
   Zap,
 } from "lucide-react";
+import ModalEditarDescripcion, {
+  type ObjetivoEdicionDescripcion,
+} from "@/componentes/ModalEditarDescripcion";
 import ModalFichaEmpleado from "@/components/ModalFichaEmpleado";
 import ModalNuevoIngresoPersonal, {
   type DatosInicialesIngreso,
@@ -68,6 +72,7 @@ interface ReciboNomina {
   deduccion_rpe_usd: number;
   neto_pagar_usd: number;
   comisiones_informativas_usd: number;
+  notas?: string;
 }
 
 interface PeriodoNomina {
@@ -170,6 +175,7 @@ export default function PaginaNominaLaboral() {
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+  const [editDescObj, setEditDescObj] = useState<ObjetivoEdicionDescripcion | null>(null);
 
   // Ficha laboral
   const [usuarioId, setUsuarioId] = useState("");
@@ -1345,6 +1351,22 @@ export default function PaginaNominaLaboral() {
                       <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
+                          onClick={() =>
+                            setEditDescObj({
+                              tipo_entidad: "NOMINA",
+                              entidad_id: r.id,
+                              titulo: `Recibo Nómina ${p.codigo} · ${r.usuario_nombre}`,
+                              descripcionActual: r.notas || "",
+                              mostrarReferencia: false,
+                            })
+                          }
+                          title="Editar descripción / nota del recibo"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" /> Editar desc.
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void descargarPdfApi(`/api/finanzas/nomina/pagos/${r.id}/comprobante-pdf`, `Comprobante_${p.codigo}_${r.id}.pdf`)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 bg-white hover:bg-[#FDF0EB] font-bold cursor-pointer"
                         >
@@ -1396,6 +1418,14 @@ export default function PaginaNominaLaboral() {
           setExito("Ficha integral de personal guardada correctamente.");
           void cargar();
           setFichaUsuarioId(uid);
+        }}
+      />
+      <ModalEditarDescripcion
+        objetivo={editDescObj}
+        alCerrar={() => setEditDescObj(null)}
+        alGuardar={async (msg) => {
+          setExito(msg);
+          await cargar();
         }}
       />
     </div>
