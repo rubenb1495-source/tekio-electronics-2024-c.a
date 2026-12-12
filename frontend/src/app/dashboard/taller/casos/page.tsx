@@ -8,13 +8,18 @@ import {
   ClipboardList,
   Copy,
   FileText,
+  History,
   Plus,
+  Printer,
+  ShieldCheck,
   Trash2,
   Wrench,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalGarantiaHistorica from "@/componentes/ModalGarantiaHistorica";
+import ModalResolverGarantia from "@/componentes/ModalResolverGarantia";
 import { usarSesion } from "@/contexto/SesionContexto";
-import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import { abrirPdfEnPestanaApi, ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 import type { CasoPostventa, EstadoCaso, TipoCaso } from "@/tipos/taller";
 
@@ -35,6 +40,10 @@ const ESTADOS_CASO: EstadoCaso[] = [
 export default function PaginaCasosTaller() {
   const { usuario } = usarSesion();
   const esDireccion = usuario?.rol === "DIRECCION";
+  const puedeAprobarExcepcion =
+    usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION";
+  const [modalGarantia, setModalGarantia] = useState(false);
+  const [casoResolver, setCasoResolver] = useState<CasoPostventa | null>(null);
   const [casos, setCasos] = useState<CasoPostventa[]>([]);
   const [eliminandoId, setEliminandoId] = useState<number | null>(null);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
@@ -320,14 +329,24 @@ export default function PaginaCasosTaller() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalCrear(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Nuevo caso GT / ST
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalGarantia(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
+          >
+            <History className="w-4 h-4" />
+            Nueva Garantía / Histórica
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalCrear(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Nuevo caso GT / ST
+          </button>
+        </div>
       </div>
 
       {/* Filtros */}
@@ -403,6 +422,12 @@ export default function PaginaCasosTaller() {
                     <span className="font-mono font-black text-slate-900">
                       {c.numero_caso}
                     </span>
+                    {c.es_venta_historica && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold">
+                        <History className="w-3 h-3" />
+                        Histórica
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 rounded-md bg-orange-100 text-[#C9461A] text-xs font-bold">
                       {c.estado}
                     </span>
@@ -458,6 +483,37 @@ export default function PaginaCasosTaller() {
                         </button>
                       </>
                     )}
+
+                  {c.tipo === "GARANTIA" && (
+                    <>
+                      {c.estado !== "ENTREGADO" && c.estado !== "RECHAZADO" && (
+                        <button
+                          type="button"
+                          onClick={() => setCasoResolver(c)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          Resolver garantía
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await abrirPdfEnPestanaApi(
+                              `/api/garantias/${c.id}/comprobante-pdf`
+                            );
+                          } catch {
+                            setError("No se pudo abrir el comprobante PDF de garantía.");
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-bold cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        Comprobante PDF
+                      </button>
+                    </>
+                  )}
 
                   <button
                     type="button"
@@ -773,6 +829,27 @@ export default function PaginaCasosTaller() {
           </div>
         </div>
       )}
+
+      <ModalGarantiaHistorica
+        abierto={modalGarantia}
+        sucursales={sucursales}
+        sucursalDefaultId={usuario?.sucursal?.id ?? null}
+        puedeAprobarExcepcion={puedeAprobarExcepcion}
+        alCerrar={() => setModalGarantia(false)}
+        alCrear={async (msg) => {
+          setExito(msg);
+          await cargarDatos();
+        }}
+      />
+
+      <ModalResolverGarantia
+        caso={casoResolver}
+        alCerrar={() => setCasoResolver(null)}
+        alResolver={async (msg) => {
+          setExito(msg);
+          await cargarDatos();
+        }}
+      />
     </div>
   );
 }

@@ -40,6 +40,7 @@ CUENTAS_BASE_TEKIO: list[tuple[str, str, TipoCuentaContable]] = [
     ("6.2.01", "Gastos Operativos Administrativos", TipoCuentaContable.GASTO),
     ("6.2.02", "Gastos de Nómina", TipoCuentaContable.GASTO),
     ("6.2.03", "Baja y Desincorporación de Activos Fijos", TipoCuentaContable.GASTO),
+    ("6.2.04", "Gastos por Garantías", TipoCuentaContable.GASTO),
     ("6.3.01", "Intereses Financieros", TipoCuentaContable.GASTO),
     ("6.3.02", "Pérdida por Diferencial Cambiario", TipoCuentaContable.GASTO),
     ("6.3.03", "Comisiones Financieras Cashea", TipoCuentaContable.GASTO),

@@ -20,7 +20,7 @@ from app import modelos_lider as _modelos_lider  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, componentes_danados, contabilidad_prestamos, direccion_tesoreria, finanzas, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, componentes_danados, contabilidad_prestamos, direccion_tesoreria, finanzas, garantias, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -294,6 +294,20 @@ def asegurar_columnas_compatibles() -> None:
             ("recibido_por_id", "INTEGER NULL"),
             ("cliente_nombre_manual", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("cliente_telefono_manual", "VARCHAR(40) NOT NULL DEFAULT ''"),
+            ("es_venta_historica", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("tipo_item", "VARCHAR(20) NOT NULL DEFAULT 'EQUIPO'"),
+            ("fecha_compra_original", "DATE NULL"),
+            ("nro_nota_historica", "VARCHAR(80) NULL"),
+            ("serial_historico", "VARCHAR(120) NULL"),
+            ("marca_modelo_historico", "VARCHAR(180) NULL"),
+            ("descripcion_componente_historico", "TEXT NULL"),
+            ("sucursal_venta_original", "VARCHAR(120) NULL"),
+            ("trae_cargador", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("excepcion_fuera_plazo", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("resolucion_tipo", "VARCHAR(40) NULL"),
+            ("equipo_sustituto_id", "INTEGER NULL"),
+            ("articulo_sustituto_id", "INTEGER NULL"),
+            ("costo_garantia_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
         ]
         for nombre_col, ddl_col in nuevas_cp:
             if nombre_col not in columnas_cp:
@@ -301,6 +315,11 @@ def asegurar_columnas_compatibles() -> None:
                     conexion.execute(
                         text(f"ALTER TABLE casos_postventa ADD COLUMN {nombre_col} {ddl_col}")
                     )
+        if motor.dialect.name == "postgresql":
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text("ALTER TABLE casos_postventa ALTER COLUMN venta_id DROP NOT NULL")
+                )
     if inspector.has_table("nomina_empleados"):
         columnas_ne = {col["name"] for col in inspector.get_columns("nomina_empleados")}
         for nombre_col, ddl_col in (
@@ -3297,3 +3316,4 @@ app.include_router(nivelacion_01_12.enrutador)
 app.include_router(preparacion_masiva.enrutador)
 app.include_router(operaciones_rapidas.enrutador)
 app.include_router(componentes_danados.enrutador)
+app.include_router(garantias.enrutador)

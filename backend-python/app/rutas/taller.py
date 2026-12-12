@@ -709,6 +709,23 @@ def serializar_caso(caso: CasoPostventa, hoy_date) -> dict[str, Any]:
             "nota_cliente": ultimo_presupuesto.nota_cliente,
         }
 
+    dias_desde_compra: int | None = None
+    vigencia_garantia: str | None = None
+    if caso.fecha_compra_original is not None:
+        dias_desde_compra = max(0, (hoy_date - caso.fecha_compra_original).days)
+        if dias_desde_compra <= 180:
+            vigencia_garantia = "VIGENTE"
+        elif caso.excepcion_fuera_plazo:
+            vigencia_garantia = "EXCEPCION_APROBADA"
+        else:
+            vigencia_garantia = "FUERA_DE_PLAZO"
+
+    cliente_nombre_res = (
+        caso.cliente.nombre
+        if caso.cliente
+        else (caso.cliente_nombre_manual or "Cliente general")
+    )
+
     return {
         "id": caso.id,
         "numero_caso": caso.numero_caso,
@@ -716,9 +733,16 @@ def serializar_caso(caso: CasoPostventa, hoy_date) -> dict[str, Any]:
         "sucursal_id": caso.sucursal_id,
         "sucursal": caso.sucursal.nombre if caso.sucursal else None,
         "cliente_id": caso.cliente_id,
-        "cliente": caso.cliente.nombre if caso.cliente else "Cliente general",
+        "cliente": cliente_nombre_res,
+        "cliente_telefono": (
+            (caso.cliente.telefono if caso.cliente else "")
+            or caso.cliente_telefono_manual
+            or ""
+        ),
+        "venta_id": caso.venta_id,
+        "numero_nota_entrega": caso.numero_nota_entrega or caso.nro_nota_historica or "",
         "equipo_id": caso.equipo_id,
-        "serial_o_codigo": caso.serial_o_codigo,
+        "serial_o_codigo": caso.serial_o_codigo or caso.serial_historico or "",
         "descripcion_equipo": caso.descripcion_equipo,
         "tipo_marca_color": caso.tipo_marca_color,
         "accesorios_recibidos": caso.accesorios_recibidos,
@@ -732,6 +756,26 @@ def serializar_caso(caso: CasoPostventa, hoy_date) -> dict[str, Any]:
         "estado": caso.estado,
         "alerta_garantia": caso.alerta_garantia,
         "dias_abiertos": dias_abiertos,
+        "es_venta_historica": bool(caso.es_venta_historica),
+        "tipo_item": caso.tipo_item or "EQUIPO",
+        "fecha_compra_original": (
+            caso.fecha_compra_original.isoformat()
+            if caso.fecha_compra_original
+            else None
+        ),
+        "dias_desde_compra": dias_desde_compra,
+        "vigencia_garantia": vigencia_garantia,
+        "nro_nota_historica": caso.nro_nota_historica,
+        "serial_historico": caso.serial_historico,
+        "marca_modelo_historico": caso.marca_modelo_historico,
+        "descripcion_componente_historico": caso.descripcion_componente_historico,
+        "sucursal_venta_original": caso.sucursal_venta_original,
+        "trae_cargador": bool(caso.trae_cargador),
+        "excepcion_fuera_plazo": bool(caso.excepcion_fuera_plazo),
+        "resolucion_tipo": caso.resolucion_tipo,
+        "equipo_sustituto_id": caso.equipo_sustituto_id,
+        "articulo_sustituto_id": caso.articulo_sustituto_id,
+        "costo_garantia_usd": redondear_usd(caso.costo_garantia_usd or Decimal("0")),
         "fecha_ingreso": caso.fecha_ingreso.isoformat(),
         "fecha_cierre": caso.fecha_cierre.isoformat() if caso.fecha_cierre else None,
         "presupuesto": presupuesto_dict,

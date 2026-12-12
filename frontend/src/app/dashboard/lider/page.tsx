@@ -73,6 +73,7 @@ interface CasoItem {
   falla_reportada: string;
   tecnico: string | null;
   estado: string;
+  es_venta_historica?: boolean;
   fecha_ingreso: string;
 }
 
@@ -551,7 +552,16 @@ export default function PaginaPanelLider() {
                   ) : (
                     casosList.map((c) => (
                       <tr key={c.id} className="hover:bg-neutral-50/70">
-                        <td className="px-3 py-2 font-bold text-[#191818]">{c.numero_caso}</td>
+                        <td className="px-3 py-2 font-bold text-[#191818]">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{c.numero_caso}</span>
+                            {c.es_venta_historica && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                Histórica
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-3 py-2 text-neutral-600">{c.sucursal}</td>
                         <td className="px-3 py-2 text-neutral-700">{c.cliente || "—"}</td>
                         <td className="px-3 py-2">
