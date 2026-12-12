@@ -2504,6 +2504,108 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             print(f"[SYNC-NVME256-1012] ERROR {_exc_nvme}", flush=True)
             bd.rollback()
 
+        # 100x Batería de BIOS (CMOS) (costo $1.50 c/u) como componente en Depósito (solicitado 12/12)
+        try:
+            from datetime import date as _d_bios
+            from decimal import Decimal as _D_bios
+            from sqlalchemy import or_ as _or_bios
+            from app.modelos import (
+                CatalogoArticulo as _ArtBios,
+                CatalogoPrecio as _PreBios,
+                Sucursal as _SucBios,
+                TipoArticulo as _TipoBios,
+                Usuario as _UsrBios,
+            )
+            from app.modelos_logistica import (
+                MovimientoInventario as _MovBios,
+                TipoMovimientoInventario as _TipMovBios,
+            )
+
+            _doc_bios = "ALTA-BATBIOS-1212"
+            if bd.query(_MovBios).filter(_MovBios.documento_ref == _doc_bios).first() is None:
+                _suc_dep_b = (
+                    bd.query(_SucBios)
+                    .filter(
+                        _or_bios(
+                            _SucBios.nombre.ilike("%Depósito%"),
+                            _SucBios.nombre.ilike("%Deposito%"),
+                            _SucBios.nombre.ilike("%Bodega%"),
+                            _SucBios.tipo == "BODEGA",
+                        )
+                    )
+                    .order_by(_SucBios.id.asc())
+                    .first()
+                )
+                _u_dir_b = bd.query(_UsrBios).filter(_UsrBios.rol == "DIRECCION").first()
+                if _suc_dep_b is not None:
+                    _sku_b = "BAT-BIOS"
+                    _desc_b = "Batería de BIOS (CMOS)"
+                    _costo_b = _D_bios("1.50")
+                    _art_b = (
+                        bd.query(_ArtBios)
+                        .filter(
+                            _or_bios(
+                                _ArtBios.sku == _sku_b,
+                                _ArtBios.descripcion.ilike("%bater%bios%"),
+                            )
+                        )
+                        .first()
+                    )
+                    if _art_b is None:
+                        _art_b = _ArtBios(
+                            sku=_sku_b,
+                            descripcion=_desc_b,
+                            tipo=_TipoBios.COMPONENTE.value,
+                            categoria="Baterías",
+                            activo=True,
+                        )
+                        bd.add(_art_b)
+                        bd.flush()
+                    else:
+                        if _art_b.tipo != _TipoBios.COMPONENTE.value:
+                            _art_b.tipo = _TipoBios.COMPONENTE.value
+                        _art_b.activo = True
+                    if (
+                        bd.query(_PreBios)
+                        .filter(
+                            _PreBios.articulo_id == _art_b.id,
+                            _PreBios.costo_referencia_usd == _costo_b,
+                        )
+                        .first()
+                        is None
+                    ):
+                        bd.add(
+                            _PreBios(
+                                articulo_id=_art_b.id,
+                                precio_promo_usd=_D_bios("0.00"),
+                                costo_referencia_usd=_costo_b,
+                                fecha_vigencia=_d_bios(2026, 12, 12),
+                                creado_por_id=_u_dir_b.id if _u_dir_b else None,
+                            )
+                        )
+                    bd.add(
+                        _MovBios(
+                            tipo=_TipMovBios.AJUSTE_POSITIVO.value,
+                            articulo_id=_art_b.id,
+                            equipo_id=None,
+                            sucursal_id=_suc_dep_b.id,
+                            cantidad=100,
+                            costo_unitario_usd=_costo_b,
+                            documento_ref=_doc_bios,
+                            motivo=f"Ingreso solicitado por Dirección · 100x {_desc_b} ($1.50 c/u) en {_suc_dep_b.nombre}",
+                            usuario_id=_u_dir_b.id if _u_dir_b else None,
+                        )
+                    )
+                    bd.commit()
+                    _bump_version_sync("inventario")
+                    print(
+                        f"[SYNC-BATBIOS-1212] Ingresadas 100 uds de {_art_b.sku} ($1.50 c/u) en {_suc_dep_b.nombre}",
+                        flush=True,
+                    )
+        except Exception as _exc_bios:
+            print(f"[SYNC-BATBIOS-1212] ERROR {_exc_bios}", flush=True)
+            bd.rollback()
+
         # Regularización automática idempotente: $1.00 comisión de preparación a equipos ya cargados por Carga Masiva (28 cols)
         try:
             from decimal import Decimal as _D_prep
