@@ -156,6 +156,9 @@ function ContenidoRecepcionUnificada() {
   const [articulos, setArticulos] = useState<ArticuloCatalogo[]>([]);
   const [guias, setGuias] = useState<GuiaResumen[]>([]);
   const [verificadores, setVerificadores] = useState<Verificador[]>([]);
+  const [instrumentosEnvio, setInstrumentosEnvio] = useState<
+    { id: number; nombre: string; moneda: string; activo?: boolean }[]
+  >([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
@@ -165,6 +168,9 @@ function ContenidoRecepcionUnificada() {
   const [sucursalDestinoId, setSucursalDestinoId] = useState<string>("");
   const [trackingId, setTrackingId] = useState<string>("");
   const [gastosEnvioVzla, setGastosEnvioVzla] = useState<string>("");
+  const [instrumentoEnvioId, setInstrumentoEnvioId] = useState<string>("");
+  const [referenciaEnvio, setReferenciaEnvio] = useState<string>("");
+  const [notaEnvio, setNotaEnvio] = useState<string>("");
   const [cerrarCompra, setCerrarCompra] = useState(false);
 
   // Modo 1: Uno a Uno (Escáner / Manual)
@@ -203,13 +209,19 @@ function ContenidoRecepcionUnificada() {
     setCargando(true);
     setError(null);
     try {
-      const [respComp, respSuc, respArt, respGuias, respVerif] = await Promise.all([
+      const [respComp, respSuc, respArt, respGuias, respVerif, respInst] = await Promise.all([
         solicitarApi<CompraPendienteRecepcion[]>("/api/logistica/compras/pendientes-recepcion"),
         solicitarApi<Sucursal[]>("/api/sucursales"),
         solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=100"),
         solicitarApi<GuiaResumen[]>("/api/logistica/guias?estado=EN_TRANSITO"),
         solicitarApi<Verificador[]>("/api/logistica/verificadores"),
+        solicitarApi<{ id: number; nombre: string; moneda: string; activo?: boolean }[]>(
+          "/api/finanzas/instrumentos?solo_liquidos=true"
+        ).catch(() => []),
       ]);
+      setInstrumentosEnvio(
+        Array.isArray(respInst) ? respInst.filter((i) => i.activo !== false) : []
+      );
       const listaCompras = Array.isArray(respComp) ? respComp : [];
       const listaSuc = Array.isArray(respSuc) ? respSuc : [];
       const listaArt = Array.isArray(respArt?.elementos)
@@ -535,6 +547,12 @@ function ContenidoRecepcionUnificada() {
           gastos_envio_venezuela_usd: gastosEnvioVzla.trim()
             ? Number(gastosEnvioVzla)
             : null,
+          instrumento_envio_id:
+            gastosEnvioVzla.trim() && Number(gastosEnvioVzla) > 0 && instrumentoEnvioId
+              ? Number(instrumentoEnvioId)
+              : null,
+          referencia_envio: referenciaEnvio.trim(),
+          nota_envio: notaEnvio.trim(),
           cerrar_compra: cerrarCompra,
           equipos: eqValidos.map((eq) => ({
             serial: eq.generar_serial_provisional ? "" : eq.serial.trim().replace(/\s+/g, "").toUpperCase(),
@@ -585,6 +603,9 @@ function ContenidoRecepcionUnificada() {
       setEquiposLista([]);
       setComponentesLista([]);
       setGastosEnvioVzla("");
+      setInstrumentoEnvioId("");
+      setReferenciaEnvio("");
+      setNotaEnvio("");
       setCerrarCompra(false);
       await cargarTodo();
       await cargarEquiposCompra(compraId);
@@ -1039,7 +1060,7 @@ function ContenidoRecepcionUnificada() {
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="inline-flex items-center gap-1.5">
                     <label className="text-[11px] font-bold text-neutral-600">
-                      Sumar envío de esta entrega (USD):
+                      Envío parcial de esta entrega (USD):
                     </label>
                     <input
                       type="number"
@@ -1052,6 +1073,41 @@ function ContenidoRecepcionUnificada() {
                       className="w-24 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs font-mono tabular-nums"
                     />
                   </div>
+                  {Number(gastosEnvioVzla || 0) > 0 && (
+                    <>
+                      <select
+                        value={instrumentoEnvioId}
+                        onChange={(e) => setInstrumentoEnvioId(e.target.value)}
+                        title="Si eliges Banco o Caja se registra automáticamente el pago/egreso del envío parcial"
+                        className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-950"
+                      >
+                        <option value="">Solo acumular costo (sin egreso)</option>
+                        {instrumentosEnvio.map((inst) => (
+                          <option key={inst.id} value={inst.id}>
+                            Pagar con: {inst.nombre} ({inst.moneda})
+                          </option>
+                        ))}
+                      </select>
+                      {instrumentoEnvioId && (
+                        <>
+                          <input
+                            type="text"
+                            value={referenciaEnvio}
+                            onChange={(e) => setReferenciaEnvio(e.target.value)}
+                            placeholder="Ref. pago envío"
+                            className="w-28 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs font-mono"
+                          />
+                          <input
+                            type="text"
+                            value={notaEnvio}
+                            onChange={(e) => setNotaEnvio(e.target.value)}
+                            placeholder="Nota (ej. Caja 1/3)"
+                            className="w-36 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs"
+                          />
+                        </>
+                      )}
+                    </>
+                  )}
                   <label className="inline-flex items-center gap-2 font-semibold text-neutral-700 cursor-pointer">
                     <input
                       type="checkbox"
