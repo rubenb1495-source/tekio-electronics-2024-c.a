@@ -1057,10 +1057,10 @@ function ContenidoRecepcionUnificada() {
                     Envío acumulado: <strong className="text-[#E85A28]">{formatearUsd(compraActual.gastos_envio_venezuela_usd || 0)}</strong>
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <div className="inline-flex items-center gap-1.5">
                     <label className="text-[11px] font-bold text-neutral-600">
-                      Envío parcial de esta entrega (USD):
+                      Envío parcial (USD):
                     </label>
                     <input
                       type="number"
@@ -1073,41 +1073,38 @@ function ContenidoRecepcionUnificada() {
                       className="w-24 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs font-mono tabular-nums"
                     />
                   </div>
-                  {Number(gastosEnvioVzla || 0) > 0 && (
-                    <>
-                      <select
-                        value={instrumentoEnvioId}
-                        onChange={(e) => setInstrumentoEnvioId(e.target.value)}
-                        title="Si eliges Banco o Caja se registra automáticamente el pago/egreso del envío parcial"
-                        className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-950"
-                      >
-                        <option value="">Solo acumular costo (sin egreso)</option>
-                        {instrumentosEnvio.map((inst) => (
-                          <option key={inst.id} value={inst.id}>
-                            Pagar con: {inst.nombre} ({inst.moneda})
-                          </option>
-                        ))}
-                      </select>
-                      {instrumentoEnvioId && (
-                        <>
-                          <input
-                            type="text"
-                            value={referenciaEnvio}
-                            onChange={(e) => setReferenciaEnvio(e.target.value)}
-                            placeholder="Ref. pago envío"
-                            className="w-28 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs font-mono"
-                          />
-                          <input
-                            type="text"
-                            value={notaEnvio}
-                            onChange={(e) => setNotaEnvio(e.target.value)}
-                            placeholder="Nota (ej. Caja 1/3)"
-                            className="w-36 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs"
-                          />
-                        </>
-                      )}
-                    </>
-                  )}
+                  <div className="inline-flex items-center gap-1.5">
+                    <label className="text-[11px] font-bold text-amber-900">
+                      Caja / Banco de pago:
+                    </label>
+                    <select
+                      value={instrumentoEnvioId}
+                      onChange={(e) => setInstrumentoEnvioId(e.target.value)}
+                      title="Escoge de qué caja o banco salió el pago de este envío parcial"
+                      className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-950"
+                    >
+                      <option value="">Solo acumular costo (sin egreso)</option>
+                      {instrumentosEnvio.map((inst) => (
+                        <option key={inst.id} value={inst.id}>
+                          {inst.nombre} ({inst.moneda})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    value={referenciaEnvio}
+                    onChange={(e) => setReferenciaEnvio(e.target.value)}
+                    placeholder="Ref. pago envío"
+                    className="w-28 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={notaEnvio}
+                    onChange={(e) => setNotaEnvio(e.target.value)}
+                    placeholder="Nota (ej. Caja 1/3)"
+                    className="w-36 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs"
+                  />
                   <label className="inline-flex items-center gap-2 font-semibold text-neutral-700 cursor-pointer">
                     <input
                       type="checkbox"
