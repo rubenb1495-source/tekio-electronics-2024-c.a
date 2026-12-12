@@ -3171,17 +3171,121 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
 
         balance_cuadrado = False
         diferencia_cuadre_usd: float | None = None
+        auditoria_cajas_bancos: dict[str, object] = {}
         bd_diag = SesionLocal()
         try:
             from app.rutas.contabilidad_prestamos import _calcular_balance_general
             from app.rutas.tasas import obtener_fecha_hoy
+            from app.modelos_finanzas import InstrumentoFinanciero, Pago, TipoMovimientoPago
+            from app.modelos_operaciones import MovimientoTesoreria
+            from app.modelos_admin_finanzas import GastoOperativo
+            from app.modelos_contabilidad import AsientoContable, AsientoLinea
+            from app.utils.tesoreria import es_instrumento_no_liquido
+            from sqlalchemy import func as _f_diag
 
             bal = _calcular_balance_general(bd_diag, obtener_fecha_hoy())
             balance_cuadrado = bool(bal.get("cuadrado", False))
             diferencia_cuadre_usd = float(bal.get("diferencia_cuadre_usd", 0.0))
-        except Exception:
+
+            # Auditoría estructural de Cajas y Bancos (solo conteos e integridad, sin exponer montos ni PII)
+            insts = bd_diag.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True)).all()
+            liquidos = [i for i in insts if not es_instrumento_no_liquido(i)]
+            liquidos_ids = {i.id for i in liquidos}
+            pagos_activos = bd_diag.query(Pago).filter(Pago.anulado.is_(False)).all()
+
+            entradas_cnt = 0
+            salidas_cnt = 0
+            pagos_tipo_invalido = 0
+            pagos_monto_cero_o_neg = 0
+            pagos_sin_inst = 0
+            saldos_por_inst: dict[int, float] = {i.id: float(getattr(i, "saldo_inicial", 0) or 0) for i in liquidos}
+            movs_por_inst: dict[int, dict[str, int]] = {i.id: {"entradas": 0, "salidas": 0} for i in liquidos}
+
+            for p in pagos_activos:
+                if p.instrumento_id is None:
+                    pagos_sin_inst += 1
+                    continue
+                if p.instrumento_id not in liquidos_ids:
+                    continue
+                monto_o = float(p.monto_moneda_origen or 0)
+                if monto_o <= 0:
+                    pagos_monto_cero_o_neg += 1
+                if p.tipo_movimiento == TipoMovimientoPago.INGRESO.value:
+                    entradas_cnt += 1
+                    saldos_por_inst[p.instrumento_id] = saldos_por_inst.get(p.instrumento_id, 0.0) + monto_o
+                    movs_por_inst[p.instrumento_id]["entradas"] += 1
+                elif p.tipo_movimiento == TipoMovimientoPago.EGRESO.value:
+                    salidas_cnt += 1
+                    saldos_por_inst[p.instrumento_id] = saldos_por_inst.get(p.instrumento_id, 0.0) - monto_o
+                    movs_por_inst[p.instrumento_id]["salidas"] += 1
+                else:
+                    pagos_tipo_invalido += 1
+
+            cuentas_saldo_negativo = [
+                f"{i.nombre} ({i.moneda})"
+                for i in liquidos
+                if saldos_por_inst.get(i.id, 0.0) < -0.01
+            ]
+            resumen_cuentas = [
+                {
+                    "nombre": i.nombre,
+                    "moneda": i.moneda,
+                    "entradas": movs_por_inst[i.id]["entradas"],
+                    "salidas": movs_por_inst[i.id]["salidas"],
+                    "saldo_no_negativo": saldos_por_inst.get(i.id, 0.0) >= -0.01,
+                }
+                for i in liquidos
+            ]
+
+            gastos_sin_pago = (
+                bd_diag.query(GastoOperativo)
+                .filter(GastoOperativo.pago_egreso_id.is_(None))
+                .count()
+            )
+            movs_tes = bd_diag.query(MovimientoTesoreria).all()
+            tes_incompletos = sum(
+                1 for m in movs_tes if not m.pago_egreso_id or not m.pago_ingreso_id
+            )
+            # Asientos contables descuadrados (Debe != Haber)
+            asientos_desc = 0
+            filas_as = (
+                bd_diag.query(
+                    AsientoLinea.asiento_id,
+                    _f_diag.coalesce(_f_diag.sum(AsientoLinea.debe_usd), 0),
+                    _f_diag.coalesce(_f_diag.sum(AsientoLinea.haber_usd), 0),
+                )
+                .group_by(AsientoLinea.asiento_id)
+                .all()
+            )
+            for _aid, s_debe, s_haber in filas_as:
+                if abs(float(s_debe or 0) - float(s_haber or 0)) > 0.01:
+                    asientos_desc += 1
+
+            auditoria_cajas_bancos = {
+                "cuentas_liquidas_activas": len(liquidos),
+                "total_entradas_activas": entradas_cnt,
+                "total_salidas_activas": salidas_cnt,
+                "pagos_sin_instrumento": pagos_sin_inst,
+                "pagos_tipo_invalido": pagos_tipo_invalido,
+                "pagos_monto_cero_o_negativo": pagos_monto_cero_o_neg,
+                "gastos_sin_egreso_vinculado": gastos_sin_pago,
+                "transferencias_o_cambios_incompletos": tes_incompletos,
+                "asientos_descuadrados": asientos_desc,
+                "cuentas_con_saldo_negativo": cuentas_saldo_negativo,
+                "cuentas": resumen_cuentas,
+                "integridad_ok": (
+                    pagos_sin_inst == 0
+                    and pagos_tipo_invalido == 0
+                    and pagos_monto_cero_o_neg == 0
+                    and tes_incompletos == 0
+                    and asientos_desc == 0
+                    and balance_cuadrado
+                ),
+            }
+        except Exception as _exc_diag:
             balance_cuadrado = False
             diferencia_cuadre_usd = None
+            auditoria_cajas_bancos = {"error": str(_exc_diag)[:200]}
         finally:
             bd_diag.close()
 
@@ -3192,6 +3296,7 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
             "faltantes": faltantes,
             "balance_cuadrado": balance_cuadrado,
             "diferencia_cuadre_usd": diferencia_cuadre_usd,
+            "auditoria_cajas_bancos": auditoria_cajas_bancos,
             "rp_id_efectivo": configuracion.rp_id_efectivo,
             "passkey_configurado": bool(
                 configuracion.creator_email_efectivo and configuracion.rp_id_efectivo
