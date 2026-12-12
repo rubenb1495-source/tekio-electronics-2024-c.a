@@ -107,3 +107,81 @@ def test_recepcion_parcial_con_pago_envio_acumulativo_y_prorrateo(
     assert r_bg.status_code == 200
     assert r_bg.json()["cuadrado"] is True
     assert abs(float(r_bg.json()["diferencia_cuadre_usd"])) < 0.01
+
+
+def test_boton_independiente_pago_envio_parcial_suma_costo_equipos(
+    cliente: TestClient,
+) -> None:
+    cab_dir = _login(cliente, "direccion@tekioelectronics.com", "Tekio2026!")
+    hoy = obtener_fecha_hoy().isoformat()
+
+    sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
+    central_id = sucs["Tekio Central"]
+    insts = cliente.get("/api/finanzas/instrumentos", headers=cab_dir).json()
+    inst_usd = next(i for i in insts if i["moneda"] == "USD" and "efectivo" in i["nombre"].lower())
+
+    r_cmp = cliente.post(
+        "/api/logistica/compras",
+        headers=cab_dir,
+        json={
+            "origen": "INTERNACIONAL",
+            "fecha": hoy,
+            "llega_preparada": False,
+            "cantidad_esperada": 2,
+            "monto_mercancia_usd": 400.0,
+            "equipos": [
+                {"serial": "ENV-IND-EQ1", "modelo": "HP 840", "ubicacion_id": central_id, "costo_compra_usd": 200.0},
+                {"serial": "ENV-IND-EQ2", "modelo": "HP 840", "ubicacion_id": central_id, "costo_compra_usd": 200.0},
+            ],
+        },
+    )
+    assert r_cmp.status_code == 201, r_cmp.text
+    compra_id = r_cmp.json()["id"]
+
+    # Pago parcial #1 ($30) desde Efectivo USD
+    r1 = cliente.post(
+        f"/api/logistica/compras/{compra_id}/pago-envio-parcial",
+        headers=cab_dir,
+        json={
+            "monto_usd": 30.0,
+            "instrumento_id": inst_usd["id"],
+            "referencia": "ENV-IND-1",
+            "nota": "Caja 1",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+    d1 = r1.json()
+    assert d1["gastos_envio_venezuela_acumulado_usd"] == 30.0
+    assert d1["flete_unitario_prorrateado_usd"] == 15.0
+    assert d1["equipos_actualizados"] == 2
+    assert d1["pago_envio_id"] is not None
+
+    # Pago parcial #2 ($50) desde Efectivo USD -> total $80 / 2 = $40 c/u
+    r2 = cliente.post(
+        f"/api/logistica/compras/{compra_id}/pago-envio-parcial",
+        headers=cab_dir,
+        json={
+            "monto_usd": 50.0,
+            "instrumento_id": inst_usd["id"],
+            "referencia": "ENV-IND-2",
+            "nota": "Caja 2",
+        },
+    )
+    assert r2.status_code == 201, r2.text
+    d2 = r2.json()
+    assert d2["gastos_envio_venezuela_acumulado_usd"] == 80.0
+    assert d2["flete_unitario_prorrateado_usd"] == 40.0
+
+    bd = cliente.sesion_factory()  # type: ignore[attr-defined]
+    try:
+        eq1 = bd.query(Equipo).filter(Equipo.serial == "ENV-IND-EQ1").first()
+        eq2 = bd.query(Equipo).filter(Equipo.serial == "ENV-IND-EQ2").first()
+        assert eq1 is not None and float(eq1.costo_flete_usd) == 40.0 and float(eq1.primer_costo_usd) == 240.0
+        assert eq2 is not None and float(eq2.costo_flete_usd) == 40.0 and float(eq2.primer_costo_usd) == 240.0
+    finally:
+        bd.close()
+
+    r_bg = cliente.get("/api/finanzas/estados/balance-general", headers=cab_dir)
+    assert r_bg.status_code == 200
+    assert r_bg.json()["cuadrado"] is True
+    assert abs(float(r_bg.json()["diferencia_cuadre_usd"])) < 0.01

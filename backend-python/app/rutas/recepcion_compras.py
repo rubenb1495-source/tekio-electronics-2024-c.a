@@ -1222,3 +1222,194 @@ def confirmar_recepcion_masiva_compra(
         usuario_actual=usuario_actual,
         modo="MASIVA_XLSX",
     )
+
+
+class PagoEnvioParcialEntrada(ModeloEntradaLimpio):
+    monto_usd: Decimal = Field(gt=0)
+    instrumento_id: int | None = None
+    referencia: str = Field(default="", max_length=120)
+    nota: str = Field(default="", max_length=300)
+    monto_moneda_origen: Decimal | None = Field(default=None, ge=0)
+
+
+@enrutador.post(
+    "/compras/{compra_id}/pago-envio-parcial",
+    status_code=status.HTTP_201_CREATED,
+)
+def registrar_pago_envio_parcial_compra(
+    compra_id: int,
+    datos: PagoEnvioParcialEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Registra un pago parcial de envío para una compra de forma independiente:
+    1) Suma el monto a `compra.gastos_envio_venezuela_usd`.
+    2) Recalcula y suma el flete prorrateado al costo (`costo_flete_usd`, `primer_costo_usd`,
+       `costo_final_usd`) de los equipos de la compra.
+    3) Si se indica `instrumento_id` (Caja o Banco), registra el EGRESO en `pagos` y el asiento
+       contable cuadrado (Debe 1.1.04 Inventario / Haber 1.1.01 Caja y Bancos).
+    """
+    from app.modelos import TasaDiaria
+    from app.modelos_finanzas import (
+        EstadoVerificacionPago,
+        InstrumentoFinanciero,
+        MonedaInstrumento,
+        Pago,
+        TipoDocumentoPago,
+        TipoMovimientoPago,
+    )
+
+    compra = bd.query(Compra).filter(Compra.id == compra_id).first()
+    if compra is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Compra no encontrada.",
+        )
+
+    hoy = obtener_fecha_hoy()
+    monto_envio = _d2(datos.monto_usd)
+    envio_anterior = _d2(Decimal(getattr(compra, "gastos_envio_venezuela_usd", 0) or 0))
+    compra.gastos_envio_venezuela_usd = _d2(envio_anterior + monto_envio)
+
+    gastos_log = _d2(
+        Decimal(getattr(compra, "taxes_usd", 0) or 0)
+        + Decimal(getattr(compra, "envio_miami_usd", 0) or 0)
+        + Decimal(getattr(compra, "gastos_envio_venezuela_usd", 0) or 0)
+        + Decimal(compra.envio_usd or 0)
+        + Decimal(getattr(compra, "aduana_usd", 0) or 0)
+        + Decimal(compra.otros_gastos_usd or 0)
+    )
+    todos_eq = bd.query(Equipo).filter(Equipo.compra_id == compra.id).all()
+    total_base = max(
+        int(getattr(compra, "cantidad_esperada", 0) or 0),
+        len(todos_eq),
+        1,
+    )
+    flete_unitario = _d2(gastos_log / Decimal(total_base))
+
+    equipos_actualizados = 0
+    for eq_c in todos_eq:
+        if eq_c.estado == EstadoEquipo.VENDIDO.value:
+            continue
+        eq_c.costo_flete_usd = flete_unitario
+        eq_c.primer_costo_usd = _d2(Decimal(eq_c.costo_compra_usd or 0) + flete_unitario)
+        eq_c.costo_final_usd = _d2(
+            eq_c.primer_costo_usd
+            + Decimal(eq_c.costo_taller_usd or 0)
+            + Decimal(eq_c.comision_preparacion_usd or 0)
+        )
+        equipos_actualizados += 1
+
+    pago_envio_id: int | None = None
+    asiento_envio_id: int | None = None
+    instrumento_nombre: str | None = None
+
+    if datos.instrumento_id is not None:
+        inst = (
+            bd.query(InstrumentoFinanciero)
+            .filter(InstrumentoFinanciero.id == datos.instrumento_id)
+            .first()
+        )
+        if inst is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Caja o Banco seleccionado no encontrado.",
+            )
+        instrumento_nombre = inst.nombre
+        tasa_bcv_val = Decimal("0")
+        tasa_usdt_val = Decimal("0")
+        tasa_hoy = bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
+        if tasa_hoy is not None:
+            tasa_bcv_val = Decimal(tasa_hoy.tasa_bcv or 0)
+            tasa_usdt_val = Decimal(tasa_hoy.tasa_usdt or 0)
+
+        es_bs = inst.moneda == MonedaInstrumento.BS.value
+        if datos.monto_moneda_origen is not None and _d2(datos.monto_moneda_origen) > Decimal("0"):
+            monto_origen = _d2(datos.monto_moneda_origen)
+        elif es_bs and tasa_bcv_val > 0:
+            monto_origen = _d2(monto_envio * tasa_bcv_val)
+        else:
+            monto_origen = monto_envio
+
+        usd_real = _d2(monto_origen / tasa_usdt_val) if es_bs and tasa_usdt_val > 0 else monto_envio
+        ref_final = (datos.referencia or "").strip() or f"ENV-{compra.numero_compra}"
+        nota_extra = (datos.nota or "").strip()
+        nota_final = (
+            f"Pago envío parcial compra {compra.numero_compra}"
+            + (f" · {nota_extra}" if nota_extra else "")
+        )
+        pago_envio = Pago(
+            venta_id=None,
+            instrumento_id=inst.id,
+            fecha=hoy,
+            tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+            tipo_documento=TipoDocumentoPago.COMPRA.value,
+            monto_moneda_origen=monto_origen,
+            moneda=inst.moneda,
+            tasa_bcv_dia=tasa_bcv_val,
+            tasa_usdt_dia=tasa_usdt_val,
+            usd_nominal=monto_envio,
+            usd_real=usd_real,
+            cubre_promo_usd=Decimal("0.00"),
+            referencia=ref_final,
+            estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+            verificado_por_id=usuario_actual.id,
+            nota=nota_final,
+        )
+        bd.add(pago_envio)
+        bd.flush()
+        pago_envio_id = pago_envio.id
+
+        asiento_envio = registrar_asiento(
+            bd,
+            fecha=hoy,
+            referencia=ref_final,
+            modulo_origen="RECEPCION_COMPRA",
+            entidad_id=f"ENV-{compra.id}-{pago_envio.id}",
+            descripcion=nota_final,
+            creado_por_id=usuario_actual.id,
+            lineas=[
+                {
+                    "codigo_cuenta": "1.1.04",
+                    "debe_usd": monto_envio,
+                    "descripcion": f"Capitalización flete/envío parcial {compra.numero_compra}",
+                },
+                {
+                    "codigo_cuenta": "1.1.01",
+                    "haber_usd": monto_envio,
+                    "descripcion": f"Egreso pago envío parcial ({inst.nombre})",
+                },
+            ],
+        )
+        asiento_envio_id = asiento_envio.id
+
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="LOGISTICA_RECEPCION",
+        accion="PAGO_ENVIO_PARCIAL_COMPRA",
+        entidad_id=compra.numero_compra,
+        detalle_anterior={"gastos_envio_venezuela_usd": float(envio_anterior)},
+        detalle_nuevo={
+            "monto_envio_usd": float(monto_envio),
+            "gastos_envio_venezuela_acumulado_usd": float(compra.gastos_envio_venezuela_usd),
+            "flete_unitario_prorrateado_usd": float(flete_unitario),
+            "equipos_actualizados": equipos_actualizados,
+            "instrumento": instrumento_nombre,
+            "pago_envio_id": pago_envio_id,
+            "asiento_envio_id": asiento_envio_id,
+        },
+    )
+    bd.commit()
+    return {
+        "compra_id": compra.id,
+        "numero_compra": compra.numero_compra,
+        "monto_envio_registrado_usd": _r2(monto_envio),
+        "gastos_envio_venezuela_acumulado_usd": _r2(compra.gastos_envio_venezuela_usd),
+        "flete_unitario_prorrateado_usd": _r2(flete_unitario),
+        "equipos_actualizados": equipos_actualizados,
+        "instrumento": instrumento_nombre,
+        "pago_envio_id": pago_envio_id,
+        "asiento_envio_id": asiento_envio_id,
+    }

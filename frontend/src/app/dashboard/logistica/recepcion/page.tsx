@@ -171,6 +171,7 @@ function ContenidoRecepcionUnificada() {
   const [instrumentoEnvioId, setInstrumentoEnvioId] = useState<string>("");
   const [referenciaEnvio, setReferenciaEnvio] = useState<string>("");
   const [notaEnvio, setNotaEnvio] = useState<string>("");
+  const [registrandoEnvio, setRegistrandoEnvio] = useState(false);
   const [cerrarCompra, setCerrarCompra] = useState(false);
 
   // Modo 1: Uno a Uno (Escáner / Manual)
@@ -501,6 +502,59 @@ function ContenidoRecepcionUnificada() {
       setError(
         err instanceof ErrorApi ? err.message : "No se pudo abrir el lote de etiquetas PDF."
       );
+    }
+  };
+
+  const registrarPagoEnvioParcial = async () => {
+    setError(null);
+    setExito(null);
+    if (!compraId) {
+      setError("Selecciona primero la compra.");
+      return;
+    }
+    const montoNum = Number(gastosEnvioVzla || 0);
+    if (!montoNum || montoNum <= 0) {
+      setError("Ingresa un monto de envío parcial mayor a $0.00.");
+      return;
+    }
+    if (!instrumentoEnvioId) {
+      setError("Selecciona de qué Caja o Banco salió el pago del envío parcial.");
+      return;
+    }
+    setRegistrandoEnvio(true);
+    try {
+      const resp = await solicitarApi<{
+        numero_compra: string;
+        monto_envio_registrado_usd: number;
+        gastos_envio_venezuela_acumulado_usd: number;
+        flete_unitario_prorrateado_usd: number;
+        equipos_actualizados: number;
+        instrumento: string | null;
+      }>(`/api/logistica/compras/${compraId}/pago-envio-parcial`, {
+        method: "POST",
+        body: JSON.stringify({
+          monto_usd: montoNum,
+          instrumento_id: Number(instrumentoEnvioId),
+          referencia: referenciaEnvio.trim(),
+          nota: notaEnvio.trim(),
+        }),
+      });
+      setExito(
+        `Pago parcial de envío ${formatearUsd(resp.monto_envio_registrado_usd)} registrado (${resp.instrumento || "Caja/Banco"}). Envío acumulado en ${resp.numero_compra}: ${formatearUsd(resp.gastos_envio_venezuela_acumulado_usd)} · Flete prorrateado por equipo: ${formatearUsd(resp.flete_unitario_prorrateado_usd)} (${resp.equipos_actualizados} equipo(s) actualizados).`
+      );
+      setGastosEnvioVzla("");
+      setReferenciaEnvio("");
+      setNotaEnvio("");
+      await cargarTodo();
+      await cargarEquiposCompra(compraId);
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo registrar el pago parcial del envío."
+      );
+    } finally {
+      setRegistrandoEnvio(false);
     }
   };
 
@@ -1105,6 +1159,14 @@ function ContenidoRecepcionUnificada() {
                     placeholder="Nota (ej. Caja 1/3)"
                     className="w-36 px-2 py-1 rounded-lg border border-neutral-300 bg-white text-xs"
                   />
+                  <button
+                    type="button"
+                    disabled={registrandoEnvio}
+                    onClick={() => void registrarPagoEnvioParcial()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#C9461A] text-white text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                  >
+                    {registrandoEnvio ? "Registrando..." : "Registrar pago de envío"}
+                  </button>
                   <label className="inline-flex items-center gap-2 font-semibold text-neutral-700 cursor-pointer">
                     <input
                       type="checkbox"
