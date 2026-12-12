@@ -141,7 +141,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "sucursal_id": infot_id,
             "sin_cargador": True,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 200.0}],
         },
     )
     assert resp_infot.status_code == 403
@@ -154,7 +154,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "sucursal_id": central_id,
             "sin_cargador": True,
             "items": [{"equipo_id": eq_bodega["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 250.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 250.0}],
         },
     )
     assert resp_otra_suc.status_code == 400
@@ -166,7 +166,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
         json={
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 100.0}],
         },
     ).json()
     assert sim["falta_usd_promo"] == 100.0
@@ -182,7 +182,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "sin_cargador": True,
             "items": [{"equipo_id": eq_central["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 100.0},
                 {
                     "instrumento_id": insts["Pago móvil Mercantil (Bs)"],
                     "monto_moneda_origen": 7800.0,
@@ -210,7 +210,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "sucursal_id": central_id,
             "sin_cargador": True,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 200.0}],
         },
     )
     assert resp_revender.status_code == 400
@@ -268,7 +268,7 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
             "asesor_id": asesora_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["COM-EQ-1"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 1000.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 1000.0}],
         },
     ).json()
 
@@ -281,7 +281,7 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
             "asesor_id": lider_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["COM-EQ-2"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 500.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 500.0}],
         },
     ).json()
 
@@ -294,20 +294,20 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
             "asesor_id": asesora_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["COM-EQ-3"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 300.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 300.0}],
         },
     ).json()
     cliente.post(f"/api/ventas/{v3['id']}/anular", headers=cab_dir, json={"motivo": "Error de factura"})
 
-    # Verificar comisiones:
-    # Asesora: 1% de $1,000 = $10.00
-    # Líder: 1% de $500 ($5.00) + 0.5% de $1,000 ($5.00) = $10.00
+    # Verificar comisiones (tasa Pasillo vigente 2% + 0.5% líder):
+    # Asesora: 2% de $1,000 = $20.00
+    # Líder: 2% de $500 ($10.00) + 0.5% de $1,000 ($5.00) = $15.00
     com_resp = cliente.get(f"/api/finanzas/comisiones?mes={hoy.month}&anio={hoy.year}", headers=cab_dir).json()
     com_map = {c["usuario_id"]: c for c in com_resp["comisiones"]}
-    assert com_map[asesora_u["id"]]["comision_ventas_1_usd"] == 10.0
-    assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 5.0
+    assert com_map[asesora_u["id"]]["comision_ventas_1_usd"] == 20.0
+    assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 10.0
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 5.0
-    assert com_map[lider_u["id"]]["total_comision_usd"] == 10.0
+    assert com_map[lider_u["id"]]["total_comision_usd"] == 15.0
 
     # Devolución (Nota de Crédito) sobre v1 -> reingresa serial COM-EQ-1 a GARANTIA sin modificar v1
     resp_nc = cliente.post(
@@ -396,7 +396,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 100.0},
             ],
         },
@@ -422,7 +422,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sin_cargador": True,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 100.0},
             ],
         },
@@ -438,7 +438,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 160.0},
             ],
         },
@@ -457,7 +457,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sin_cargador": True,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 160.0},
             ],
         },
@@ -581,7 +581,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
                     "descripcion_servicio": "Cambio de pin de carga",
                 }
             ],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 40.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 40.0}],
         },
     )
     assert resp_sin_tec.status_code == 400
@@ -638,24 +638,24 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
     assert fila_bat["stock_actual"] == 1
 
     # 6. Comisiones estrictamente sobre Precio Promo USD (NO sobre $130 Regular):
-    # - Técnico Luis: 50% de $40 servicio ($20.00) + 1% de $60 batería como asesor ($0.60) = $20.60
+    # - Técnico Luis: 50% de $40 servicio ($20.00) + 2% de $60 batería como asesor ($1.20) = $21.20
     # - Líder ST: 0.5% de $60 batería ($0.30) — excluye la línea de servicio técnico
     com = cliente.get(
         f"/api/finanzas/comisiones?mes={hoy.month}&anio={hoy.year}", headers=cab_dir
     ).json()
     com_map = {c["usuario_id"]: c for c in com["comisiones"]}
     assert com_map[tecnico_u["id"]]["comision_servicios_50_usd"] == 20.0
-    assert com_map[tecnico_u["id"]]["comision_ventas_1_usd"] == 0.6
-    assert com_map[tecnico_u["id"]]["total_comision_usd"] == 20.6
+    assert com_map[tecnico_u["id"]]["comision_ventas_1_usd"] == 1.2
+    assert com_map[tecnico_u["id"]]["total_comision_usd"] == 21.2
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.3
 
-    # 7. Resumen del técnico refleja 50% servicio POS + 1% ventas como asesor
+    # 7. Resumen del técnico refleja 50% servicio POS + 2% ventas como asesor
     resumen_tec = cliente.get(
         f"/api/taller/resumen-tecnico?mes={hoy.month}&anio={hoy.year}", headers=cab_tecnico
     ).json()
     assert resumen_tec["comision_servicios_usd"] == 20.0
-    assert resumen_tec["comision_asesor_usd"] == 0.6
-    assert resumen_tec["total_mes_usd"] == 20.6
+    assert resumen_tec["comision_asesor_usd"] == 1.2
+    assert resumen_tec["total_mes_usd"] == 21.2
 
 
 def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestClient) -> None:
@@ -729,7 +729,7 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
                 {"equipo_id": eq["id"], "precio_pactado_usd": 320.0},
                 {"articulo_id": carg_id, "cantidad": 1, "precio_pactado_usd": 0.0},
             ],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 320.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 320.0}],
         },
     )
     assert resp_vta.status_code == 201, resp_vta.text
@@ -748,7 +748,8 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
     fila_carg = next(k for k in kardex["saldos"] if k["articulo_id"] == carg_id)
     assert fila_carg["stock_actual"] == 2
 
-    # Vista de DIRECCION: costo del cargador ($18) sumado al equipo ($200 -> $218), $0 en cargador, utilidad = $102
+    # Vista de DIRECCION: costo del cargador ($18) sumado al equipo ($200 -> $218), $0 en cargador,
+    # utilidad real neta = $320 - $218 - $6.40 (comisión asesora 2%) = $95.60
     ventas_dir = cliente.get("/api/ventas", headers=cab_dir).json()
     vta_dir = next(v for v in ventas_dir if v["id"] == vta_asesora["id"])
     det_eq = next(d for d in vta_dir["detalles"] if d["equipo_id"] == eq["id"])
@@ -756,15 +757,15 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
     assert det_eq["costo_total_snapshot_usd"] == 218.0
     assert det_carg["costo_total_snapshot_usd"] == 0.0
     assert vta_dir["costo_total_usd"] == 218.0
-    assert vta_dir["utilidad_real_usd"] == 102.0
+    assert vta_dir["utilidad_real_usd"] == 95.6
 
-    # Comisión de asesora sobre $320 pactados ($3.20; obsequio $0 genera $0)
+    # Comisión de asesora sobre $320 pactados ($6.40 al 2%; obsequio $0 genera $0)
     com = cliente.get(
         f"/api/finanzas/comisiones?mes={hoy.month}&anio={hoy.year}", headers=cab_dir
     ).json()
     com_asesora = next(c for c in com["comisiones"] if c["usuario_id"] == asesora_u["id"])
     assert com_asesora["ventas_promo_usd"] == 320.0
-    assert com_asesora["comision_ventas_1_usd"] == 3.2
+    assert com_asesora["comision_ventas_1_usd"] == 6.4
 
     # Nota PDF válida con políticas de garantía (180 días), obsequio y líneas de firma
     resp_pdf = cliente.get(f"/api/ventas/{vta_asesora['id']}/nota-pdf", headers=cab_asesora)
@@ -839,7 +840,7 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
             "asesor_id": lider_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["MULTI-1"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 500.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 500.0}],
         },
     ).status_code == 201
 
@@ -852,7 +853,7 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
             "asesor_id": asesora_c["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["MULTI-2"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 400.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 400.0}],
         },
     ).status_code == 201
 
@@ -865,20 +866,21 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
             "asesor_id": asesora_gb["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eqs["MULTI-3"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 600.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 600.0}],
         },
     ).status_code == 201
 
-    # Comisiones: Líder suma 1% propio ($5.00) + 0.5% de otras asesoras en AMBAS tiendas ($2.00 + $3.00 = $5.00) = $10.00
+    # Comisiones (2% Pasillo vigente + 0.5% líder):
+    # Líder suma 2% propio ($10.00) + 0.5% de otras asesoras en AMBAS tiendas ($2.00 + $3.00 = $5.00) = $15.00
     com = cliente.get(
         f"/api/finanzas/comisiones?mes={hoy.month}&anio={hoy.year}", headers=cab_dir
     ).json()
     com_map = {c["usuario_id"]: c for c in com["comisiones"]}
-    assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 5.0
+    assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 10.0
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 5.0
-    assert com_map[lider_u["id"]]["total_comision_usd"] == 10.0
-    assert com_map[asesora_c["id"]]["comision_ventas_1_usd"] == 4.0
-    assert com_map[asesora_gb["id"]]["comision_ventas_1_usd"] == 6.0
+    assert com_map[lider_u["id"]]["total_comision_usd"] == 15.0
+    assert com_map[asesora_c["id"]]["comision_ventas_1_usd"] == 8.0
+    assert com_map[asesora_gb["id"]]["comision_ventas_1_usd"] == 12.0
 
 
 def test_creacion_rapida_clientes_natural_juridico_duplicado_409_y_pdf(
@@ -979,7 +981,7 @@ def test_creacion_rapida_clientes_natural_juridico_duplicado_409_y_pdf(
             "asesor_id": asesora_u["id"],
             "sin_cargador": True,
             "items": [{"equipo_id": eq["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 350.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 350.0}],
         },
     )
     assert resp_vta.status_code == 201, resp_vta.text
@@ -1090,7 +1092,7 @@ def test_pdf_sin_etiquetas_internas_monto_total_regular_bs_y_envio_nacional(
             "canal_visita": "Instagram",
             "sin_cargador": True,
             "items": [{"equipo_id": eq_promo["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas Tekio Central"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo Tienda (Por Entregar a Admin)"], "monto_moneda_origen": 200.0}],
         },
     ).json()
     pdf_promo = _extraer_texto_pdf(

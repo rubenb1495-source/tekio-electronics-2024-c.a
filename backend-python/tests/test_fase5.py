@@ -450,7 +450,7 @@ def test_devoluciones_5_escenarios_rbac_comisiones_y_pdf(cliente: TestClient) ->
     assert rep_com.status_code == 200, rep_com.text
     fila_as = next(c for c in rep_com.json()["comisiones"] if c["usuario_id"] == ctx["asesora_id"])
     assert fila_as["ventas_promo_usd"] == 1000.0
-    assert fila_as["comision_ventas_1_usd"] == 10.0
+    assert fila_as["comision_ventas_1_usd"] == 20.0
 
 
 def test_lista_precios_solo_listo_sin_costos_y_pdf(cliente: TestClient) -> None:
@@ -717,13 +717,13 @@ def test_comisiones_filtros_rango_usuario_lider_multitienda_y_tecnico(cliente: T
 
     fila_as = next(c for c in body["comisiones"] if c["usuario_id"] == ctx["asesora_id"])
     assert fila_as["ventas_promo_usd"] == 400.0
-    assert fila_as["comision_ventas_1_usd"] == 4.0  # 1% de $400 (excluye ST $80)
+    assert fila_as["comision_ventas_1_usd"] == 8.0  # 2% de $400 (excluye ST $80)
 
     fila_tec = next(c for c in body["comisiones"] if c["usuario_id"] == tecnico_id)
     assert fila_tec["comision_servicios_50_usd"] == 40.0  # 50% de $80
     assert fila_tec["total_comision_usd"] == 40.0
 
-    # 2. Filtrar por usuario_id=lider_id: mantiene 1% propio ($6) + 0.5% del equipo ($400 * 0.5% = $2) = $8
+    # 2. Filtrar por usuario_id=lider_id: mantiene 2% propio ($12) + 0.5% del equipo ($400 * 0.5% = $2) = $14
     resp_lider = cliente.get(
         f"/api/finanzas/comisiones?fecha_inicio={hoy_str}&fecha_fin={hoy_str}&usuario_id={lider_id}",
         headers=h_dir,
@@ -733,9 +733,9 @@ def test_comisiones_filtros_rango_usuario_lider_multitienda_y_tecnico(cliente: T
     assert len(body_l["comisiones"]) == 1
     fila_l = body_l["comisiones"][0]
     assert fila_l["ventas_promo_usd"] == 600.0
-    assert fila_l["comision_ventas_1_usd"] == 6.0
+    assert fila_l["comision_ventas_1_usd"] == 12.0
     assert fila_l["comision_lider_05_usd"] == 2.0
-    assert fila_l["total_comision_usd"] == 8.0
+    assert fila_l["total_comision_usd"] == 14.0
     assert "telefono" in fila_l
 
     # 3. Rango pasado sin ventas debe devolver 0 operaciones y $0
@@ -817,7 +817,7 @@ def test_personal_sin_acceso_pos_comisiones_bloqueo_login_y_validacion(cliente: 
     assert rep.status_code == 200, rep.text
     fila_sofia = rep.json()["comisiones"][0]
     assert fila_sofia["ventas_promo_usd"] == 400.0
-    assert fila_sofia["comision_ventas_1_usd"] == 4.0
+    assert fila_sofia["comision_ventas_1_usd"] == 8.0
     assert fila_sofia["telefono"] == "0412-9998877"
 
     # 3. Confirmar que un colaborador sin acceso NO puede iniciar sesión en /api/auth/login
@@ -1003,7 +1003,15 @@ def test_liquidacion_comisiones_egreso_antiduplicados_y_cierre_caja_pdf(cliente:
     # 1. Crear venta 1 en USD Efectivo ($400 -> comisión 1% = $4.00)
     insts = cliente.get("/api/finanzas/instrumentos", headers=h_dir).json()
     inst_ef_usd = next(i for i in insts if i["moneda"] == "USD" and "efectivo" in i["nombre"].lower())
-    inst_cashea = next(i for i in insts if "cashea" in i["nombre"].lower())
+    inst_cashea = next(
+        i
+        for i in insts
+        if "cashea" in i["nombre"].lower()
+        and (
+            (i.get("tipo_instrumento") or "").upper() == "CASHEA"
+            or "bnc" not in i["nombre"].lower()
+        )
+    )
 
     r_v1 = cliente.post(
         "/api/ventas",
@@ -1046,9 +1054,9 @@ def test_liquidacion_comisiones_egreso_antiduplicados_y_cierre_caja_pdf(cliente:
     assert r_pend.status_code == 200, r_pend.text
     fila_pend = r_pend.json()["comisiones"][0]
     assert fila_pend["estado_comision"] == "PENDIENTE"
-    assert fila_pend["monto_pendiente_usd"] == 10.0
+    assert fila_pend["monto_pendiente_usd"] == 20.0
 
-    # 3. Liquidar comisiones pendientes -> crea LIQ-0001 + EGRESO automático de $10.00
+    # 3. Liquidar comisiones pendientes -> crea LIQ-0001 + EGRESO automático de $20.00
     r_liq = cliente.post(
         "/api/finanzas/liquidaciones",
         headers=h_dir,
@@ -1064,7 +1072,7 @@ def test_liquidacion_comisiones_egreso_antiduplicados_y_cierre_caja_pdf(cliente:
     assert r_liq.status_code == 201, r_liq.text
     liq = r_liq.json()
     assert liq["codigo"].startswith("LIQ-")
-    assert liq["monto_total_usd"] == 10.0
+    assert liq["monto_total_usd"] == 20.0
     assert liq["pago_egreso_id"] is not None
 
     # Verificar EGRESO real en tabla pagos con tipo LIQUIDACION_COMISION
@@ -1074,7 +1082,7 @@ def test_liquidacion_comisiones_egreso_antiduplicados_y_cierre_caja_pdf(cliente:
         assert egreso is not None
         assert egreso.tipo_movimiento == "EGRESO"
         assert egreso.tipo_documento == "LIQUIDACION_COMISION"
-        assert float(egreso.usd_nominal) == 10.0
+        assert float(egreso.usd_nominal) == 20.0
     finally:
         bd.close()
 

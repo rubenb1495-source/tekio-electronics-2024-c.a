@@ -58,10 +58,11 @@ def test_respaldo_completo_zip_solo_administracion_y_403_otros_roles(
     cab_lid = _login(cliente, "lider.respaldo@tekio.com", "Password123!")
     cab_tec = _login(cliente, "tecnico.respaldo@tekio.com", "Password123!")
 
-    # 1. Cualquier rol distinto a ADMINISTRACION recibe 403 Forbidden
-    for cab_otro in (cab_dir, cab_lid, cab_as, cab_tec):
+    # 1. Roles operativos (LIDER, ASESORA, TECNICO) reciben 403 Forbidden (DIRECCION y ADMINISTRACION tienen acceso)
+    for cab_otro in (cab_lid, cab_as, cab_tec):
         assert cliente.get("/api/admin/respaldo/descargar", headers=cab_otro).status_code == 403
         assert cliente.get("/api/admin/respaldo/historial", headers=cab_otro).status_code == 403
+    assert cliente.get("/api/admin/respaldo/historial", headers=cab_dir).status_code == 200
 
     # 2. ADMINISTRACION descarga el .zip válido con backup_completo.json y resumen_legible_tekio.xlsx
     r_zip = cliente.get("/api/admin/respaldo/descargar", headers=cab_adm)

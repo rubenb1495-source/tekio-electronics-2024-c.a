@@ -186,11 +186,11 @@ def test_componente_en_preparacion_margen_real_prestamos_y_estados_financieros(
     )
     assert r_vta.status_code == 201, r_vta.text
     vta = r_vta.json()
-    # Costo final = 330, Comisiones = 1% ($5) + 0.5% ($2.50) = $7.50, Margen neto real = 500 - 330 - 7.50 = 162.50
+    # Costo final = 330, Comisiones = 2% ($10) + 0.5% ($2.50) = $12.50, Margen neto real = 500 - 330 - 12.50 = 157.50
     assert vta["costo_equipo_final_usd"] == 330.0
-    assert vta["comision_total_venta_usd"] == 7.5
-    assert vta["margen_neto_real_usd"] == 162.5
-    assert vta["margen_neto_real_pct"] == 32.5
+    assert vta["comision_total_venta_usd"] == 12.5
+    assert vta["margen_neto_real_usd"] == 157.5
+    assert vta["margen_neto_real_pct"] == 31.5
 
     # 4. Módulo de Préstamos: crear préstamo, verificar tabla amortización, alertas 7d y pago de cuota
     fecha_prestamo = (hoy - timedelta(days=27)).isoformat()  # Primera cuota vence en ~3-4 días (dentro de 7d)

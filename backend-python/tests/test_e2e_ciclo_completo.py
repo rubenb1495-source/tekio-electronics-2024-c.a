@@ -322,8 +322,8 @@ def test_e2e_ciclo_completo_ingreso_preparacion_venta_y_estados_financieros(
     com_asesora = next(
         u for u in lista_com if u.get("usuario_id") == ctx["asesora_id"]
     )
-    # 1% sobre $250 Promo = $2.50
-    assert com_asesora["total_comision_usd"] == 2.5
+    # 2% Pasillo vigente sobre $250 Promo = $5.00
+    assert com_asesora["total_comision_usd"] == 5.0
 
     com_lider = next(
         (u for u in lista_com if u.get("rol") == "LIDER"), None
@@ -337,9 +337,9 @@ def test_e2e_ciclo_completo_ingreso_preparacion_venta_y_estados_financieros(
     lista_v = ventas_dir["elementos"] if isinstance(ventas_dir, dict) else ventas_dir
     venta_dir = next(v for v in lista_v if v["id"] == venta_id)
     assert venta_dir["costo_equipo_final_usd"] == 140.0
-    assert venta_dir["comision_total_venta_usd"] == 3.75  # 1% ($2.50) + 0.5% ($1.25)
-    assert venta_dir["margen_neto_real_usd"] == 106.25  # 250 - 140 - 3.75
-    assert venta_dir["margen_neto_real_pct"] == 42.5
+    assert venta_dir["comision_total_venta_usd"] == 6.25  # 2% ($5.00) + 0.5% ($1.25)
+    assert venta_dir["margen_neto_real_usd"] == 103.75  # 250 - 140 - 6.25
+    assert venta_dir["margen_neto_real_pct"] == 41.5
 
     # Verificar P&L Escalonado
     r_pl = cliente.get(
@@ -351,9 +351,9 @@ def test_e2e_ciclo_completo_ingreso_preparacion_venta_y_estados_financieros(
     assert pl["ingresos_netos_usd"] == 250.0
     assert pl["costo_ventas_usd"] == 140.0
     assert pl["utilidad_bruta_usd"] == 110.0
-    assert pl["comisiones_venta_usd"] == 3.75
-    assert pl["utilidad_operativa_ebit_usd"] == 106.25
-    assert pl["utilidad_neta_usd"] == 106.25
+    assert pl["comisiones_venta_usd"] == 6.25
+    assert pl["utilidad_operativa_ebit_usd"] == 103.75
+    assert pl["utilidad_neta_usd"] == 103.75
 
     # Verificar Balance General cuadrado exacto al centavo (Activo == Pasivo + Patrimonio)
     r_bal = cliente.get(

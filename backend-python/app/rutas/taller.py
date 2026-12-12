@@ -1263,7 +1263,7 @@ def obtener_resumen_tecnico(
             if not es_servicio:
                 base_ventas_asesor += det.precio_promo_usd * Decimal(det.cantidad)
 
-    comision_asesor = (base_ventas_asesor * Decimal("0.01")).quantize(
+    comision_asesor = (base_ventas_asesor * Decimal("0.02")).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
     total_mes = pago_preparaciones + comision_servicios + comision_asesor

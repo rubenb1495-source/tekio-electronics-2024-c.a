@@ -265,7 +265,7 @@ def test_panel_lider_ventas_rbac_comisiones_cierre_mas_vendidos_y_demanda(
     d_lead = r_com_lead.json()
     assert d_lead["totales"]["cantidad_ventas"] == 1
     assert d_lead["totales"]["monto_total_usd"] == 400.0
-    assert d_lead["totales"]["comision_acumulada_usd"] == 4.0
+    assert d_lead["totales"]["comision_acumulada_usd"] == 8.0
 
     r_com_pas = cliente.get(
         f"/api/ventas/lider/comisiones?desde={hoy.isoformat()}&hasta={hoy.isoformat()}&origen_venta=PASILLO",
@@ -275,7 +275,7 @@ def test_panel_lider_ventas_rbac_comisiones_cierre_mas_vendidos_y_demanda(
     d_pas = r_com_pas.json()
     assert d_pas["totales"]["cantidad_ventas"] == 1
     assert d_pas["totales"]["monto_total_usd"] == 920.0
-    assert d_pas["totales"]["comision_acumulada_usd"] == 9.2
+    assert d_pas["totales"]["comision_acumulada_usd"] == 18.4
 
     # 3. Cierre Diario Comercial: JSON, PDF y Excel
     r_cierre = cliente.get(f"/api/ventas/lider/cierre-diario?fecha={hoy.isoformat()}", headers=h_lider)

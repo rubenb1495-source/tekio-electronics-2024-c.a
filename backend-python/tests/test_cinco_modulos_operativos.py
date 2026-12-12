@@ -215,11 +215,12 @@ def test_matematica_cashea_trackings_recepcion_pdf_nomina_y_utilidades(
     assert vta["total_deducciones_cashea_usd"] == esp_total_ded
     assert vta["neto_esperado_cashea_usd"] == esp_neto
 
-    # Verificar asiento CASHEA_DEDUCCIONES cuadrado
+    # Auditoría Cashea (#46): NO se crea asiento prematuro CASHEA_DEDUCCIONES al vender;
+    # las comisiones reales se contabilizan al liquidar Cashea (Momento 2).
     as_cashea = cliente.get(
         "/api/finanzas/contabilidad/asientos?modulo=CASHEA_DEDUCCIONES", headers=cab_dir
     ).json()
-    assert any(a["referencia"] == num_nota and a["total_debe_usd"] == esp_total_ded and a["cuadrado"] for a in as_cashea)
+    assert not any(a["referencia"] == num_nota for a in as_cashea)
 
     # 3. Recepción GARANTIA (exige nota válida) vs SERVICIO_TECNICO (sin nota + PDF cláusulas)
     r_gar_err = cliente.post(

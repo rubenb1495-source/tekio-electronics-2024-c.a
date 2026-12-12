@@ -3005,7 +3005,7 @@ def _aplicar_correcciones_0912_idempotentes() -> list[str]:
 
 @app.get("/api/health", tags=["Sistema"])
 @app.get("/api/salud", tags=["Sistema"])
-def verificar_salud() -> dict[str, object]:
+def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
     global _SYNC_0912_EJECUTADO
     import os
 
@@ -3015,12 +3015,72 @@ def verificar_salud() -> dict[str, object]:
         _SYNC_0912_EJECUTADO = True
 
     entorno = (os.getenv("APP_ENV", "production") or "production").strip().lower()
-    return {
+    resp: dict[str, object] = {
         "estado": "activo",
         "servicio": "Tekio Electronics API - Fase 1",
         "entorno": entorno,
         "sync_0912": sync_res,
     }
+    if diagnostico:
+        inspector = inspect(motor)
+        tablas_req: dict[str, list[str]] = {
+            "usuarios": ["permisos_personalizados"],
+            "nomina_empleados": ["salario_base_usd", "comision_pasillo_pct", "comision_leads_pct"],
+            "usuario_passkeys": [],
+            "auth_magic_links": [],
+            "gastos_operativos": ["referencia_pago", "subcategoria_servicio"],
+            "activos_fijos": [],
+            "equipos": ["serial_provisional", "especificaciones_verificadas", "version_etiqueta"],
+            "compras_componentes": [],
+            "demanda_sin_stock": [],
+        }
+        estado_tablas: dict[str, bool] = {}
+        faltantes: list[str] = []
+        for tbl, cols_req in tablas_req.items():
+            existe = inspector.has_table(tbl)
+            if not existe:
+                estado_tablas[tbl] = False
+                faltantes.append(tbl)
+                continue
+            cols_actuales = {c["name"] for c in inspector.get_columns(tbl)}
+            cols_falt = [c for c in cols_req if c not in cols_actuales]
+            estado_tablas[tbl] = len(cols_falt) == 0
+            for cf in cols_falt:
+                faltantes.append(f"{tbl}.{cf}")
+
+        balance_cuadrado = False
+        diferencia_cuadre_usd: float | None = None
+        bd_diag = SesionLocal()
+        try:
+            from app.rutas.contabilidad_prestamos import _calcular_balance_general
+            from app.rutas.tasas import obtener_fecha_hoy
+
+            bal = _calcular_balance_general(bd_diag, obtener_fecha_hoy())
+            balance_cuadrado = bool(bal.get("cuadrado", False))
+            diferencia_cuadre_usd = float(bal.get("diferencia_cuadre_usd", 0.0))
+        except Exception:
+            balance_cuadrado = False
+            diferencia_cuadre_usd = None
+        finally:
+            bd_diag.close()
+
+        resp["diagnostico"] = {
+            "motor_bd": motor.dialect.name,
+            "tablas_clave_ok": len(faltantes) == 0,
+            "tablas": estado_tablas,
+            "faltantes": faltantes,
+            "balance_cuadrado": balance_cuadrado,
+            "diferencia_cuadre_usd": diferencia_cuadre_usd,
+            "rp_id_efectivo": configuracion.rp_id_efectivo,
+            "passkey_configurado": bool(
+                configuracion.creator_email_efectivo and configuracion.rp_id_efectivo
+            ),
+            "google_oauth_configurado": bool(configuracion.google_client_id_efectivo),
+            "resend_configurado": bool(
+                (configuracion.RESEND_API_KEY or os.getenv("RESEND_API_KEY", "")).strip()
+            ),
+        }
+    return resp
 
 
 def _extraer_modulo_sync(path: str) -> str:

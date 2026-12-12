@@ -263,8 +263,9 @@ def test_carga_masiva_preparacion_csv_y_requisiciones_alertas(entorno):
     assert eq1 is not None and eq1.estado == EstadoEquipo.LISTO.value
     assert eq1.ram_detectada == "16 GB (2 Módulo(s))"
     assert eq1.disco_detectado == "NVMe 512GB Samsung"
-    assert float(eq1.costo_taller_usd) == pytest.approx(32.50, abs=0.01)
-    assert float(eq1.costo_final_usd) == pytest.approx(272.50, abs=0.01)
+    # Costo taller = $32.50 componente + $1.00 comisión de preparación automática = $33.50
+    assert float(eq1.costo_taller_usd) == pytest.approx(33.50, abs=0.01)
+    assert float(eq1.costo_final_usd) == pytest.approx(273.50, abs=0.01)
 
     assert eq2 is not None and eq2.estado == EstadoEquipo.POR_INCIDENCIA.value
     assert eq2.observaciones_tecnico == "Batería inflada y teclas dañadas"

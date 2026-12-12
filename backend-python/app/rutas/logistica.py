@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from openpyxl import load_workbook
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
@@ -818,11 +818,30 @@ def crear_compra(
 @enrutador.post("/compras/{compra_id}/recibir")
 def recibir_compra_en_transito(
     compra_id: int,
+    datos: dict[str, Any] | None = Body(default=None),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
     bd: Session = Depends(obtener_bd),
-) -> dict[str, Any]:
-    """Confirma la recepción física de una compra EN_TRANSITO y reclasifica
-    contablemente de 1.1.06 Inventario en Tránsito -> 1.1.04/1.1.05 Inventario Disponible."""
+) -> Any:
+    """Confirma la recepción física de una compra EN_TRANSITO.
+    - Si recibe payload detallado (`equipos`, `componentes` o `sucursal_id`), delega a la recepción unificada (201).
+    - Si se invoca sin body (botón rápido 'Marcar Recibida'), reclasifica 1.1.06 -> 1.1.04/1.1.05 (200)."""
+    if datos and any(k in datos for k in ("equipos", "componentes", "sucursal_id")):
+        from fastapi.responses import JSONResponse
+        from app.rutas.recepcion_compras import (
+            RecepcionCompraEntrada,
+            _ejecutar_recepcion_compra_atomica,
+        )
+
+        payload = RecepcionCompraEntrada.model_validate(datos)
+        res = _ejecutar_recepcion_compra_atomica(
+            bd,
+            compra_id=compra_id,
+            datos=payload,
+            usuario_actual=usuario_actual,
+            modo="MANUAL",
+        )
+        return JSONResponse(status_code=status.HTTP_201_CREATED, content=res)
+
     compra = (
         bd.query(Compra)
         .options(joinedload(Compra.equipos), joinedload(Compra.componentes))
