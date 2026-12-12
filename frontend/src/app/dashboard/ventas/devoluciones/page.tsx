@@ -7,12 +7,14 @@ import {
   CheckCircle2,
   Copy,
   FileDown,
+  History,
   Loader2,
   RotateCcw,
   ShieldAlert,
   Wrench,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalGarantiaHistorica from "@/componentes/ModalGarantiaHistorica";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
   copiarTextoPortapapeles,
@@ -26,7 +28,7 @@ import {
   puedeVerCostos,
   solicitarApi,
 } from "@/servicios/api";
-import type { ArticuloCatalogo, CatalogoPaginado } from "@/tipos/dominio";
+import type { ArticuloCatalogo, CatalogoPaginado, Sucursal } from "@/tipos/dominio";
 import type { InstrumentoFinanciero, VentaResumen } from "@/tipos/finanzas";
 import type { EquipoInventario } from "@/tipos/logistica";
 import type {
@@ -73,6 +75,8 @@ export default function PaginaDevolucionesGarantias() {
   const { usuario } = usarSesion();
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
   const verCostos = usuario ? puedeVerCostos(usuario.rol) : false;
+  const [modalHistorica, setModalHistorica] = useState(false);
+  const [sucursales, setSucursales] = useState<Sucursal[]>([]);
 
   const [devoluciones, setDevoluciones] = useState<DevolucionGarantiaResumen[]>([]);
   const [ventas, setVentas] = useState<VentaResumen[]>([]);
@@ -108,13 +112,15 @@ export default function PaginaDevolucionesGarantias() {
     setCargando(true);
     setError(null);
     try {
-      const [respDev, respVentas, respEq, respCat, respInst] = await Promise.all([
+      const [respDev, respVentas, respEq, respCat, respInst, respSuc] = await Promise.all([
         solicitarApi<DevolucionGarantiaResumen[]>("/api/devoluciones-garantias"),
         solicitarApi<VentaResumen[]>("/api/ventas"),
         solicitarApi<EquipoInventario[]>("/api/logistica/inventario/equipos?estado=LISTO"),
         solicitarApi<CatalogoPaginado>("/api/catalogo?limite=200"),
         solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
+        solicitarApi<Sucursal[]>("/api/sucursales"),
       ]);
+      setSucursales(respSuc);
       setDevoluciones(respDev);
       setVentas(
         respVentas.filter((v) => v.estado !== "ANULADA" && v.estado !== "DEVUELTA")
@@ -300,6 +306,14 @@ export default function PaginaDevolucionesGarantias() {
             Flujo guiado para cambios iguales, garantías de componentes, upgrades, downgrades y reembolsos totales.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setModalHistorica(true)}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold shadow-sm cursor-pointer"
+        >
+          <History className="w-4 h-4" />
+          Garantía Histórica (Nota Anterior)
+        </button>
       </div>
 
       {error && (
@@ -734,6 +748,17 @@ export default function PaginaDevolucionesGarantias() {
           </div>
         )}
       </div>
+      <ModalGarantiaHistorica
+        abierto={modalHistorica}
+        sucursales={sucursales}
+        sucursalDefaultId={usuario?.sucursal?.id ?? null}
+        puedeAprobarExcepcion={esAdmin}
+        alCerrar={() => setModalHistorica(false)}
+        alCrear={async (msg) => {
+          setExito(msg);
+          await cargarTodo();
+        }}
+      />
     </div>
   );
 }

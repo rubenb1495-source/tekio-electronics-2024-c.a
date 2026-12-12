@@ -5,10 +5,12 @@ import {
   AlertCircle,
   CheckCircle2,
   ClipboardList,
+  History,
   MessageCircle,
   Printer,
   ShieldAlert,
 } from "lucide-react";
+import ModalGarantiaHistorica from "@/componentes/ModalGarantiaHistorica";
 import {
   abrirPdfEnPestanaApi,
   extraerMensajeError,
@@ -50,6 +52,9 @@ interface UsuarioOperativo {
 
 export default function PaginaRecepcionTaller() {
   const { usuario } = usarSesion();
+  const puedeAprobarExcepcion =
+    usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION";
+  const [modalHistorica, setModalHistorica] = useState(false);
   const [modoVista, setModoVista] = useState<"completa" | "rapida">("completa");
   const [recepciones, setRecepciones] = useState<RecepcionItem[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
@@ -179,14 +184,26 @@ export default function PaginaRecepcionTaller() {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-black text-[#191818]">
+            Recepción de Garantías y Servicio Técnico
+          </h2>
+          <p className="text-sm text-neutral-500">
+            Registro formal de equipos recibidos por Líder/Encargado hacia Taller con comprobante PDF imprimible y cláusulas automáticas.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setModalHistorica(true)}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold shadow-sm cursor-pointer"
+        >
+          <History className="w-4 h-4" />
+          Garantía Histórica (Nota Anterior)
+        </button>
+      </div>
       <div>
-        <h2 className="text-2xl font-black text-[#191818]">
-          Recepción de Garantías y Servicio Técnico
-        </h2>
-        <p className="text-sm text-neutral-500">
-          Registro formal de equipos recibidos por Líder/Encargado hacia Taller con comprobante PDF imprimible y cláusulas automáticas.
-        </p>
-        <div className="mt-3 inline-flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-[#F6F6F6] border border-neutral-200/80">
+        <div className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-[#F6F6F6] border border-neutral-200/80">
           <button
             type="button"
             onClick={() => setModoVista("completa")}
@@ -533,6 +550,17 @@ export default function PaginaRecepcionTaller() {
       </div>
         </div>
       )}
+      <ModalGarantiaHistorica
+        abierto={modalHistorica}
+        sucursales={sucursales}
+        sucursalDefaultId={usuario?.sucursal?.id ?? null}
+        puedeAprobarExcepcion={puedeAprobarExcepcion}
+        alCerrar={() => setModalHistorica(false)}
+        alCrear={async (msg) => {
+          setExito(msg);
+          await cargarDatos();
+        }}
+      />
     </div>
   );
 }
