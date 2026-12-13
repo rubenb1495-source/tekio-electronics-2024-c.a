@@ -19,11 +19,13 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_lider as _modelos_lider  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
+from app import modelos_tabulador as _modelos_tabulador  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, componentes_danados, contabilidad_prestamos, direccion_tesoreria, finanzas, garantias, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, taller, tasas, usuarios, ventas
+from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, componentes_danados, contabilidad_prestamos, direccion_tesoreria, finanzas, garantias, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, tabulador_precios, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
+from app.servicios.tabulador_precios import asegurar_semilla_tabulador
 
 
 def asegurar_columnas_compatibles() -> None:
@@ -262,6 +264,20 @@ def asegurar_columnas_compatibles() -> None:
             ("comision_preparacion_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("costo_final_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("proceso_inicial", "VARCHAR(30) NOT NULL DEFAULT ''"),
+            ("marca_cpu", "VARCHAR(20) NULL"),
+            ("familia_cpu", "VARCHAR(40) NULL"),
+            ("generacion_cpu", "VARCHAR(40) NULL"),
+            ("es_serie_h", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("ram_gb", "INTEGER NULL"),
+            ("tipo_ram", "VARCHAR(10) NOT NULL DEFAULT 'DDR4'"),
+            ("ssd_gb", "INTEGER NULL"),
+            ("pantalla_pulgadas", "VARCHAR(12) NOT NULL DEFAULT '14\"'"),
+            ("es_tactil", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("tiene_grafica_dedicada", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("precio_tabulador_usd", "NUMERIC(10, 2) NULL"),
+            ("precio_personalizado", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("motivo_precio_personalizado", "TEXT NULL"),
+            ("alerta_margen_bajo", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ]
         for nombre_col, ddl_col in nuevas_eq:
             if nombre_col not in columnas_eq:
@@ -622,6 +638,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         ejecutar_semilla(bd)
         ejecutar_semilla_finanzas(bd)
         asegurar_plan_cuentas(bd)
+        asegurar_semilla_tabulador(bd)
         # Completar username automático en minúsculas para usuarios existentes que aún no lo tengan
         from app.modelos import Usuario as _Usuario
         from app.rutas.usuarios import generar_username_unico
@@ -3422,3 +3439,4 @@ app.include_router(preparacion_masiva.enrutador)
 app.include_router(operaciones_rapidas.enrutador)
 app.include_router(componentes_danados.enrutador)
 app.include_router(garantias.enrutador)
+app.include_router(tabulador_precios.enrutador)

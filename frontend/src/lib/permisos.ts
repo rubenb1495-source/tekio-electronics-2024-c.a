@@ -152,6 +152,7 @@ const RUTAS_A_PERMISO: ReadonlyArray<{ prefijo: string; clave: string }> = [
   { prefijo: "/dashboard/cotizaciones", clave: "cotizaciones" },
   { prefijo: "/dashboard/tasas", clave: "tasas_diarias" },
   { prefijo: "/dashboard/catalogo", clave: "catalogo_precios" },
+  { prefijo: "/dashboard/tabulador-precios", clave: "catalogo_precios" },
 
   // Logística e Inventario
   { prefijo: "/dashboard/logistica/compras", clave: "compras_logistica" },

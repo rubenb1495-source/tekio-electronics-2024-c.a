@@ -262,6 +262,12 @@ export default function DisenoDashboard({
           icono: <Package className="w-4 h-4 shrink-0" />,
           visible: tieneMod("catalogo_precios", true),
         },
+        {
+          href: "/dashboard/tabulador-precios",
+          etiqueta: "Tabulador de Precios",
+          icono: <Cpu className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: usuario.rol === "DIRECCION",
+        },
       ],
     },
     {

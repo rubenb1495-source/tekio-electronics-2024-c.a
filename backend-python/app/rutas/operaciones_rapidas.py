@@ -2114,6 +2114,17 @@ class FichaTecnicaEquipoEntrada(BaseModel):
     observaciones: str | None = Field(default=None, max_length=1000)
     especificaciones_verificadas: bool | None = None
     forzar_listo_provisional: bool = False
+    # Specs estructuradas para Motor de Precios Tabulador 2026
+    marca_cpu: str | None = Field(default=None, max_length=20)
+    familia_cpu: str | None = Field(default=None, max_length=40)
+    generacion_cpu: str | None = Field(default=None, max_length=40)
+    es_serie_h: bool | None = None
+    ram_gb: int | None = Field(default=None, ge=0, le=512)
+    tipo_ram: str | None = Field(default=None, max_length=10)
+    ssd_gb: int | None = Field(default=None, ge=0, le=16384)
+    pantalla_pulgadas: str | None = Field(default=None, max_length=12)
+    es_tactil: bool | None = None
+    tiene_grafica_dedicada: bool | None = None
 
 
 _MODELOS_GENERICOS_VACIOS: set[str] = {
@@ -2350,13 +2361,39 @@ def actualizar_ficha_tecnica_equipo(
     if datos.procesador is not None:
         equipo.procesador = datos.procesador.strip()
 
+    # Specs estructuradas (Motor de Precios Tabulador 2026)
+    if datos.marca_cpu is not None:
+        equipo.marca_cpu = datos.marca_cpu.strip().upper() or None
+    if datos.familia_cpu is not None:
+        equipo.familia_cpu = datos.familia_cpu.strip().upper() or None
+    if datos.generacion_cpu is not None:
+        equipo.generacion_cpu = datos.generacion_cpu.strip() or None
+    if datos.es_serie_h is not None:
+        equipo.es_serie_h = bool(datos.es_serie_h)
+    if datos.tipo_ram is not None and datos.tipo_ram.strip():
+        equipo.tipo_ram = datos.tipo_ram.strip().upper()
+    if datos.ram_gb is not None:
+        equipo.ram_gb = int(datos.ram_gb)
+    if datos.ssd_gb is not None:
+        equipo.ssd_gb = int(datos.ssd_gb)
+    if datos.pantalla_pulgadas is not None and datos.pantalla_pulgadas.strip():
+        equipo.pantalla_pulgadas = datos.pantalla_pulgadas.strip()
+    if datos.es_tactil is not None:
+        equipo.es_tactil = bool(datos.es_tactil)
+    if datos.tiene_grafica_dedicada is not None:
+        equipo.tiene_grafica_dedicada = bool(datos.tiene_grafica_dedicada)
+
     ram_val = datos.ram if datos.ram is not None else datos.ram_detectada
     if ram_val is not None:
         equipo.ram_detectada = ram_val.strip()
+    elif datos.ram_gb is not None and datos.ram_gb > 0:
+        equipo.ram_detectada = f"{datos.ram_gb}GB {equipo.tipo_ram or 'DDR4'}"
 
     disco_val = datos.almacenamiento if datos.almacenamiento is not None else datos.disco_detectado
     if disco_val is not None:
         equipo.disco_detectado = disco_val.strip()
+    elif datos.ssd_gb is not None and datos.ssd_gb > 0:
+        equipo.disco_detectado = "1TB SSD" if datos.ssd_gb >= 1000 else f"{datos.ssd_gb}GB SSD"
 
     cargador_val = datos.trae_cargador if datos.trae_cargador is not None else datos.incluye_cargador
     if cargador_val is not None:
@@ -2364,10 +2401,18 @@ def actualizar_ficha_tecnica_equipo(
 
     if datos.descripcion is not None:
         equipo.configuracion = datos.descripcion.strip()
-    elif any(x is not None for x in (datos.procesador, ram_val, disco_val)):
+    elif any(
+        x is not None
+        for x in (datos.procesador, ram_val, disco_val, datos.ram_gb, datos.ssd_gb)
+    ):
         partes_cfg = [p for p in [equipo.procesador, equipo.ram_detectada, equipo.disco_detectado] if p]
         if partes_cfg:
             equipo.configuracion = " / ".join(partes_cfg)
+
+    # Recálculo 100% automático del Tabulador 2026 + Alerta Pasiva de Costo (nunca bloquea)
+    from app.servicios.tabulador_precios import aplicar_tabulador_a_equipo
+
+    res_tabulador = aplicar_tabulador_a_equipo(bd, equipo)
 
     if datos.observaciones is not None:
         equipo.observaciones_llegada = datos.observaciones.strip()
@@ -2442,7 +2487,10 @@ def actualizar_ficha_tecnica_equipo(
 
     from app.rutas.logistica import serializar_equipo
 
-    return serializar_equipo(equipo, puede_ver_costos(usuario_actual.rol))
+    salida = serializar_equipo(equipo, puede_ver_costos(usuario_actual.rol))
+    if res_tabulador.get("encontrado"):
+        salida["desglose_tabulador"] = res_tabulador.get("desglose")
+    return salida
 
 
 @enrutador.get("/inventario/equipos/etiquetas-lote-pdf")
