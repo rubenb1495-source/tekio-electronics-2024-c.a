@@ -300,7 +300,25 @@ def test_precio_manual_lote_auditoria_y_proteccion_contra_recalculo_global(clien
     sesion_bd.refresh(eq_b1)
     assert float(eq_a1.precio_promo_usd) == 360.0
     assert float(eq_a2.precio_promo_usd) == 360.0
-    assert float(eq_b1.precio_promo_usd) > 325.0
+    precio_b1_tras_pct = float(eq_b1.precio_promo_usd)
+    assert precio_b1_tras_pct > 325.0
+
+    # Ajuste por monto fijo +$10 USD en AMD: sube exactamente $10 a eq_b1 y respeta candado en eq_a1/eq_a2
+    r_fijo = cliente.post(
+        "/api/tabulador-precios/ajuste-porcentual",
+        headers=headers,
+        json={
+            "tipo_ajuste": "MONTO_USD",
+            "monto_usd": 10.0,
+            "marca_cpu": "AMD",
+            "incluir_adicionales": False,
+        },
+    )
+    assert r_fijo.status_code == 200, r_fijo.text
+    sesion_bd.refresh(eq_a1)
+    sesion_bd.refresh(eq_b1)
+    assert float(eq_a1.precio_promo_usd) == 360.0
+    assert float(eq_b1.precio_promo_usd) == precio_b1_tras_pct + 10.0
 
     # Restaurar eq_a1 al tabulador
     r_rest = cliente.post(

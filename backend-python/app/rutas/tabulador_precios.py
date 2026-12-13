@@ -146,7 +146,9 @@ class ActualizarAdicionalesEntrada(BaseModel):
 
 
 class AjustePorcentualEntrada(BaseModel):
-    porcentaje: float = Field(..., ge=-50, le=200)
+    tipo_ajuste: Literal["PORCENTAJE", "MONTO_USD"] = "PORCENTAJE"
+    porcentaje: float | None = Field(default=None, ge=-50, le=200)
+    monto_usd: float | None = Field(default=None, ge=-500, le=1000)
     marca_cpu: Literal["TODAS", "INTEL", "AMD"] = "TODAS"
     incluir_adicionales: bool = False
     redondear_entero: bool = True
@@ -301,16 +303,33 @@ def aplicar_ajuste_porcentual_tabulador(
     bd: Session = Depends(obtener_bd),
     usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
 ) -> dict[str, Any]:
-    if abs(datos.porcentaje) < 0.0001:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El porcentaje de ajuste debe ser distinto de 0.",
-        )
-    asegurar_semilla_tabulador(bd)
-    factor = Decimal("1") + (Decimal(str(datos.porcentaje)) / Decimal("100"))
+    es_monto_fijo = datos.tipo_ajuste == "MONTO_USD" or (
+        datos.monto_usd is not None and datos.porcentaje is None
+    )
+    if es_monto_fijo:
+        delta_usd = float(datos.monto_usd or 0)
+        if abs(delta_usd) < 0.0001:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El monto fijo en USD debe ser distinto de 0.",
+            )
+    else:
+        pct = float(datos.porcentaje or 0)
+        if abs(pct) < 0.0001:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El porcentaje de ajuste debe ser distinto de 0.",
+            )
 
-    def _aplicar_factor(val: Decimal) -> Decimal:
-        nuevo = val * factor
+    asegurar_semilla_tabulador(bd)
+    factor = Decimal("1") + (Decimal(str(datos.porcentaje or 0)) / Decimal("100"))
+    delta_dec = Decimal(str(datos.monto_usd or 0))
+
+    def _aplicar_cambio(val: Decimal) -> Decimal:
+        if es_monto_fijo:
+            nuevo = max(Decimal("0.00"), val + delta_dec)
+            return _q2(nuevo)
+        nuevo = max(Decimal("0.00"), val * factor)
         if datos.redondear_entero:
             return nuevo.quantize(Decimal("1"), rounding=ROUND_HALF_UP).quantize(Decimal("0.01"))
         return _q2(nuevo)
@@ -322,7 +341,7 @@ def aplicar_ajuste_porcentual_tabulador(
 
     actualizadas_cpu = 0
     for f in filas:
-        f.precio_base_usd = _aplicar_factor(Decimal(f.precio_base_usd or 0))
+        f.precio_base_usd = _aplicar_cambio(Decimal(f.precio_base_usd or 0))
         actualizadas_cpu += 1
 
     if datos.incluir_adicionales:
@@ -339,18 +358,32 @@ def aplicar_ajuste_porcentual_tabulador(
             "grafica_dedicada",
             "procesador_serie_h",
         ):
-            setattr(adic, campo, _aplicar_factor(Decimal(getattr(adic, campo) or 0)))
+            setattr(adic, campo, _aplicar_cambio(Decimal(getattr(adic, campo) or 0)))
 
     bd.flush()
     resumen_recalc = _recalcular_equipos_no_personalizados(bd)
+
+    accion_aud = (
+        "AJUSTE_MONTO_USD_TABULADOR" if es_monto_fijo else "AJUSTE_PORCENTUAL_TABULADOR"
+    )
+    etiqueta_cambio = (
+        f"{float(datos.monto_usd or 0):+.2f} USD"
+        if es_monto_fijo
+        else f"{float(datos.porcentaje or 0):+.2f}%"
+    )
 
     registrar_auditoria(
         bd,
         usuario=usuario_actual,
         modulo="TABULADOR_PRECIOS",
-        accion="AJUSTE_PORCENTUAL_TABULADOR",
+        accion=accion_aud,
         entidad_id=datos.marca_cpu,
-        detalle_anterior={"porcentaje": datos.porcentaje, "marca_cpu": datos.marca_cpu},
+        detalle_anterior={
+            "tipo_ajuste": "MONTO_USD" if es_monto_fijo else "PORCENTAJE",
+            "porcentaje": datos.porcentaje,
+            "monto_usd": datos.monto_usd,
+            "marca_cpu": datos.marca_cpu,
+        },
         detalle_nuevo={
             "filas_cpu_actualizadas": actualizadas_cpu,
             "incluir_adicionales": datos.incluir_adicionales,
@@ -361,11 +394,13 @@ def aplicar_ajuste_porcentual_tabulador(
     bd.commit()
     return {
         "ok": True,
+        "tipo_ajuste": "MONTO_USD" if es_monto_fijo else "PORCENTAJE",
         "porcentaje": datos.porcentaje,
+        "monto_usd": datos.monto_usd,
         "filas_cpu_actualizadas": actualizadas_cpu,
         **resumen_recalc,
         "mensaje": (
-            f"Ajuste de {datos.porcentaje:+.2f}% aplicado a {actualizadas_cpu} fila(s) CPU. "
+            f"Ajuste de {etiqueta_cambio} aplicado a {actualizadas_cpu} fila(s) CPU. "
             f"Recalculados {resumen_recalc['equipos_recalculados']} equipo(s); "
             f"{resumen_recalc['equipos_manuales_preservados']} con precio manual preservados."
         ),

@@ -68,8 +68,9 @@ export default function PaginaTabuladorPrecios() {
   const [guardandoCpuId, setGuardandoCpuId] = useState<number | null>(null);
   const [guardandoAdic, setGuardandoAdic] = useState(false);
 
-  // Ajuste porcentual masivo
-  const [porcentaje, setPorcentaje] = useState("5");
+  // Ajuste masivo (porcentaje o monto fijo USD)
+  const [tipoAjuste, setTipoAjuste] = useState<"PORCENTAJE" | "MONTO_USD">("MONTO_USD");
+  const [valorAjuste, setValorAjuste] = useState("10");
   const [marcaAjuste, setMarcaAjuste] = useState<"TODAS" | "INTEL" | "AMD">("TODAS");
   const [incluirAdicAjuste, setIncluirAdicAjuste] = useState(false);
   const [motivoAjuste, setMotivoAjuste] = useState("Actualización de mercado 2026");
@@ -179,29 +180,45 @@ export default function PaginaTabuladorPrecios() {
 
   const aplicarAjusteMasivo = async (e: React.FormEvent) => {
     e.preventDefault();
-    const pct = Number(porcentaje);
-    if (!Number.isFinite(pct) || pct === 0) {
-      setError("Indica un porcentaje distinto de 0 (ej. 5 o -5).");
+    const num = Number(valorAjuste);
+    if (!Number.isFinite(num) || num === 0) {
+      setError(
+        tipoAjuste === "MONTO_USD"
+          ? "Indica un monto en USD distinto de 0 (ej. 10 o -10)."
+          : "Indica un porcentaje distinto de 0 (ej. 5 o -5)."
+      );
       return;
     }
     setAplicandoAjuste(true);
     setError(null);
     setExito(null);
     try {
+      const payload =
+        tipoAjuste === "MONTO_USD"
+          ? {
+              tipo_ajuste: "MONTO_USD",
+              monto_usd: num,
+              marca_cpu: marcaAjuste,
+              incluir_adicionales: incluirAdicAjuste,
+              redondear_entero: false,
+              motivo: motivoAjuste.trim() || "Ajuste global en USD de tabulador",
+            }
+          : {
+              tipo_ajuste: "PORCENTAJE",
+              porcentaje: num,
+              marca_cpu: marcaAjuste,
+              incluir_adicionales: incluirAdicAjuste,
+              redondear_entero: true,
+              motivo: motivoAjuste.trim() || "Ajuste global porcentual de tabulador",
+            };
       const res = await solicitarApi<{ mensaje?: string }>(
         "/api/tabulador-precios/ajuste-porcentual",
         {
           method: "POST",
-          body: JSON.stringify({
-            porcentaje: pct,
-            marca_cpu: marcaAjuste,
-            incluir_adicionales: incluirAdicAjuste,
-            redondear_entero: true,
-            motivo: motivoAjuste.trim() || "Ajuste global de tabulador",
-          }),
+          body: JSON.stringify(payload),
         }
       );
-      setExito(res.mensaje || "Ajuste porcentual aplicado.");
+      setExito(res.mensaje || "Ajuste global aplicado.");
       await cargarTabulador();
     } catch (err) {
       setError(extraerMensajeError(err, "No se pudo aplicar el ajuste masivo."));
@@ -248,28 +265,60 @@ export default function PaginaTabuladorPrecios() {
         </div>
       )}
 
-      {/* Ajuste Porcentual Masivo */}
+      {/* Ajuste Masivo (% o Monto Fijo USD) */}
       <form
         onSubmit={aplicarAjusteMasivo}
         className="bg-white rounded-2xl border border-neutral-200 p-5 shadow-sm space-y-3"
       >
-        <div className="flex items-center gap-2">
-          <Percent className="w-4 h-4 text-[#E85A28]" />
-          <h2 className="text-sm font-black uppercase tracking-wide text-[#191818]">
-            Ajuste Porcentual Masivo + Recálculo Automático
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Percent className="w-4 h-4 text-[#E85A28]" />
+            <h2 className="text-sm font-black uppercase tracking-wide text-[#191818]">
+              Ajuste Masivo (% o Monto Fijo USD) + Recálculo Automático
+            </h2>
+          </div>
+          <div className="flex items-center gap-1 bg-[#F6F6F6] p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setTipoAjuste("MONTO_USD");
+                setValorAjuste("10");
+              }}
+              className={`px-3 py-1 rounded-lg text-xs font-black cursor-pointer transition-colors ${
+                tipoAjuste === "MONTO_USD"
+                  ? "bg-[#E85A28] text-white"
+                  : "text-neutral-600 hover:text-[#191818]"
+              }`}
+            >
+              Monto Fijo ($ USD)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTipoAjuste("PORCENTAJE");
+                setValorAjuste("5");
+              }}
+              className={`px-3 py-1 rounded-lg text-xs font-black cursor-pointer transition-colors ${
+                tipoAjuste === "PORCENTAJE"
+                  ? "bg-[#191818] text-white"
+                  : "text-neutral-600 hover:text-[#191818]"
+              }`}
+            >
+              Porcentaje (%)
+            </button>
+          </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
-              Ajuste (%)
+              {tipoAjuste === "MONTO_USD" ? "Monto Fijo ($ USD)" : "Ajuste (%)"}
             </label>
             <input
               type="number"
-              step="0.5"
-              value={porcentaje}
-              onChange={(e) => setPorcentaje(e.target.value)}
-              placeholder="+5 o -5"
+              step={tipoAjuste === "MONTO_USD" ? "1" : "0.5"}
+              value={valorAjuste}
+              onChange={(e) => setValorAjuste(e.target.value)}
+              placeholder={tipoAjuste === "MONTO_USD" ? "+10 o -10" : "+5 o -5"}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold"
             />
           </div>
