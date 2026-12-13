@@ -2099,14 +2099,14 @@ def _datos_etiqueta_desde_equipo(eq: Equipo) -> dict[str, Any]:
 
 class FichaTecnicaEquipoEntrada(BaseModel):
     serial: str | None = Field(default=None, max_length=100)
-    marca: str | None = Field(default=None, max_length=80)
-    modelo: str | None = Field(default=None, max_length=150)
+    marca: str | None = Field(default=None, max_length=100)
+    modelo: str | None = Field(default=None, max_length=160)
     confirmar_cambio_modelo: bool = False
-    procesador: str | None = Field(default=None, max_length=120)
-    ram: str | None = Field(default=None, max_length=80)
-    ram_detectada: str | None = Field(default=None, max_length=80)
-    almacenamiento: str | None = Field(default=None, max_length=80)
-    disco_detectado: str | None = Field(default=None, max_length=80)
+    procesador: str | None = Field(default=None, max_length=160)
+    ram: str | None = Field(default=None, max_length=160)
+    ram_detectada: str | None = Field(default=None, max_length=160)
+    almacenamiento: str | None = Field(default=None, max_length=255)
+    disco_detectado: str | None = Field(default=None, max_length=255)
     descripcion: str | None = Field(default=None, max_length=255)
     trae_cargador: bool | None = None
     incluye_cargador: bool | None = None
