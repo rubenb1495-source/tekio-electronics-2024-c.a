@@ -37,7 +37,22 @@ interface CierreDiarioResp {
       moneda: string;
       cantidad: number;
       monto_usd: number;
+      es_canje_inventario?: boolean;
     }>;
+    cobros_liquidos?: Array<{
+      metodo: string;
+      moneda: string;
+      cantidad: number;
+      monto_usd: number;
+    }>;
+    canjes_no_liquidos?: Array<{
+      metodo: string;
+      moneda: string;
+      cantidad: number;
+      monto_usd: number;
+    }>;
+    total_cobros_liquidos_usd?: number;
+    total_canjes_inventario_usd?: number;
   };
   resumen_asesores: Array<{
     asesor_id: number | null;
@@ -293,21 +308,54 @@ export default function VistaCierreDiarioComercial() {
             </div>
             <div className="bg-white rounded-2xl border border-neutral-200 p-4 shadow-sm">
               <p className="text-neutral-500 text-xs font-bold uppercase">
-                Métodos de Pago
+                Cobros Líquidos (Efec. / Bancos / Cashea)
               </p>
-              <div className="mt-1.5 space-y-1 max-h-16 overflow-y-auto">
-                {datos.totales.por_metodo_pago.length === 0 ? (
-                  <p className="text-xs text-neutral-400">Sin pagos registrados</p>
-                ) : (
-                  datos.totales.por_metodo_pago.slice(0, 3).map((m) => (
-                    <div key={m.metodo} className="flex items-center justify-between text-xs">
-                      <span className="truncate text-neutral-700 pr-2">{m.metodo}</span>
-                      <span className="font-bold text-[#191818] shrink-0">
-                        {formatearUsd(m.monto_usd)}
-                      </span>
-                    </div>
-                  ))
-                )}
+              <div className="mt-1.5 space-y-1 max-h-20 overflow-y-auto">
+                {(() => {
+                  const liquidos =
+                    datos.totales.cobros_liquidos ??
+                    datos.totales.por_metodo_pago.filter(
+                      (m) => !m.metodo.toLowerCase().includes("parte de pago")
+                    );
+                  const canjes =
+                    datos.totales.canjes_no_liquidos ??
+                    datos.totales.por_metodo_pago.filter((m) =>
+                      m.metodo.toLowerCase().includes("parte de pago")
+                    );
+                  return (
+                    <>
+                      {liquidos.length === 0 && canjes.length === 0 ? (
+                        <p className="text-xs text-neutral-400">Sin pagos registrados</p>
+                      ) : (
+                        <>
+                          {liquidos.slice(0, 3).map((m) => (
+                            <div key={m.metodo} className="flex items-center justify-between text-xs">
+                              <span className="truncate text-neutral-700 pr-2">{m.metodo}</span>
+                              <span className="font-bold text-[#191818] shrink-0">
+                                {formatearUsd(m.monto_usd)}
+                              </span>
+                            </div>
+                          ))}
+                          {canjes.length > 0 && (
+                            <div className="pt-1.5 mt-1.5 border-t border-amber-200">
+                              <p className="text-[10px] font-black uppercase text-amber-800">
+                                Canjes / No Líquidos (Entran a Inventario)
+                              </p>
+                              {canjes.map((c) => (
+                                <div key={c.metodo} className="flex items-center justify-between text-xs">
+                                  <span className="truncate text-amber-900 pr-2">{c.metodo}</span>
+                                  <span className="font-bold text-amber-900 shrink-0">
+                                    {formatearUsd(c.monto_usd)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>

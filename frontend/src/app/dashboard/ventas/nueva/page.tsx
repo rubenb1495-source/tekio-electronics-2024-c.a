@@ -69,7 +69,10 @@ interface FilaPago {
   monto_moneda_origen: string;
   referencia: string;
   parte_pago_serial: string;
+  parte_pago_marca: string;
   parte_pago_modelo: string;
+  parte_pago_trae_cargador: boolean;
+  parte_pago_observacion: string;
 }
 
 const ROLES_VENDEDORES = new Set([
@@ -196,7 +199,10 @@ export default function PaginaNuevaVentaPOS() {
       monto_moneda_origen: "",
       referencia: "",
       parte_pago_serial: "",
+      parte_pago_marca: "",
       parte_pago_modelo: "",
+      parte_pago_trae_cargador: false,
+      parte_pago_observacion: "",
     },
   ]);
 
@@ -326,7 +332,10 @@ export default function PaginaNuevaVentaPOS() {
             monto_moneda_origen: "",
             referencia: "",
             parte_pago_serial: "",
+            parte_pago_marca: "",
             parte_pago_modelo: "",
+            parte_pago_trae_cargador: false,
+            parte_pago_observacion: "",
           },
         ]);
       }
@@ -965,7 +974,10 @@ export default function PaginaNuevaVentaPOS() {
         monto_moneda_origen: Number(p.monto_moneda_origen),
         referencia: p.referencia.trim(),
         parte_pago_serial: p.parte_pago_serial.trim() || null,
+        parte_pago_marca: p.parte_pago_marca.trim() || null,
         parte_pago_modelo: p.parte_pago_modelo.trim() || null,
+        parte_pago_trae_cargador: Boolean(p.parte_pago_trae_cargador),
+        parte_pago_observacion: p.parte_pago_observacion.trim() || null,
       }));
 
     const datosEntregaPayload =
@@ -1159,7 +1171,10 @@ export default function PaginaNuevaVentaPOS() {
         monto_moneda_origen: "",
         referencia: "",
         parte_pago_serial: "",
+        parte_pago_marca: "",
         parte_pago_modelo: "",
+        parte_pago_trae_cargador: false,
+        parte_pago_observacion: "",
       },
     ]);
     setTimeout(() => {
@@ -2363,7 +2378,10 @@ export default function PaginaNuevaVentaPOS() {
                     monto_moneda_origen: "",
                     referencia: "",
                     parte_pago_serial: "",
+                    parte_pago_marca: "",
                     parte_pago_modelo: "",
+                    parte_pago_trae_cargador: false,
+                    parte_pago_observacion: "",
                   },
                 ])
               }
@@ -2514,37 +2532,89 @@ export default function PaginaNuevaVentaPOS() {
                   )}
 
                   {esPartePago && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        required
-                        placeholder="Serial recibido *"
-                        value={p.parte_pago_serial}
-                        onChange={(e) => {
-                          const copia = [...pagos];
-                          copia[idx] = {
-                            ...copia[idx],
-                            parte_pago_serial: e.target.value,
-                          };
-                          setPagos(copia);
-                        }}
-                        className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white font-mono"
-                      />
-                      <input
-                        type="text"
-                        required
-                        placeholder="Modelo recibido *"
-                        value={p.parte_pago_modelo}
-                        onChange={(e) => {
-                          const copia = [...pagos];
-                          copia[idx] = {
-                            ...copia[idx],
-                            parte_pago_modelo: e.target.value,
-                          };
-                          setPagos(copia);
-                        }}
-                        className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
-                      />
+                    <div className="space-y-2 rounded-lg bg-amber-50/70 border border-amber-300/80 p-2.5">
+                      <p className="text-[10px] font-black uppercase tracking-wide text-amber-900">
+                        Equipo recibido como parte de pago (entra a Inventario · POR_PREPARAR)
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Marca * (Ej. Lenovo, HP)"
+                          value={p.parte_pago_marca}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_marca: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Modelo *"
+                          value={p.parte_pago_modelo}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_modelo: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Serial *"
+                          value={p.parte_pago_serial}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_serial: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white font-mono"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-950 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={p.parte_pago_trae_cargador}
+                            onChange={(e) => {
+                              const copia = [...pagos];
+                              copia[idx] = {
+                                ...copia[idx],
+                                parte_pago_trae_cargador: e.target.checked,
+                              };
+                              setPagos(copia);
+                            }}
+                            className="accent-[#E85A28]"
+                          />
+                          ¿Trae cargador?
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nota breve opcional (ej. detalle estético, sin disco...)"
+                          value={p.parte_pago_observacion}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_observacion: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg border border-amber-200 text-xs bg-white"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

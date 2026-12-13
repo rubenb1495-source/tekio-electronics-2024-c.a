@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session, joinedload
 from app.base_datos import obtener_bd
 from app.core.permisos import Permiso, require_permiso
 from app.core.validacion import ModeloEntradaLimpio as BaseModel
-from app.modelos import CatalogoArticulo, Sucursal, TasaDiaria, TipoArticulo, Usuario
+from app.modelos import CatalogoArticulo, RolUsuario, Sucursal, TasaDiaria, TipoArticulo, Usuario
+from app.seguridad import requerir_roles
 from app.modelos_admin_finanzas import GastoOperativo, NominaPeriodo, ObligacionFiscal
 from app.modelos_contabilidad import (
     AsientoContable,
@@ -56,6 +57,7 @@ from app.utils.tesoreria import es_instrumento_no_liquido, validar_instrumento_l
 
 
 enrutador = APIRouter(prefix="/api/finanzas", tags=["Motor Contable, Préstamos y Estados Financieros"])
+enrutador_contabilidad = APIRouter(prefix="/api", tags=["Contabilidad · Reclasificación Parte de Pago"])
 
 
 # =====================================================================
@@ -1703,3 +1705,236 @@ def descargar_plantilla_apertura(
             "Content-Disposition": f'attachment; filename="tekio_apertura_{tipo}.xlsx"'
         },
     )
+
+
+# =====================================================================
+# 6. DIAGNÓSTICO Y RECLASIFICACIÓN CONTABLE DE PARTE DE PAGO (DIRECCIÓN)
+# =====================================================================
+
+def _analizar_ventas_parte_pago(bd: Session) -> dict[str, Any]:
+    """Inspecciona en solo lectura todas las ventas históricas con Equipo como parte de pago."""
+    from app.modelos_contabilidad import AsientoLinea, PlanCuenta
+    from app.modelos_finanzas import (
+        EstadoVenta,
+        InstrumentoFinanciero,
+        Pago,
+        TipoDocumentoPago,
+        Venta,
+    )
+
+    pagos_pp = (
+        bd.query(Pago)
+        .options(joinedload(Pago.instrumento), joinedload(Pago.venta))
+        .filter(Pago.anulado.is_(False), Pago.venta_id.isnot(None))
+        .all()
+    )
+
+    por_venta: dict[int, dict[str, Any]] = {}
+    for p in pagos_pp:
+        inst = p.instrumento
+        es_pp = (
+            (p.tipo_documento or "").upper() == TipoDocumentoPago.PARTE_DE_PAGO.value
+            or (inst is not None and "parte de pago" in (inst.nombre or "").lower())
+        )
+        if not es_pp or p.venta is None:
+            continue
+        if p.venta.estado == EstadoVenta.ANULADA.value:
+            continue
+        rec = por_venta.setdefault(
+            p.venta_id,
+            {
+                "venta_id": p.venta_id,
+                "numero_venta": p.venta.numero_venta,
+                "fecha": p.venta.fecha.isoformat() if p.venta.fecha else None,
+                "monto_parte_pago_usd": Decimal("0.00"),
+            },
+        )
+        rec["monto_parte_pago_usd"] += Decimal(p.usd_nominal or 0).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+    # Cargar asientos de VENTAS y RECLASIFICACION_PARTE_PAGO
+    cuenta_1101 = bd.query(PlanCuenta).filter(PlanCuenta.codigo == "1.1.01").first()
+    cuenta_1104 = bd.query(PlanCuenta).filter(PlanCuenta.codigo == "1.1.04").first()
+    id_1101 = cuenta_1101.id if cuenta_1101 else -1
+    id_1104 = cuenta_1104.id if cuenta_1104 else -1
+
+    asientos_reclasif = (
+        bd.query(AsientoContable)
+        .options(joinedload(AsientoContable.lineas))
+        .filter(AsientoContable.modulo_origen == "RECLASIFICACION_PARTE_PAGO")
+        .all()
+    )
+    texto_reclasif = " ".join(
+        f"{a.referencia} {a.descripcion} " + " ".join(l.descripcion or "" for l in a.lineas)
+        for a in asientos_reclasif
+    )
+
+    detalle: list[dict[str, Any]] = []
+    monto_total = Decimal("0.00")
+    monto_pendiente = Decimal("0.00")
+    pendientes = 0
+
+    for vid, info in sorted(por_venta.items()):
+        monto_v = info["monto_parte_pago_usd"]
+        num_v = info["numero_venta"]
+        monto_total += monto_v
+
+        asiento_vta = (
+            bd.query(AsientoContable)
+            .options(joinedload(AsientoContable.lineas))
+            .filter(
+                AsientoContable.modulo_origen == "VENTAS",
+                AsientoContable.entidad_id == vid,
+            )
+            .first()
+        )
+        debe_1104 = Decimal("0.00")
+        debe_1101 = Decimal("0.00")
+        if asiento_vta is not None:
+            for l in asiento_vta.lineas:
+                if l.cuenta_id == id_1104:
+                    debe_1104 += Decimal(l.debe_usd or 0)
+                if l.cuenta_id == id_1101:
+                    debe_1101 += Decimal(l.debe_usd or 0)
+
+        ya_reclasificada = f"[{num_v}]" in texto_reclasif
+        cargo_en_1101_por_error = (
+            asiento_vta is not None
+            and debe_1104 < monto_v
+            and debe_1101 > Decimal("0.00")
+        )
+        requiere_reclasif = cargo_en_1101_por_error and not ya_reclasificada
+        monto_ajustar = (
+            min(monto_v - debe_1104, debe_1101).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if requiere_reclasif
+            else Decimal("0.00")
+        )
+        if requiere_reclasif and monto_ajustar > Decimal("0.00"):
+            pendientes += 1
+            monto_pendiente += monto_ajustar
+        else:
+            requiere_reclasif = False
+
+        detalle.append(
+            {
+                "venta_id": vid,
+                "numero_venta": num_v,
+                "fecha": info["fecha"],
+                "monto_parte_pago_usd": redondear_usd(monto_v),
+                "debe_1104_asiento_original_usd": redondear_usd(debe_1104),
+                "debe_1101_asiento_original_usd": redondear_usd(debe_1101),
+                "cargo_en_1101_por_error": cargo_en_1101_por_error,
+                "ya_reclasificada": ya_reclasificada,
+                "requiere_reclasificacion": requiere_reclasif,
+                "monto_a_reclasificar_usd": redondear_usd(monto_ajustar),
+            }
+        )
+
+    return {
+        "total_ventas_parte_pago": len(detalle),
+        "monto_total_parte_pago_usd": redondear_usd(monto_total),
+        "pendientes_reclasificar": pendientes,
+        "monto_pendiente_reclasificar_usd": redondear_usd(monto_pendiente),
+        "ya_correctas_o_reclasificadas": len(detalle) - pendientes,
+        "detalle": detalle,
+    }
+
+
+@enrutador_contabilidad.get("/contabilidad/diagnostico-parte-pago")
+@enrutador.get("/contabilidad/diagnostico-parte-pago")
+def diagnostico_parte_pago_contabilidad(
+    _usuario: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Lista en solo lectura ventas históricas con PARTE_DE_PAGO y detecta si cargaron a 1.1.01 en vez de 1.1.04."""
+    return _analizar_ventas_parte_pago(bd)
+
+
+@enrutador_contabilidad.post("/contabilidad/reclasificar-parte-pago")
+@enrutador.post("/contabilidad/reclasificar-parte-pago")
+def reclasificar_parte_pago_contabilidad(
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Genera un asiento de reclasificación idempotente (Débito 1.1.04 / Crédito 1.1.01) sin alterar ventas históricas."""
+    from app.rutas.tasas import obtener_fecha_hoy
+    from app.servicios.auditoria_service import registrar_auditoria
+    from app.servicios.contabilidad_service import registrar_asiento
+
+    diag = _analizar_ventas_parte_pago(bd)
+    pendientes = [d for d in diag["detalle"] if d["requiere_reclasificacion"]]
+    if not pendientes:
+        return {
+            "ok": True,
+            "reclasificadas": 0,
+            "monto_reclasificado_usd": 0.0,
+            "asiento_id": None,
+            "ventas_afectadas": [],
+            "mensaje": "No existen ventas históricas con Equipo como parte de pago pendientes por reclasificar.",
+        }
+
+    fecha_hoy = obtener_fecha_hoy()
+    total_recl = Decimal("0.00")
+    lineas: list[dict[str, Any]] = []
+    ventas_refs: list[str] = []
+
+    for item in pendientes:
+        monto_i = Decimal(str(item["monto_a_reclasificar_usd"])).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        num_v = item["numero_venta"]
+        total_recl += monto_i
+        ventas_refs.append(num_v)
+        lineas.append(
+            {
+                "codigo_cuenta": "1.1.04",
+                "debe_usd": monto_i,
+                "descripcion": f"Reclasificación equipo parte de pago [{num_v}]",
+            }
+        )
+
+    lineas.append(
+        {
+            "codigo_cuenta": "1.1.01",
+            "haber_usd": total_recl,
+            "descripcion": f"Reclasificación desde Caja y Bancos a Inventario ({', '.join(f'[{v}]' for v in ventas_refs)})",
+        }
+    )
+
+    asiento = registrar_asiento(
+        bd,
+        fecha=fecha_hoy,
+        referencia=f"RECL-PP-{fecha_hoy.isoformat()}",
+        modulo_origen="RECLASIFICACION_PARTE_PAGO",
+        entidad_id=None,
+        descripcion=f"Reclasificación contable histórica PARTE_DE_PAGO: {', '.join(f'[{v}]' for v in ventas_refs)}",
+        lineas=lineas,
+        creado_por_id=usuario_actual.id,
+    )
+
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="CONTABILIDAD",
+        accion="RECLASIFICACION_PARTE_PAGO",
+        entidad_id=str(asiento.id),
+        detalle_anterior={"pendientes": len(pendientes), "ventas": ventas_refs},
+        detalle_nuevo={
+            "asiento_id": asiento.id,
+            "monto_reclasificado_usd": redondear_usd(total_recl),
+            "ventas_afectadas": ventas_refs,
+        },
+    )
+    bd.commit()
+    return {
+        "ok": True,
+        "reclasificadas": len(pendientes),
+        "monto_reclasificado_usd": redondear_usd(total_recl),
+        "asiento_id": asiento.id,
+        "ventas_afectadas": ventas_refs,
+        "mensaje": (
+            f"Reclasificación completada: {len(pendientes)} venta(s) por "
+            f"${redondear_usd(total_recl):,.2f} movidas de 1.1.01 a 1.1.04 (Asiento #{asiento.id})."
+        ),
+    }

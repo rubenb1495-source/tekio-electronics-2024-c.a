@@ -622,9 +622,18 @@ def _construir_cierre_diario_data(
             "moneda": m["moneda"],
             "cantidad": m["cantidad"],
             "monto_usd": _r2(m["monto_usd"]),
+            "es_canje_inventario": "parte de pago" in (m["metodo"] or "").lower(),
         }
         for m in sorted(metodos_map.values(), key=lambda x: x["monto_usd"], reverse=True)
     ]
+    cobros_liquidos = [m for m in por_metodo_pago if not m["es_canje_inventario"]]
+    canjes_no_liquidos = [m for m in por_metodo_pago if m["es_canje_inventario"]]
+    total_cobros_liquidos_usd = _r2(
+        sum((Decimal(str(m["monto_usd"])) for m in cobros_liquidos), Decimal("0"))
+    )
+    total_canjes_inventario_usd = _r2(
+        sum((Decimal(str(m["monto_usd"])) for m in canjes_no_liquidos), Decimal("0"))
+    )
 
     suc_label = suc_obj.nombre if suc_obj else "Todas las sedes"
     lineas_wa = [
@@ -636,10 +645,15 @@ def _construir_cierre_diario_data(
         f"- Total Facturado: ${_r2(monto_total):,.2f}",
         f"- Origen: Leads ({por_origen_resumen['LEAD']}) | Pasillo ({por_origen_resumen['PASILLO']}) | Otros ({por_origen_resumen['OTROS']})",
     ]
-    if por_metodo_pago:
+    if cobros_liquidos:
         lineas_wa.append("")
-        lineas_wa.append("*MÉTODOS DE PAGO*")
-        for mp in por_metodo_pago:
+        lineas_wa.append(f"*COBROS LÍQUIDOS (EFECTIVO / BANCOS / CASHEA) · ${total_cobros_liquidos_usd:,.2f}*")
+        for mp in cobros_liquidos:
+            lineas_wa.append(f"- {mp['metodo']}: ${mp['monto_usd']:,.2f} ({mp['cantidad']})")
+    if canjes_no_liquidos:
+        lineas_wa.append("")
+        lineas_wa.append(f"*CANJES / NO LÍQUIDOS (ENTRAN A INVENTARIO) · ${total_canjes_inventario_usd:,.2f}*")
+        for mp in canjes_no_liquidos:
             lineas_wa.append(f"- {mp['metodo']}: ${mp['monto_usd']:,.2f} ({mp['cantidad']})")
     if resumen_asesores:
         lineas_wa.append("")
@@ -670,6 +684,10 @@ def _construir_cierre_diario_data(
             "por_origen": por_origen_resumen,
             "por_origen_exacto": por_origen_exacto,
             "por_metodo_pago": por_metodo_pago,
+            "cobros_liquidos": cobros_liquidos,
+            "canjes_no_liquidos": canjes_no_liquidos,
+            "total_cobros_liquidos_usd": total_cobros_liquidos_usd,
+            "total_canjes_inventario_usd": total_canjes_inventario_usd,
         },
         "resumen_asesores": resumen_asesores,
         "detalle": detalle_lineas,
@@ -704,7 +722,15 @@ def exportar_cierre_diario_excel(
 
     ws1.append(["TEKIO ELECTRONICS — CIERRE DIARIO COMERCIAL"])
     ws1["A1"].font = Font(bold=True, size=13, color="191818")
-    ws1.append([f"Fecha: {data['fecha']}", f"Sede: {data['sucursal_filtro']}", f"Ventas: {data['totales']['cantidad_ventas']}", f"Unidades: {data['totales']['unidades_vendidas']}", f"Total USD: ${data['totales']['monto_total_usd']:,.2f}"])
+    ws1.append([
+        f"Fecha: {data['fecha']}",
+        f"Sede: {data['sucursal_filtro']}",
+        f"Ventas: {data['totales']['cantidad_ventas']}",
+        f"Unidades: {data['totales']['unidades_vendidas']}",
+        f"Total USD: ${data['totales']['monto_total_usd']:,.2f}",
+        f"Cobros Líquidos: ${data['totales'].get('total_cobros_liquidos_usd', 0):,.2f}",
+        f"Canjes a Inventario: ${data['totales'].get('total_canjes_inventario_usd', 0):,.2f}",
+    ])
     ws1.append([])
 
     headers1 = ["Asesor", "Sucursal", "Ventas", "Unidades", "Total USD", "Leads", "Pasillo", "Otros", "Meta Día USD", "Avance %"]
@@ -806,7 +832,11 @@ def exportar_cierre_diario_pdf(
     pdf.drawString(
         margen + 12,
         y - 0.40 * inch,
-        f"Origen: Leads ({tot['por_origen']['LEAD']}) · Pasillo ({tot['por_origen']['PASILLO']}) · Otros ({tot['por_origen']['OTROS']})",
+        (
+            f"Cobros Líquidos (Efec./Bancos/Cashea): ${tot.get('total_cobros_liquidos_usd', 0):,.2f}   |   "
+            f"Canjes / No Líquidos (Inventario): ${tot.get('total_canjes_inventario_usd', 0):,.2f}   |   "
+            f"Leads ({tot['por_origen']['LEAD']}) · Pasillo ({tot['por_origen']['PASILLO']})"
+        ),
     )
     y -= 0.78 * inch
 

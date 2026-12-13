@@ -24,7 +24,10 @@ class PagoVentaEntrada(BaseModel):
     referencia: str = Field(default="", max_length=120)
     # Obligatorios solo cuando el instrumento es "Equipo como parte de pago"
     parte_pago_serial: str | None = None
+    parte_pago_marca: str | None = None
     parte_pago_modelo: str | None = None
+    parte_pago_trae_cargador: bool = False
+    parte_pago_observacion: str | None = Field(default=None, max_length=500)
 
 
 class VentaSimularEntrada(BaseModel):
