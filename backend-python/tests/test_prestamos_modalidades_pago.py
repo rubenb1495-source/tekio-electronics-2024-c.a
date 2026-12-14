@@ -222,5 +222,5 @@ def test_prestamo_solo_interes_en_ultima_cuota_extiende_plazo(cliente: TestClien
     assert "wordprocessingml.document" in r_word_ok.headers["content-type"]
     with zipfile.ZipFile(io.BytesIO(r_word_ok.content), "r") as zf:
         doc_xml = zf.read("word/document.xml").decode("utf-8")
-    assert 'w:w="12240" w:h="7920"' in doc_xml
+    assert 'w:w="12240" w:h="15840"' in doc_xml
     assert "FOTO DEL EFECTIVO" in doc_xml

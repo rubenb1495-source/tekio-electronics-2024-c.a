@@ -12,15 +12,14 @@ def _fmt_usd(val: Decimal | float | int) -> str:
 
 
 def generar_recibo_prestamo_pdf(datos: dict[str, Any]) -> bytes:
-    """Genera un Recibo de Pago / Abono en formato Media Carta (8.5 x 5.5 in) en PDF."""
+    """Genera un Recibo de Pago / Abono en hoja Carta (8.5 x 11 in) con diseño compacto de media carta."""
     from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
     from reportlab.lib.units import inch
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
     from app.utils.pdf_branding import dibujar_marca_de_agua
 
-    # Media Carta horizontal: 8.5 in x 5.5 in
-    media_carta = (8.5 * inch, 5.5 * inch)
     negro = colors.HexColor("#191818")
     naranja = colors.HexColor("#E85A28")
     gris_claro = colors.HexColor("#F7F7F7")
@@ -30,11 +29,11 @@ def generar_recibo_prestamo_pdf(datos: dict[str, Any]) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,
-        pagesize=media_carta,
+        pagesize=letter,
         leftMargin=0.45 * inch,
         rightMargin=0.45 * inch,
-        topMargin=0.38 * inch,
-        bottomMargin=0.35 * inch,
+        topMargin=0.40 * inch,
+        bottomMargin=0.40 * inch,
         title=f"Recibo de Pago {datos['nro_recibo']}",
         author="Tekio Electronics 2024, C.A.",
     )
@@ -401,11 +400,12 @@ def generar_recibo_prestamo_docx(datos: dict[str, Any]) -> bytes:
 
     spacer = _w_p("", size_half_pt=6, space_before=0, space_after=25)
 
-    # Media Carta horizontal: 8.5 in (12240 twips) x 5.5 in (7920 twips)
+    # Hoja Carta estándar vertical: 8.5 in (12240 twips) x 11 in (15840 twips)
+    # El diseño del recibo se mantiene compacto en la mitad superior (media carta).
     sect_pr = (
         '<w:sectPr>'
-        '<w:pgSz w:w="12240" w:h="7920" w:orient="landscape"/>'
-        '<w:pgMar w:top="480" w:right="648" w:bottom="420" w:left="648" w:header="240" w:footer="240" w:gutter="0"/>'
+        '<w:pgSz w:w="12240" w:h="15840"/>'
+        '<w:pgMar w:top="540" w:right="648" w:bottom="540" w:left="648" w:header="360" w:footer="360" w:gutter="0"/>'
         '</w:sectPr>'
     )
 
