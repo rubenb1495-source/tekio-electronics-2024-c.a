@@ -687,6 +687,51 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 if ya_corr_c is None:
                     res_corr_c = _corr_aud_c(bd)
                     print(f"[CORRECCION-AUD-CENTRAL-1412] OK {res_corr_c}")
+
+                ya_rev_cashea = (
+                    bd.query(_AudSep.id)
+                    .filter(_AudSep.accion == "REVERSO_ULTIMO_LOTE_CASHEA_1412")
+                    .first()
+                )
+                if ya_rev_cashea is None:
+                    from app.modelos import RolUsuario as _RolRev, Usuario as _UsrRev
+                    from app.modelos_finanzas import CasheaLoteLiquidacion as _LoteCashea
+                    from app.rutas.cashea_conciliacion import (
+                        reversar_lote_cashea_servicio as _rev_lote_cashea,
+                    )
+                    from app.servicios.auditoria_service import registrar_auditoria as _reg_aud_rev
+
+                    ultimo_lote = (
+                        bd.query(_LoteCashea)
+                        .order_by(_LoteCashea.id.desc())
+                        .first()
+                    )
+                    usr_dir_rev = (
+                        bd.query(_UsrRev)
+                        .filter(_UsrRev.rol == _RolRev.DIRECCION.value, _UsrRev.activo.is_(True))
+                        .order_by(_UsrRev.id.asc())
+                        .first()
+                    )
+                    if ultimo_lote is not None:
+                        res_rev_cashea = _rev_lote_cashea(
+                            bd,
+                            ultimo_lote,
+                            usr_dir_rev,
+                            motivo="Reverso solicitado el 14/12 para recargar en BNC 7756",
+                        )
+                    else:
+                        res_rev_cashea = {"ok": False, "motivo": "No existe ningún lote Cashea para reversar."}
+                    _reg_aud_rev(
+                        bd,
+                        usuario=usr_dir_rev,
+                        modulo="FINANZAS_CASHEA",
+                        accion="REVERSO_ULTIMO_LOTE_CASHEA_1412",
+                        entidad_id=str(res_rev_cashea.get("lote_id_reversado") or "NONE"),
+                        detalle_anterior={},
+                        detalle_nuevo=res_rev_cashea,
+                    )
+                    bd.commit()
+                    print(f"[REVERSO-LOTE-CASHEA-1412] OK {res_rev_cashea}")
             except Exception as _exc_sep:
                 bd.rollback()
                 print(f"[SEPARAR-CARGADORES-1412] ERROR {_exc_sep}")
@@ -3396,12 +3441,24 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
                     if aud_corr_c and aud_corr_c.detalle_nuevo_json
                     else None
                 )
+                aud_rev_cashea = (
+                    bd_sep.query(_AudDiag)
+                    .filter(_AudDiag.accion == "REVERSO_ULTIMO_LOTE_CASHEA_1412")
+                    .order_by(_AudDiag.id.desc())
+                    .first()
+                )
+                rev_cashea_info = (
+                    _json_diag.loads(aud_rev_cashea.detalle_nuevo_json)
+                    if aud_rev_cashea and aud_rev_cashea.detalle_nuevo_json
+                    else None
+                )
             finally:
                 bd_sep.close()
         except Exception:
             sep_info = None
             trs_central_info = None
             corr_central_info = None
+            rev_cashea_info = None
 
         resp["diagnostico"] = {
             "motor_bd": motor.dialect.name,
@@ -3414,6 +3471,7 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
             "separacion_cargadores_1412": sep_info,
             "traslado_cargadores_central_1412": trs_central_info,
             "correccion_auditoria_central_1412": corr_central_info,
+            "reverso_ultimo_lote_cashea_1412": rev_cashea_info,
             "rp_id_efectivo": configuracion.rp_id_efectivo,
             "passkey_configurado": bool(
                 configuracion.creator_email_efectivo and configuracion.rp_id_efectivo

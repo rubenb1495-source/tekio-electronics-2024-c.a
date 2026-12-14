@@ -23,7 +23,8 @@ from app.esquemas_finanzas import (
     CasheaImportarConfirmarEntrada,
     CasheaOrdenActualizarEntrada,
 )
-from app.modelos import TasaDiaria, Usuario
+from app.modelos import RolUsuario, TasaDiaria, Usuario
+from app.seguridad import requerir_roles
 from app.modelos_finanzas import (
     CasheaLoteLiquidacion,
     CuentaPorCobrar,
@@ -1056,3 +1057,152 @@ def confirmar_reporte_cashea(
         "monto_moneda_destino": _r2(monto_origen),
         "moneda_destino": destino.moneda,
     }
+
+
+def reversar_lote_cashea_servicio(
+    bd: Session,
+    lote: CasheaLoteLiquidacion,
+    usuario: Usuario | None,
+    *,
+    motivo: str = "Reverso solicitado por Dirección para corregir banco destino",
+) -> dict[str, Any]:
+    """
+    Reversa de forma limpia y contablemente cuadrada un lote de liquidación Cashea:
+    1) Devuelve las ventas y CxC Cashea del lote a estado PENDIENTE.
+    2) Anula el Pago de ingreso registrado en el banco equivocado (Pago.anulado = True).
+    3) Genera un contra-asiento exacto (Debe <-> Haber) para mantener el Balance General en $0.00.
+    4) Elimina el registro del lote para permitir recargarlo correctamente.
+    """
+    from app.modelos_contabilidad import AsientoContable
+
+    lote_id = lote.id
+    inst_destino = (
+        bd.query(InstrumentoFinanciero)
+        .filter(InstrumentoFinanciero.id == lote.instrumento_destino_id)
+        .first()
+        if lote.instrumento_destino_id
+        else None
+    )
+
+    ventas = (
+        bd.query(Venta)
+        .options(joinedload(Venta.cuentas_por_cobrar))
+        .filter(Venta.cashea_lote_liquidacion_id == lote_id)
+        .all()
+    )
+    notas_reabiertas: list[str] = []
+    for v in ventas:
+        v.cashea_estado_conciliacion = "PENDIENTE"
+        v.cashea_fecha_conciliacion = None
+        v.cashea_monto_pagado_real_usd = None
+        v.cashea_descuento_real_usd = None
+        v.cashea_diferencia_usd = None
+        v.cashea_lote_liquidacion_id = None
+        for cxc in v.cuentas_por_cobrar or []:
+            if cxc.tipo == TipoCuentaPorCobrar.CASHEA.value:
+                cxc.saldo_pendiente_usd = Decimal(str(cxc.monto_original_usd or 0))
+                cxc.estado = EstadoCuentaPorCobrar.PENDIENTE.value
+        notas_reabiertas.append(v.numero_venta)
+
+    # Anular el pago de ingreso vinculado al lote
+    pagos_lote = (
+        bd.query(Pago)
+        .filter(
+            Pago.tipo_documento == TipoDocumentoPago.CASHEA.value,
+            Pago.tipo_movimiento == TipoMovimientoPago.INGRESO.value,
+            Pago.anulado.is_(False),
+            Pago.nota.like(f"Liquidación Lote Cashea #{lote_id}%"),
+        )
+        .all()
+    )
+    pagos_anulados_ids: list[int] = []
+    for pg in pagos_lote:
+        pg.anulado = True
+        pg.nota = f"{pg.nota} [REVERSADO: {motivo}]"
+        pagos_anulados_ids.append(pg.id)
+
+    # Contra-asiento contable exacto (Debe <-> Haber)
+    asiento_orig = (
+        bd.query(AsientoContable)
+        .options(joinedload(AsientoContable.lineas))
+        .filter(
+            AsientoContable.modulo_origen == "CASHEA_LIQUIDACION",
+            AsientoContable.entidad_id == str(lote_id),
+        )
+        .order_by(AsientoContable.id.desc())
+        .first()
+    )
+    asiento_reverso_id: int | None = None
+    if asiento_orig is not None and asiento_orig.lineas:
+        lineas_rev: list[dict[str, Any]] = []
+        for ln in asiento_orig.lineas:
+            debe = Decimal(str(ln.debe_usd or 0))
+            haber = Decimal(str(ln.haber_usd or 0))
+            cuenta_cod = ln.cuenta.codigo if getattr(ln, "cuenta", None) else None
+            if not cuenta_cod:
+                from app.modelos_contabilidad import PlanCuenta
+                cta = bd.query(PlanCuenta).filter(PlanCuenta.id == ln.cuenta_id).first()
+                cuenta_cod = cta.codigo if cta else None
+            if not cuenta_cod:
+                continue
+            item_ln: dict[str, Any] = {
+                "codigo_cuenta": cuenta_cod,
+                "descripcion": f"Reverso Lote Cashea #{lote_id}: {ln.descripcion}",
+            }
+            if debe > Decimal("0.00"):
+                item_ln["haber_usd"] = debe
+            if haber > Decimal("0.00"):
+                item_ln["debe_usd"] = haber
+            lineas_rev.append(item_ln)
+        if lineas_rev:
+            asiento_rev = registrar_asiento(
+                bd,
+                fecha=lote.fecha_deposito,
+                referencia=f"REV-CASHEA-LOTE-{lote_id}",
+                modulo_origen="CASHEA_REVERSO",
+                entidad_id=str(lote_id),
+                descripcion=f"Reverso liquidación Cashea Lote #{lote_id} ({motivo})",
+                creado_por_id=usuario.id if usuario else None,
+                lineas=lineas_rev,
+            )
+            asiento_reverso_id = asiento_rev.id
+
+    resumen = {
+        "ok": True,
+        "lote_id_reversado": lote_id,
+        "archivo": lote.nombre_archivo,
+        "fecha_deposito": lote.fecha_deposito.isoformat() if lote.fecha_deposito else None,
+        "banco_anterior": inst_destino.nombre if inst_destino else None,
+        "total_pagado_real_usd": _r2(lote.total_pagado_real_usd),
+        "notas_reabiertas": notas_reabiertas,
+        "pagos_anulados_ids": pagos_anulados_ids,
+        "asiento_reverso_id": asiento_reverso_id,
+    }
+
+    bd.delete(lote)
+    registrar_auditoria(
+        bd,
+        usuario=usuario,
+        modulo="FINANZAS_CASHEA",
+        accion="REVERSAR_LOTE_CASHEA",
+        entidad_id=f"LOTE-{lote_id}",
+        detalle_anterior={"lote_id": lote_id, "notas": notas_reabiertas},
+        detalle_nuevo=resumen,
+    )
+    bd.commit()
+    return resumen
+
+
+@enrutador.post("/cashea/lotes/{lote_id}/reversar")
+def reversar_lote_cashea_endpoint(
+    lote_id: int,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    lote = bd.query(CasheaLoteLiquidacion).filter(CasheaLoteLiquidacion.id == lote_id).first()
+    if lote is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Lote Cashea #{lote_id} no encontrado.",
+        )
+    return reversar_lote_cashea_servicio(bd, lote, usuario_actual)

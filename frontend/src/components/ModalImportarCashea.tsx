@@ -45,8 +45,21 @@ export default function ModalImportarCashea({
   const [confirmando, setConfirmando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const destinoEfectivo =
-    destinoId || (instrumentos[0] ? String(instrumentos[0].id) : "");
+  const instrumentoCasheaDefault = useMemo(() => {
+    const por7756 = instrumentos.find((i) =>
+      i.nombre.toLowerCase().includes("7756")
+    );
+    if (por7756) return String(por7756.id);
+    const porBncCashea = instrumentos.find(
+      (i) =>
+        i.nombre.toLowerCase().includes("bnc") &&
+        i.nombre.toLowerCase().includes("cashea")
+    );
+    if (porBncCashea) return String(porBncCashea.id);
+    return instrumentos[0] ? String(instrumentos[0].id) : "";
+  }, [instrumentos]);
+
+  const destinoEfectivo = destinoId || instrumentoCasheaDefault;
 
   const filasListasSeleccionadas = useMemo(() => {
     if (!preview) return [];
