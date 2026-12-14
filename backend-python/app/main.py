@@ -732,6 +732,128 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                     )
                     bd.commit()
                     print(f"[REVERSO-LOTE-CASHEA-1412] OK {res_rev_cashea}")
+
+                ya_aj_cent = (
+                    bd.query(_AudSep.id)
+                    .filter(_AudSep.accion == "AJUSTE_CENTAVO_CASHEA_1412")
+                    .first()
+                )
+                if ya_aj_cent is None:
+                    from decimal import Decimal as _DC, ROUND_HALF_UP as _RHU
+                    from app.modelos import RolUsuario as _RolAj, Usuario as _UsrAj
+                    from app.modelos_finanzas import (
+                        CasheaLoteLiquidacion as _LoteAj,
+                        MonedaInstrumento as _MonAj,
+                        Pago as _PagoAj,
+                        TipoDocumentoPago as _TdpAj,
+                        TipoMovimientoPago as _TmpAj,
+                        Venta as _VentaAj,
+                    )
+                    from app.servicios.auditoria_service import registrar_auditoria as _reg_aud_aj
+                    from app.servicios.contabilidad_service import registrar_asiento as _reg_as_aj
+
+                    lote_aj = (
+                        bd.query(_LoteAj)
+                        .filter(_LoteAj.total_pagado_real_usd == _DC("169.42"))
+                        .order_by(_LoteAj.id.desc())
+                        .first()
+                    )
+                    usr_dir_aj = (
+                        bd.query(_UsrAj)
+                        .filter(_UsrAj.rol == _RolAj.DIRECCION.value, _UsrAj.activo.is_(True))
+                        .order_by(_UsrAj.id.asc())
+                        .first()
+                    )
+                    if lote_aj is not None:
+                        lote_aj.total_pagado_real_usd = _DC("169.41")
+                        lote_aj.total_descuento_real_usd = _DC("25.59")
+                        lote_aj.total_diferencia_usd = _DC("-0.01")
+
+                        v_n13 = (
+                            bd.query(_VentaAj)
+                            .filter(
+                                _VentaAj.cashea_lote_liquidacion_id == lote_aj.id,
+                                _VentaAj.numero_venta == "N-0013",
+                            )
+                            .first()
+                        )
+                        if v_n13 is not None:
+                            v_n13.cashea_monto_pagado_real_usd = _DC("65.98")
+                            v_n13.cashea_descuento_real_usd = _DC("12.02")
+                            v_n13.cashea_diferencia_usd = _DC("-0.01")
+
+                        pg_aj = (
+                            bd.query(_PagoAj)
+                            .filter(
+                                _PagoAj.tipo_documento == _TdpAj.CASHEA.value,
+                                _PagoAj.tipo_movimiento == _TmpAj.INGRESO.value,
+                                _PagoAj.anulado.is_(False),
+                                _PagoAj.nota.like(f"Liquidación Lote Cashea #{lote_aj.id}%"),
+                            )
+                            .order_by(_PagoAj.id.desc())
+                            .first()
+                        )
+                        nuevo_monto_orig = None
+                        if pg_aj is not None:
+                            pg_aj.usd_nominal = _DC("169.41")
+                            pg_aj.cubre_promo_usd = _DC("169.41")
+                            if pg_aj.moneda == _MonAj.BS.value and pg_aj.tasa_bcv_dia and pg_aj.tasa_bcv_dia > 0:
+                                pg_aj.monto_moneda_origen = (_DC("169.41") * _DC(str(pg_aj.tasa_bcv_dia))).quantize(_DC("0.01"), rounding=_RHU)
+                                if pg_aj.tasa_usdt_dia and pg_aj.tasa_usdt_dia > 0:
+                                    pg_aj.usd_real = (pg_aj.monto_moneda_origen / _DC(str(pg_aj.tasa_usdt_dia))).quantize(_DC("0.01"), rounding=_RHU)
+                                else:
+                                    pg_aj.usd_real = _DC("169.41")
+                            else:
+                                pg_aj.monto_moneda_origen = _DC("169.41")
+                                pg_aj.usd_real = _DC("169.41")
+                            nuevo_monto_orig = float(pg_aj.monto_moneda_origen)
+                            pg_aj.nota = (pg_aj.nota or "").replace("169.42", "169.41").replace("25.58", "25.59")
+
+                        as_aj = _reg_as_aj(
+                            bd,
+                            fecha=lote_aj.fecha_deposito,
+                            referencia=f"AJ-CENT-CASHEA-{lote_aj.id}",
+                            modulo_origen="CASHEA_AJUSTE_CENTAVO",
+                            entidad_id=str(lote_aj.id),
+                            descripcion=f"Ajuste redondeo $0.01 en Lote Cashea #{lote_aj.id} ($169.42 -> $169.41)",
+                            creado_por_id=usr_dir_aj.id if usr_dir_aj else None,
+                            lineas=[
+                                {
+                                    "codigo_cuenta": "6.3.03",
+                                    "debe_usd": _DC("0.01"),
+                                    "descripcion": f"Ajuste $0.01 comisiones Cashea Lote #{lote_aj.id}",
+                                },
+                                {
+                                    "codigo_cuenta": "1.1.01",
+                                    "haber_usd": _DC("0.01"),
+                                    "descripcion": f"Ajuste $0.01 ingreso neto real Cashea Lote #{lote_aj.id}",
+                                },
+                            ],
+                        )
+                        res_aj_cent = {
+                            "ok": True,
+                            "lote_id": lote_aj.id,
+                            "nuevo_pagado_real_usd": 169.41,
+                            "nuevo_descuento_real_usd": 25.59,
+                            "pago_id": pg_aj.id if pg_aj else None,
+                            "nuevo_monto_moneda_origen": nuevo_monto_orig,
+                            "moneda": pg_aj.moneda if pg_aj else None,
+                            "asiento_ajuste_id": as_aj.id,
+                        }
+                    else:
+                        res_aj_cent = {"ok": False, "motivo": "No se encontró lote Cashea con total 169.42."}
+
+                    _reg_aud_aj(
+                        bd,
+                        usuario=usr_dir_aj,
+                        modulo="FINANZAS_CASHEA",
+                        accion="AJUSTE_CENTAVO_CASHEA_1412",
+                        entidad_id=str(res_aj_cent.get("lote_id") or "NONE"),
+                        detalle_anterior={"total_pagado_real_usd": 169.42},
+                        detalle_nuevo=res_aj_cent,
+                    )
+                    bd.commit()
+                    print(f"[AJUSTE-CENTAVO-CASHEA-1412] OK {res_aj_cent}")
             except Exception as _exc_sep:
                 bd.rollback()
                 print(f"[SEPARAR-CARGADORES-1412] ERROR {_exc_sep}")
@@ -3452,6 +3574,17 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
                     if aud_rev_cashea and aud_rev_cashea.detalle_nuevo_json
                     else None
                 )
+                aud_aj_cent = (
+                    bd_sep.query(_AudDiag)
+                    .filter(_AudDiag.accion == "AJUSTE_CENTAVO_CASHEA_1412")
+                    .order_by(_AudDiag.id.desc())
+                    .first()
+                )
+                aj_cent_info = (
+                    _json_diag.loads(aud_aj_cent.detalle_nuevo_json)
+                    if aud_aj_cent and aud_aj_cent.detalle_nuevo_json
+                    else None
+                )
             finally:
                 bd_sep.close()
         except Exception:
@@ -3459,6 +3592,7 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
             trs_central_info = None
             corr_central_info = None
             rev_cashea_info = None
+            aj_cent_info = None
 
         resp["diagnostico"] = {
             "motor_bd": motor.dialect.name,
@@ -3472,6 +3606,7 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
             "traslado_cargadores_central_1412": trs_central_info,
             "correccion_auditoria_central_1412": corr_central_info,
             "reverso_ultimo_lote_cashea_1412": rev_cashea_info,
+            "ajuste_centavo_cashea_1412": aj_cent_info,
             "rp_id_efectivo": configuracion.rp_id_efectivo,
             "passkey_configurado": bool(
                 configuracion.creator_email_efectivo and configuracion.rp_id_efectivo
