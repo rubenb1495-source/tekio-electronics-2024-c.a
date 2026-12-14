@@ -335,7 +335,8 @@ def _construir_filas_cxc_consolidadas(
             if v and getattr(v, "islr_cashea_usd", Decimal("0")) > 0
             else (com_tot * Decimal("0.02")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         )
-        tot_ded = (com_tot + com_fin + iva_c + islr_c).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        # ISLR 2% es retenido por el aliado (Tekio) para enterarlo al SENIAT -> resta del cobro de Cashea
+        tot_ded = (com_tot + com_fin + iva_c - islr_c).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         neto_esp = max(
             Decimal("0.00"),
             (saldo_pendiente_agg - tot_ded).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),

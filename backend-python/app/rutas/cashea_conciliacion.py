@@ -141,7 +141,8 @@ def _serializar_venta_cashea(v: Venta) -> dict[str, Any]:
         if getattr(v, "islr_cashea_usd", Decimal("0")) > 0
         else _d2(com_tot * Decimal("0.02"))
     )
-    tot_ded = _d2(com_tot + com_fin + iva_c + islr_c)
+    # ISLR 2% es retenido por el aliado (Tekio) para enterarlo al SENIAT -> resta del cobro de Cashea
+    tot_ded = _d2(com_tot + com_fin + iva_c - islr_c)
     neto_esp = max(Decimal("0.00"), _d2(financiado - tot_ded))
 
     estado_conc = _estado_efectivo_venta(v)
@@ -526,6 +527,148 @@ def asignar_orden_cashea_pendiente(
     return _serializar_venta_cashea(venta)
 
 
+def _parsear_reporte_factoring_cashea(
+    hojas_filas: list[list[tuple[Any, ...]]],
+) -> tuple[list[str], list[dict[str, Any]]] | None:
+    """
+    Detecta y procesa directamente el 'Reporte Factoring Casa de Bolsa' oficial
+    de Grupo Cashea VE, C.A. (tanto .xlsx multi-pestaña como .csv consolidado):
+    - Extrae 'Total a pagar Cashea a ...' del resumen (ej. 169.41 USD).
+    - Ubica la tabla de Órdenes FCB ('Número de orden' + 'Monto Financiado').
+    - Agrupa y suma las cuotas repetidas por 'Número de orden' (ej. 3 cuotas de $39 -> $117).
+    - Calcula el neto pagado real y descuento real por orden cuadrando al centavo
+      con el 'Total a pagar Cashea' del reporte oficial.
+    """
+    es_reporte_factoring = False
+    total_a_pagar_reporte: Decimal | None = None
+    ordenes_agrupadas: dict[str, dict[str, Any]] = {}
+
+    for filas_hoja in hojas_filas:
+        idx_ord_header: int | None = None
+        col_ord_i: int | None = None
+        col_fin_i: int | None = None
+        col_tot_i: int | None = None
+        col_fec_i: int | None = None
+
+        for r_idx, row in enumerate(filas_hoja):
+            celdas_norm = [_normalizar_encabezado(c) for c in row]
+            texto_fila = " ".join(c for c in celdas_norm if c)
+
+            if "reporte factoring casa de bolsa" in texto_fila or "ordenes fcb" in texto_fila:
+                es_reporte_factoring = True
+
+            if "total a pagar cashea" in texto_fila:
+                es_reporte_factoring = True
+                for c in reversed(row):
+                    val = _parsear_monto(c)
+                    if val is not None and val > Decimal("0"):
+                        total_a_pagar_reporte = _d2(val)
+                        break
+
+            # Detectar fila de encabezados de Órdenes_FCB (y detener al llegar a otra tabla)
+            if (
+                any("numero de orden" in c or "nro de orden" in c for c in celdas_norm)
+                and any("monto financiado" in c for c in celdas_norm)
+                and not any("fecha de cancelacion" in c for c in celdas_norm)
+            ):
+                idx_ord_header = r_idx
+                for i, cn in enumerate(celdas_norm):
+                    if "numero de orden" in cn or "nro de orden" in cn:
+                        col_ord_i = i
+                    elif "monto financiado" in cn:
+                        col_fin_i = i
+                    elif "monto total de la orden" in cn or "monto de orden" in cn:
+                        col_tot_i = i
+                    elif "fecha de compra" in cn or "fecha" == cn:
+                        col_fec_i = i
+                continue
+
+            if idx_ord_header is not None and col_ord_i is not None and col_fin_i is not None:
+                # Si la fila está vacía o empieza un nuevo bloque/encabezado, cerramos la tabla actual
+                if not any(c is not None and str(c).strip() for c in row):
+                    idx_ord_header = None
+                    continue
+                if "grupo cashea" in texto_fila or "nombre de pestana" in texto_fila or "ordenes canceladas" in texto_fila:
+                    idx_ord_header = None
+                    continue
+                if col_ord_i >= len(row) or col_fin_i >= len(row):
+                    continue
+                orden_raw = _normalizar_orden(str(row[col_ord_i] or ""))
+                fin_val = _parsear_monto(row[col_fin_i])
+                if not orden_raw or fin_val is None or fin_val <= Decimal("0"):
+                    continue
+                tot_val = (
+                    _parsear_monto(row[col_tot_i])
+                    if col_tot_i is not None and col_tot_i < len(row)
+                    else None
+                )
+                fec_val = (
+                    str(row[col_fec_i] or "").strip()
+                    if col_fec_i is not None and col_fec_i < len(row)
+                    else ""
+                )
+                if orden_raw not in ordenes_agrupadas:
+                    ordenes_agrupadas[orden_raw] = {
+                        "orden": orden_raw,
+                        "fecha": fec_val,
+                        "monto_total_orden": _d2(tot_val) if tot_val is not None else Decimal("0.00"),
+                        "monto_financiado": Decimal("0.00"),
+                    }
+                ordenes_agrupadas[orden_raw]["monto_financiado"] = _d2(
+                    ordenes_agrupadas[orden_raw]["monto_financiado"] + fin_val
+                )
+                if tot_val is not None and ordenes_agrupadas[orden_raw]["monto_total_orden"] <= Decimal("0"):
+                    ordenes_agrupadas[orden_raw]["monto_total_orden"] = _d2(tot_val)
+
+    if not es_reporte_factoring or not ordenes_agrupadas:
+        return None
+
+    # Calcular neto real por orden con la fórmula oficial Cashea y ajustar residuo de redondeo
+    lista_ord = list(ordenes_agrupadas.values())
+    filas_salida: list[dict[str, Any]] = []
+    suma_neto_calc = Decimal("0.00")
+
+    for item in lista_ord:
+        fin = _d2(item["monto_financiado"])
+        tot_ord = _d2(item["monto_total_orden"]) if item["monto_total_orden"] > 0 else fin
+        serv = _d2(tot_ord * Decimal("0.04"))
+        iva = _d2(serv * Decimal("0.16"))
+        islr = _d2(serv * Decimal("0.02"))
+        express = _d2(fin * Decimal("0.04"))
+        desc_est = _d2(serv + iva - islr + express)
+        neto_est = max(Decimal("0.00"), _d2(fin - desc_est))
+        suma_neto_calc = _d2(suma_neto_calc + neto_est)
+        filas_salida.append(
+            {
+                "Nro. Orden Cashea": item["orden"],
+                "Fecha Pago": item["fecha"],
+                "Monto Financiado": fin,
+                "Pagado Real Cashea": neto_est,
+                "Descuento Real Cashea": desc_est,
+            }
+        )
+
+    # Cuadrar al centavo con el Total a pagar del reporte oficial de Cashea
+    if total_a_pagar_reporte is not None and filas_salida:
+        residuo = _d2(total_a_pagar_reporte - suma_neto_calc)
+        if residuo != Decimal("0.00"):
+            ult = filas_salida[-1]
+            ult["Pagado Real Cashea"] = _d2(Decimal(str(ult["Pagado Real Cashea"])) + residuo)
+            ult["Descuento Real Cashea"] = max(
+                Decimal("0.00"),
+                _d2(Decimal(str(ult["Monto Financiado"])) - Decimal(str(ult["Pagado Real Cashea"]))),
+            )
+
+    encabezados_out = [
+        "Nro. Orden Cashea",
+        "Fecha Pago",
+        "Monto Financiado",
+        "Pagado Real Cashea",
+        "Descuento Real Cashea",
+    ]
+    return encabezados_out, filas_salida
+
+
 def _leer_filas_archivo_cashea(contenido: bytes, nombre_archivo: str) -> tuple[list[str], list[dict[str, Any]]]:
     ext = (nombre_archivo or "").lower()
     if ext.endswith(".csv"):
@@ -535,6 +678,9 @@ def _leer_filas_archivo_cashea(contenido: bytes, nombre_archivo: str) -> tuple[l
         lector = list(csv.reader(io.StringIO(texto), delimiter=delimitador))
         if not lector:
             return [], []
+        factoring = _parsear_reporte_factoring_cashea([[tuple(r) for r in lector]])
+        if factoring is not None:
+            return factoring
         encabezados = [str(h or "").strip() for h in lector[0]]
         filas = []
         for row in lector[1:]:
@@ -545,6 +691,11 @@ def _leer_filas_archivo_cashea(contenido: bytes, nombre_archivo: str) -> tuple[l
         return encabezados, filas
 
     wb = load_workbook(io.BytesIO(contenido), data_only=True)
+    hojas_todas = [list(ws.iter_rows(values_only=True)) for ws in wb.worksheets]
+    factoring = _parsear_reporte_factoring_cashea(hojas_todas)
+    if factoring is not None:
+        return factoring
+
     ws = wb.active
     todas_filas = list(ws.iter_rows(values_only=True))
     if not todas_filas:

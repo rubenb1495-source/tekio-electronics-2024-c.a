@@ -278,3 +278,38 @@ def test_cashea_orden_obligatoria_filtro_xlsx_y_liquidacion_lote_atomica(
     assert prev2["resumen"]["listas_para_conciliar"] == 0
     assert prev2["resumen"]["ya_conciliadas"] == 1
     assert prev2["resumen"]["no_encontradas"] == 1
+
+
+def test_parser_reporte_factoring_cashea_oficial() -> None:
+    """Valida lectura directa del Reporte Factoring Casa de Bolsa oficial de Cashea (cuotas repetidas + cuadre $169.41)."""
+    from decimal import Decimal
+    from app.rutas.cashea_conciliacion import _leer_filas_archivo_cashea
+
+    csv_oficial = (
+        ',,"Grupo Cashea VE, C.A",\n'
+        ",,Reporte Factoring Casa de Bolsa,\n"
+        ',,"TEKIO ELECTRONICS 2024, C.A",\n'
+        ',Ventas Totales (incluye IVA),,390\n'
+        ',Monto Financiado,,195\n'
+        ',"Total a pagar Cashea a TEKIO ELECTRONICS 2024, C.A",,169.41\n'
+        "\n"
+        "Fecha de Compra,Cédula de usuario,Aliado,Número de orden,Monto total de la orden,Monto Financiado\n"
+        '05/12/2026,9584359,"TEKIO ELECTRONICS 2024, C.A",259543627,195,39\n'
+        '05/12/2026,9584359,"TEKIO ELECTRONICS 2024, C.A",259543627,195,39\n'
+        '05/12/2026,9584359,"TEKIO ELECTRONICS 2024, C.A",259543627,195,39\n'
+        '05/12/2026,9689430,"TEKIO ELECTRONICS 2024, C.A",259554922,195,26\n'
+        '05/12/2026,9689430,"TEKIO ELECTRONICS 2024, C.A",259554922,195,26\n'
+        '05/12/2026,9689430,"TEKIO ELECTRONICS 2024, C.A",259554922,195,26\n'
+    ).encode("utf-8")
+
+    enc, filas = _leer_filas_archivo_cashea(csv_oficial, "reporte_factoring_cashea.csv")
+    assert "Nro. Orden Cashea" in enc
+    assert len(filas) == 2
+
+    por_ord = {f["Nro. Orden Cashea"]: f for f in filas}
+    assert por_ord["259543627"]["Monto Financiado"] == Decimal("117.00")
+    assert por_ord["259554922"]["Monto Financiado"] == Decimal("78.00")
+    total_pagado = sum(f["Pagado Real Cashea"] for f in filas)
+    total_desc = sum(f["Descuento Real Cashea"] for f in filas)
+    assert total_pagado == Decimal("169.41")
+    assert total_desc == Decimal("25.59")

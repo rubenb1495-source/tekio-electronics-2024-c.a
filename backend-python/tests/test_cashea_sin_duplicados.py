@@ -155,7 +155,7 @@ def test_conciliacion_cashea_una_fila_por_nota_con_multiples_articulos_y_pagos(
     com_fin_esp = round(330.0 * 0.04, 2)
     iva_esp = round(com_tot_esp * 0.16, 2)
     islr_esp = round(com_tot_esp * 0.02, 2)
-    ded_esp = round(com_tot_esp + com_fin_esp + iva_esp + islr_esp, 2)
+    ded_esp = round(com_tot_esp + com_fin_esp + iva_esp - islr_esp, 2)
     neto_esp = round(330.0 - ded_esp, 2)
 
     assert body["kpis"]["comision_venta_total_usd"] == com_tot_esp

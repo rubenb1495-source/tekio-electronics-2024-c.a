@@ -475,8 +475,10 @@ def evaluar_venta(
         islr_cashea = (com_cashea_venta_total * Decimal("0.02")).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
+        # ISLR 2% es retenido por el aliado (Tekio) para enterarlo al SENIAT,
+        # por lo que RESTA de lo que Cashea descuenta (Reporte Factoring Casa de Bolsa).
         total_deducciones_cashea = (
-            com_cashea_venta_total + com_cashea_financiado + iva_cashea + islr_cashea
+            com_cashea_venta_total + com_cashea_financiado + iva_cashea - islr_cashea
         ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         neto_esperado_cashea = max(
             Decimal("0.00"),

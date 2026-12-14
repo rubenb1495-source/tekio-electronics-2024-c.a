@@ -205,7 +205,7 @@ def test_matematica_cashea_trackings_recepcion_pdf_nomina_y_utilidades(
     esp_com_fin = round(300.0 * 0.04, 2)
     esp_iva = round(esp_com_total * 0.16, 2)
     esp_islr = round(esp_com_total * 0.02, 2)
-    esp_total_ded = round(esp_com_total + esp_com_fin + esp_iva + esp_islr, 2)
+    esp_total_ded = round(esp_com_total + esp_com_fin + esp_iva - esp_islr, 2)
     esp_neto = round(300.0 - esp_total_ded, 2)
 
     assert vta["comision_cashea_venta_total_usd"] == esp_com_total
