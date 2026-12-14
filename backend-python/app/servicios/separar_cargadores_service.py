@@ -239,3 +239,149 @@ def separar_cargadores_de_equipos(
 
     bd.commit()
     return resumen
+
+
+def trasladar_cargadores_a_tekio_central_1412(bd: Session) -> dict[str, Any]:
+    """
+    Traslado idempotente único (14/12/2026) solicitado por Dirección:
+    Mueve 2x CARG-TIPO-C y 1x CARG-DELL-PUNTA-GRUESA desde Depósito / Tekio Support (Taller)
+    hacia Tekio Central con traslado RECIBIDO (2 pasos completos) y movimientos Kardex exactos.
+    """
+    from datetime import datetime, timezone
+    from sqlalchemy import func
+    from app.modelos import RolUsuario
+    from app.modelos_logistica import EstadoTraslado, Traslado, TrasladoDetalle
+
+    deposito = _obtener_deposito(bd)
+    central = (
+        bd.query(Sucursal)
+        .filter(func.lower(Sucursal.nombre).like("%central%"))
+        .order_by(Sucursal.id.asc())
+        .first()
+    )
+    if deposito is None or central is None:
+        return {"ok": False, "error": "No se encontró Depósito o Tekio Central."}
+
+    usr_dir = (
+        bd.query(Usuario)
+        .filter(Usuario.rol == RolUsuario.DIRECCION.value, Usuario.activo.is_(True))
+        .order_by(Usuario.id.asc())
+        .first()
+    )
+    if usr_dir is None:
+        usr_dir = bd.query(Usuario).order_by(Usuario.id.asc()).first()
+
+    items_req = [
+        ("CARG-TIPO-C", 2),
+        ("CARG-DELL-PUNTA-GRUESA", 1),
+    ]
+    numero_trs = "TRS-20261214-CARG-CENTRAL"
+    ya_trs = bd.query(Traslado).filter(Traslado.numero_traslado == numero_trs).first()
+    if ya_trs is not None:
+        return {"ok": True, "ya_aplicado": True, "numero_traslado": numero_trs}
+
+    ahora = datetime.now(timezone.utc)
+    trs = Traslado(
+        numero_traslado=numero_trs,
+        origen_id=deposito.id,
+        destino_id=central.id,
+        estado=EstadoTraslado.RECIBIDO.value,
+        enviado_por_id=usr_dir.id,
+        recibido_por_id=usr_dir.id,
+        fecha_envio=ahora,
+        fecha_recepcion=ahora,
+        nota="Cuadre de cargadores separados de equipos hacia Tekio Central (2 Tipo C + 1 Dell Punta Gruesa)",
+        nota_recepcion="Recepción confirmada automáticamente para cuadre de auditoría Tekio Central",
+    )
+    bd.add(trs)
+    bd.flush()
+
+    detalle_res: list[dict[str, Any]] = []
+    for sku, cant in items_req:
+        art = bd.query(CatalogoArticulo).filter(func.upper(CatalogoArticulo.sku) == sku).first()
+        if art is None:
+            continue
+        bd.add(
+            TrasladoDetalle(
+                traslado_id=trs.id,
+                equipo_id=None,
+                articulo_id=art.id,
+                cantidad=cant,
+            )
+        )
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.TRASLADO_SALIDA.value,
+                articulo_id=art.id,
+                equipo_id=None,
+                sucursal_id=deposito.id,
+                cantidad=-cant,
+                costo_unitario_usd=Decimal("0.00"),
+                documento_ref=numero_trs,
+                motivo=f"Traslado cuadre cargadores a {central.nombre}",
+                usuario_id=usr_dir.id,
+            )
+        )
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.TRASLADO_ENTRADA.value,
+                articulo_id=art.id,
+                equipo_id=None,
+                sucursal_id=central.id,
+                cantidad=cant,
+                costo_unitario_usd=Decimal("0.00"),
+                documento_ref=numero_trs,
+                motivo=f"Recepción cuadre cargadores desde {deposito.nombre}",
+                usuario_id=usr_dir.id,
+            )
+        )
+        bd.flush()
+        stk_central = int(
+            bd.query(func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
+            .filter(
+                MovimientoInventario.equipo_id.is_(None),
+                MovimientoInventario.articulo_id == art.id,
+                MovimientoInventario.sucursal_id == central.id,
+            )
+            .scalar()
+            or 0
+        )
+        stk_dep = int(
+            bd.query(func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
+            .filter(
+                MovimientoInventario.equipo_id.is_(None),
+                MovimientoInventario.articulo_id == art.id,
+                MovimientoInventario.sucursal_id == deposito.id,
+            )
+            .scalar()
+            or 0
+        )
+        detalle_res.append(
+            {
+                "sku": art.sku,
+                "descripcion": art.descripcion,
+                "trasladadas": cant,
+                "stock_tekio_central": stk_central,
+                "stock_deposito": stk_dep,
+            }
+        )
+
+    resumen = {
+        "ok": True,
+        "numero_traslado": numero_trs,
+        "origen": deposito.nombre,
+        "destino": central.nombre,
+        "estado": EstadoTraslado.RECIBIDO.value,
+        "items": detalle_res,
+    }
+    registrar_auditoria(
+        bd,
+        usuario=usr_dir,
+        modulo="LOGISTICA_TRASLADOS",
+        accion="TRASLADO_CARGADORES_CENTRAL_1412",
+        entidad_id=str(trs.id),
+        detalle_anterior={"origen": deposito.nombre, "destino": central.nombre},
+        detalle_nuevo=resumen,
+    )
+    bd.commit()
+    return resumen

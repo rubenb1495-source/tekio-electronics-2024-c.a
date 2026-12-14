@@ -654,6 +654,19 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 if ya_sep is None:
                     res_sep = _sep_carg(bd, usuario=None, accion_auditoria="SEPARAR_CARGADORES_EQUIPOS_1412")
                     print(f"[SEPARAR-CARGADORES-1412] OK {res_sep}")
+
+                from app.servicios.separar_cargadores_service import (
+                    trasladar_cargadores_a_tekio_central_1412 as _trs_central,
+                )
+
+                ya_trs_c = (
+                    bd.query(_AudSep.id)
+                    .filter(_AudSep.accion == "TRASLADO_CARGADORES_CENTRAL_1412")
+                    .first()
+                )
+                if ya_trs_c is None:
+                    res_trs_c = _trs_central(bd)
+                    print(f"[TRASLADO-CARGADORES-CENTRAL-1412] OK {res_trs_c}")
             except Exception as _exc_sep:
                 bd.rollback()
                 print(f"[SEPARAR-CARGADORES-1412] ERROR {_exc_sep}")
@@ -3341,10 +3354,22 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
                     if aud_sep and aud_sep.detalle_nuevo_json
                     else None
                 )
+                aud_trs_c = (
+                    bd_sep.query(_AudDiag)
+                    .filter(_AudDiag.accion == "TRASLADO_CARGADORES_CENTRAL_1412")
+                    .order_by(_AudDiag.id.desc())
+                    .first()
+                )
+                trs_central_info = (
+                    _json_diag.loads(aud_trs_c.detalle_nuevo_json)
+                    if aud_trs_c and aud_trs_c.detalle_nuevo_json
+                    else None
+                )
             finally:
                 bd_sep.close()
         except Exception:
             sep_info = None
+            trs_central_info = None
 
         resp["diagnostico"] = {
             "motor_bd": motor.dialect.name,
@@ -3355,6 +3380,7 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
             "diferencia_cuadre_usd": diferencia_cuadre_usd,
             "auditoria_cajas_bancos": auditoria_cajas_bancos,
             "separacion_cargadores_1412": sep_info,
+            "traslado_cargadores_central_1412": trs_central_info,
             "rp_id_efectivo": configuracion.rp_id_efectivo,
             "passkey_configurado": bool(
                 configuracion.creator_email_efectivo and configuracion.rp_id_efectivo
