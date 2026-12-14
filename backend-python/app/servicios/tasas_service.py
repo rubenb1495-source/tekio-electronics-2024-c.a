@@ -202,17 +202,54 @@ def consultar_dolarapi_venezuela(timeout: float = 5.0) -> tuple[Decimal, Decimal
     return tasa_bcv, tasa_usdt, "ve.dolarapi.com"
 
 
-def consultar_bcv_oficial_directo(timeout: float = 6.0) -> tuple[Decimal, date | None]:
+_MESES_ES: dict[str, int] = {
+    "enero": 1,
+    "febrero": 2,
+    "marzo": 3,
+    "abril": 4,
+    "mayo": 5,
+    "junio": 6,
+    "julio": 7,
+    "agosto": 8,
+    "septiembre": 9,
+    "setiembre": 9,
+    "octubre": 10,
+    "noviembre": 11,
+    "diciembre": 12,
+}
+
+
+def _parsear_fecha_espanol_bcv(texto: str) -> date | None:
+    """Parsea fechas como 'Martes, 15 Diciembre 2026' publicadas en bcv.org.ve."""
+    m = re.search(
+        r"(\d{1,2})\s+(?:de\s+)?([a-záéíóúñ]+)\s+(?:de\s+)?(\d{4})",
+        (texto or "").strip().lower(),
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        return None
+    dia = int(m.group(1))
+    mes = _MESES_ES.get(m.group(2).strip())
+    anio = int(m.group(3))
+    if not mes:
+        return None
+    try:
+        return date(anio, mes, dia)
+    except ValueError:
+        return None
+
+
+def consultar_bcv_oficial_directo(timeout: float = 12.0) -> tuple[Decimal, date | None]:
     """
     Consulta directamente la página oficial del Banco Central de Venezuela (bcv.org.ve)
-    extrayendo la tasa oficial USD y la fecha valor publicada (`content="YYYY-MM-DD..."`).
-    En fines de semana/feriados el BCV publica la tasa con fecha valor del próximo día hábil.
+    extrayendo la tasa oficial USD y la fecha valor publicada (atributo `content="YYYY-MM-DD"`
+    o texto en español como `Martes, 15 Diciembre 2026`).
     """
     req = urllib.request.Request(
         URL_BCV_OFICIAL,
         headers={
             "Accept": "text/html,application/xhtml+xml",
-            "User-Agent": "Mozilla/5.0 (compatible; TekioAdmin/1.0)",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         },
     )
     html = ""
@@ -226,7 +263,7 @@ def consultar_bcv_oficial_directo(timeout: float = 6.0) -> tuple[Decimal, date |
             html = resp.read().decode("utf-8", errors="replace")
 
     m_usd = re.search(
-        r'id=["\']dolar["\'].*?<strong>\s*([0-9.,]+)\s*</strong>',
+        r'id=["\']dolar["\'].*?<strong[^>]*>\s*([0-9.,]+)\s*</strong>',
         html,
         flags=re.IGNORECASE | re.DOTALL,
     )
@@ -250,11 +287,20 @@ def consultar_bcv_oficial_directo(timeout: float = 6.0) -> tuple[Decimal, date |
         except ValueError:
             fecha_valor = None
 
+    if fecha_valor is None:
+        m_fecha_txt = re.search(
+            r'class=["\'][^"\']*date-display-single[^"\']*["\'][^>]*>\s*([^<]+?)\s*<',
+            html,
+            flags=re.IGNORECASE,
+        )
+        if m_fecha_txt:
+            fecha_valor = _parsear_fecha_espanol_bcv(m_fecha_txt.group(1))
+
     return tasa_bcv, fecha_valor
 
 
 def consultar_fuente_bcv_con_fecha_valor(
-    timeout: float = 5.0,
+    timeout: float = 12.0,
 ) -> tuple[Decimal, Decimal, str, date | None]:
     """
     Obtiene Tasa BCV (priorizando consulta directa a bcv.org.ve con su fecha_valor oficial)
@@ -384,14 +430,14 @@ def sincronizar_tasas_dia(
         verificar_proximo = False
         # Refrescar USDT en vivo si es posible, sin pisar la BCV del próximo día hábil
         try:
-            _bcv_api, usdt_api, _f_api, _fv_api = consultar_fuente_bcv_con_fecha_valor(timeout=5.0)
+            _bcv_api, usdt_api, _f_api, _fv_api = consultar_fuente_bcv_con_fecha_valor(timeout=12.0)
             if usdt_api > 0:
                 tasa_usdt = usdt_api
         except Exception:
             pass
     else:
         try:
-            bcv_api, usdt_api, fuente_api, fecha_valor_api = consultar_fuente_bcv_con_fecha_valor(timeout=5.0)
+            bcv_api, usdt_api, fuente_api, fecha_valor_api = consultar_fuente_bcv_con_fecha_valor(timeout=12.0)
             tasa_bcv = bcv_api
             tasa_usdt = usdt_api
             fuente = fuente_api
