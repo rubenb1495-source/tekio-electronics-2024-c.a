@@ -639,6 +639,24 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         ejecutar_semilla_finanzas(bd)
         asegurar_plan_cuentas(bd)
         asegurar_semilla_tabulador(bd)
+        # Reversión idempotente única (14/12/2026) solicitada por Dirección:
+        # separar cargadores adjuntos a equipos no vendidos (devolver stock a Depósito y restar costo) + destildar incluye_cargador
+        if motor.dialect.name == "postgresql":
+            try:
+                from app.modelos_admin_finanzas import AuditoriaSistema as _AudSep
+                from app.servicios.separar_cargadores_service import separar_cargadores_de_equipos as _sep_carg
+
+                ya_sep = (
+                    bd.query(_AudSep.id)
+                    .filter(_AudSep.accion == "SEPARAR_CARGADORES_EQUIPOS_1412")
+                    .first()
+                )
+                if ya_sep is None:
+                    res_sep = _sep_carg(bd, usuario=None, accion_auditoria="SEPARAR_CARGADORES_EQUIPOS_1412")
+                    print(f"[SEPARAR-CARGADORES-1412] OK {res_sep}")
+            except Exception as _exc_sep:
+                bd.rollback()
+                print(f"[SEPARAR-CARGADORES-1412] ERROR {_exc_sep}")
         # Completar username automático en minúsculas para usuarios existentes que aún no lo tengan
         from app.modelos import Usuario as _Usuario
         from app.rutas.usuarios import generar_username_unico
@@ -3306,6 +3324,28 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
         finally:
             bd_diag.close()
 
+        try:
+            from app.modelos_admin_finanzas import AuditoriaSistema as _AudDiag
+            import json as _json_diag
+
+            bd_sep = SesionLocal()
+            try:
+                aud_sep = (
+                    bd_sep.query(_AudDiag)
+                    .filter(_AudDiag.accion == "SEPARAR_CARGADORES_EQUIPOS_1412")
+                    .order_by(_AudDiag.id.desc())
+                    .first()
+                )
+                sep_info = (
+                    _json_diag.loads(aud_sep.detalle_nuevo)
+                    if aud_sep and aud_sep.detalle_nuevo
+                    else None
+                )
+            finally:
+                bd_sep.close()
+        except Exception:
+            sep_info = None
+
         resp["diagnostico"] = {
             "motor_bd": motor.dialect.name,
             "tablas_clave_ok": len(faltantes) == 0,
@@ -3314,6 +3354,7 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
             "balance_cuadrado": balance_cuadrado,
             "diferencia_cuadre_usd": diferencia_cuadre_usd,
             "auditoria_cajas_bancos": auditoria_cajas_bancos,
+            "separacion_cargadores_1412": sep_info,
             "rp_id_efectivo": configuracion.rp_id_efectivo,
             "passkey_configurado": bool(
                 configuracion.creator_email_efectivo and configuracion.rp_id_efectivo

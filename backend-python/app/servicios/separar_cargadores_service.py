@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any
+
+from sqlalchemy.orm import Session, joinedload
+
+from app.modelos import CatalogoArticulo, Sucursal, Usuario
+from app.modelos_contabilidad import ComponenteInstaladoEquipo
+from app.modelos_logistica import (
+    Equipo,
+    EstadoEquipo,
+    MovimientoInventario,
+    TipoMovimientoInventario,
+)
+from app.modelos_taller import Preparacion, PreparacionComponente
+from app.rutas.tasas import obtener_fecha_hoy
+from app.servicios.auditoria_service import registrar_auditoria
+from app.servicios.contabilidad_service import registrar_asiento
+
+
+def _es_articulo_cargador(art: CatalogoArticulo | None) -> bool:
+    if art is None:
+        return False
+    desc = (art.descripcion or "").lower()
+    sku = (art.sku or "").upper()
+    cat = (art.categoria or "").upper()
+    return (
+        "cargador" in desc
+        or "charger" in desc
+        or sku.startswith("CARG")
+        or cat == "CARGADOR"
+    )
+
+
+def _obtener_deposito(bd: Session) -> Sucursal | None:
+    sucs = bd.query(Sucursal).order_by(Sucursal.id.asc()).all()
+    for s in sucs:
+        if (getattr(s, "tipo", "") or "").upper() == "DEPOSITO":
+            return s
+    for s in sucs:
+        nom = (s.nombre or "").lower()
+        if "depósito" in nom or "deposito" in nom or "bodega" in nom or "taller" in nom:
+            return s
+    return sucs[0] if sucs else None
+
+
+def separar_cargadores_de_equipos(
+    bd: Session,
+    usuario: Usuario | None = None,
+    *,
+    accion_auditoria: str = "SEPARAR_CARGADORES_EQUIPOS",
+) -> dict[str, Any]:
+    """
+    Revierte los cargadores adjuntados/sumados al costo de equipos NO vendidos y destilda
+    `incluye_cargador = False` en todos los equipos activos (no vendidos):
+    - Devuelve el stock de cada cargador al Depósito en `movimientos_inventario`.
+    - Resta el costo del cargador de `costo_taller_usd` y recalcula `costo_final_usd`.
+    - Genera un asiento contable de reclasificación cuadrado:
+      Debe 1.1.05 (Inventario de Componentes) / Haber 1.1.04 (Inventario de Equipos).
+    - 100% idempotente: al eliminar el vínculo del cargador, una segunda ejecución no duplica nada.
+    """
+    deposito = _obtener_deposito(bd)
+    deposito_id = deposito.id if deposito else None
+    fecha_hoy = obtener_fecha_hoy()
+
+    equipos_activos = (
+        bd.query(Equipo)
+        .filter(Equipo.estado != EstadoEquipo.VENDIDO.value)
+        .all()
+    )
+    equipos_map = {eq.id: eq for eq in equipos_activos}
+    ids_activos = list(equipos_map.keys())
+
+    cargadores_devueltos = 0
+    costo_revertido_total = Decimal("0.00")
+    detalle_por_sku: dict[str, dict[str, Any]] = {}
+    equipos_costo_ajustado: set[int] = set()
+
+    def _devolver_cargador(
+        eq: Equipo,
+        art: CatalogoArticulo,
+        cantidad: int,
+        costo_unit: Decimal,
+        costo_tot: Decimal,
+        origen_tag: str,
+    ) -> None:
+        nonlocal cargadores_devueltos, costo_revertido_total
+        cant = max(1, int(cantidad or 1))
+        c_unit = Decimal(costo_unit or 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        c_tot = Decimal(costo_tot or (c_unit * Decimal(cant))).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+        suc_destino = deposito_id or eq.ubicacion_id
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.TALLER.value,
+                articulo_id=art.id,
+                equipo_id=None,
+                sucursal_id=suc_destino,
+                cantidad=cant,
+                costo_unitario_usd=c_unit,
+                documento_ref="SEP-CARG",
+                motivo=f"Devolución de cargador separado del equipo {eq.serial} ({origen_tag})",
+                usuario_id=usuario.id if usuario else None,
+            )
+        )
+
+        taller_actual = Decimal(eq.costo_taller_usd or 0)
+        nuevo_taller = max(Decimal("0.00"), (taller_actual - c_tot).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        eq.costo_taller_usd = nuevo_taller
+        primer_base = (
+            Decimal(eq.primer_costo_usd or 0)
+            if Decimal(eq.primer_costo_usd or 0) > Decimal("0")
+            else Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)
+        )
+        eq.costo_final_usd = (primer_base + nuevo_taller).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        cargadores_devueltos += cant
+        costo_revertido_total += c_tot
+        equipos_costo_ajustado.add(eq.id)
+        rec = detalle_por_sku.setdefault(
+            art.sku,
+            {"sku": art.sku, "descripcion": art.descripcion, "unidades": 0, "costo_usd": 0.0},
+        )
+        rec["unidades"] += cant
+        rec["costo_usd"] = round(rec["costo_usd"] + float(c_tot), 2)
+
+    if ids_activos:
+        # 1. Revertir cargadores en equipo_componentes_instalados (asignados en Inventario / Preparación)
+        comp_inst = (
+            bd.query(ComponenteInstaladoEquipo)
+            .options(joinedload(ComponenteInstaladoEquipo.articulo))
+            .filter(ComponenteInstaladoEquipo.equipo_id.in_(ids_activos))
+            .all()
+        )
+        for ci in comp_inst:
+            if not _es_articulo_cargador(ci.articulo):
+                continue
+            eq = equipos_map.get(ci.equipo_id)
+            if eq is None:
+                continue
+            _devolver_cargador(
+                eq,
+                ci.articulo,
+                ci.cantidad,
+                ci.costo_unitario_usd,
+                ci.costo_total_usd,
+                "ComponenteInstalado",
+            )
+            bd.delete(ci)
+
+        # 2. Revertir cargadores en preparacion_componentes (adjuntados al cerrar preparación)
+        preps_comp = (
+            bd.query(PreparacionComponente)
+            .join(Preparacion, PreparacionComponente.preparacion_id == Preparacion.id)
+            .options(
+                joinedload(PreparacionComponente.articulo),
+                joinedload(PreparacionComponente.preparacion),
+            )
+            .filter(Preparacion.equipo_id.in_(ids_activos))
+            .all()
+        )
+        for pc in preps_comp:
+            if not _es_articulo_cargador(pc.articulo):
+                continue
+            eq = equipos_map.get(pc.preparacion.equipo_id) if pc.preparacion else None
+            if eq is None:
+                continue
+            c_tot = Decimal(pc.costo_unitario_snapshot_usd or 0) * Decimal(pc.cantidad or 1)
+            _devolver_cargador(
+                eq,
+                pc.articulo,
+                pc.cantidad,
+                pc.costo_unitario_snapshot_usd,
+                c_tot,
+                f"PREP-{pc.preparacion_id}",
+            )
+            bd.delete(pc)
+
+    # 3. Destildar `incluye_cargador = False` en todos los equipos activos (no vendidos)
+    equipos_destildados = 0
+    for eq in equipos_activos:
+        if bool(eq.incluye_cargador):
+            eq.incluye_cargador = False
+            equipos_destildados += 1
+
+    # 4. Asiento contable cuadrado (Debe 1.1.05 Componentes / Haber 1.1.04 Equipos)
+    asiento_id = None
+    if costo_revertido_total > Decimal("0.00"):
+        asiento = registrar_asiento(
+            bd,
+            fecha=fecha_hoy,
+            referencia=f"SEP-CARG-{fecha_hoy.isoformat()}",
+            modulo_origen="INVENTARIO_SEPARAR_CARGADORES",
+            entidad_id=None,
+            descripcion=(
+                f"Reversión de {cargadores_devueltos} cargador(es) separados de "
+                f"{len(equipos_costo_ajustado)} equipo(s) hacia Depósito"
+            ),
+            lineas=[
+                {
+                    "codigo_cuenta": "1.1.05",
+                    "debe_usd": costo_revertido_total,
+                    "descripcion": f"Reingreso de {cargadores_devueltos} cargador(es) a Inventario de Componentes",
+                },
+                {
+                    "codigo_cuenta": "1.1.04",
+                    "haber_usd": costo_revertido_total,
+                    "descripcion": f"Descarga de costo de cargadores separados de {len(equipos_costo_ajustado)} equipo(s)",
+                },
+            ],
+            creado_por_id=usuario.id if usuario else None,
+        )
+        asiento_id = asiento.id
+
+    resumen = {
+        "ok": True,
+        "equipos_destildados": equipos_destildados,
+        "equipos_con_costo_revertido": len(equipos_costo_ajustado),
+        "cargadores_devueltos_unidades": cargadores_devueltos,
+        "costo_revertido_usd": float(costo_revertido_total),
+        "deposito_destino": deposito.nombre if deposito else None,
+        "asiento_id": asiento_id,
+        "detalle_por_sku": list(detalle_por_sku.values()),
+    }
+
+    if equipos_destildados > 0 or cargadores_devueltos > 0 or accion_auditoria.endswith("_1412"):
+        registrar_auditoria(
+            bd,
+            usuario=usuario,
+            modulo="INVENTARIO_EQUIPOS",
+            accion=accion_auditoria,
+            entidad_id="GLOBAL",
+            detalle_anterior={"operacion": "separar_cargadores_equipos_activos"},
+            detalle_nuevo=resumen,
+        )
+
+    bd.commit()
+    return resumen

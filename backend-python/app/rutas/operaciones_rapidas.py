@@ -2264,6 +2264,17 @@ def diagnosticar_modelos_alterados(
     }
 
 
+@enrutador.post("/inventario/equipos/separar-cargadores")
+def separar_cargadores_equipos_endpoint(
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Revierte cargadores adjuntados a equipos no vendidos (devolviendo stock a Depósito y restando su costo) y destilda incluye_cargador."""
+    from app.servicios.separar_cargadores_service import separar_cargadores_de_equipos
+
+    return separar_cargadores_de_equipos(bd, usuario=usuario_actual)
+
+
 @enrutador.post("/compras/{compra_id}/recepcion-confirmar", status_code=status.HTTP_201_CREATED)
 def confirmar_recepcion_compra_directa(
     compra_id: int,

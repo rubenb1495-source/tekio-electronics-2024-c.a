@@ -254,7 +254,7 @@ class Equipo(Base):
     verificado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
     fecha_recepcion: Mapped[date | None] = mapped_column(Date, nullable=True)
     condicion_llegada: Mapped[str] = mapped_column(String(30), default="BUENO", nullable=False)
-    incluye_cargador: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    incluye_cargador: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     observaciones_llegada: Mapped[str] = mapped_column(Text, default="", nullable=False)
     windows_os: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     licencia_bios: Mapped[str] = mapped_column(String(120), default="", nullable=False)
