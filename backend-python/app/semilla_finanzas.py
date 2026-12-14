@@ -21,8 +21,10 @@ from app.modelos_finanzas import (
 # Renombres seguros de nombres anteriores -> nombres oficiales definitivos (sin borrar historial)
 RENOMBRES_INSTRUMENTOS: dict[str, str] = {
     "Efectivo USD": "Efectivo divisas",
-    "Punto de venta Banesco": "Punto de venta Banesco (Bs)",
-    "Pago móvil Mercantil": "Pago móvil Mercantil (Bs)",
+    "Punto de venta Banesco": "Banesco",
+    "Punto de venta Banesco (Bs)": "Banesco",
+    "Pago móvil Mercantil": "Mercantil",
+    "Pago móvil Mercantil (Bs)": "Mercantil",
     "BNC Jurídico": "BNC Jurídico Facturacion 7740(Bs)",
     "BNC Jurídico (Bs)": "BNC Jurídico Facturacion 7740(Bs)",
     "Bancamiga Pago Móvil": "Bancamiga Juridico (Bs)",
@@ -58,8 +60,8 @@ INSTRUMENTOS_INICIALES: list[
     ("Banesco Panamá", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, True, False, "Banco", "Bancos USD · Yeremy Bonilla", None, Decimal("0.00")),
     ("Bancamiga Juridico (USD)", MonedaInstrumento.USD.value, TipoPrecioInstrumento.PROMO.value, True, False, "Banco", "Bancos USD · Tekio Electronics", None, Decimal("0.00")),
     # 4. Bancos, Puntos de Venta y Pago Móvil en Bs
-    ("Punto de venta Banesco (Bs)", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, True, True, "Punto", "Punto de venta · Yeremy Bonilla", None, Decimal("0.00")),
-    ("Pago móvil Mercantil (Bs)", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, True, True, "Banco", "Pago móvil · Yeremy Bonilla", None, Decimal("0.00")),
+    ("Banesco", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, True, True, "Punto", "Punto de venta · Yeremy Bonilla", None, Decimal("0.00")),
+    ("Mercantil", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, True, True, "Banco", "Pago móvil · Yeremy Bonilla", None, Decimal("0.00")),
     ("BNC Jurídico Facturacion 7740(Bs)", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, True, True, "Banco", "Bancos nacionales Bs · Tekio Electronics", None, Decimal("0.00")),
     ("Bancamiga Juridico (Bs)", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, True, True, "Banco", "Bancos nacionales Bs · Tekio Electronics", None, Decimal("0.00")),
     ("Bnc Juridico Recibe Pagos Cashea 7756 (Bs)", MonedaInstrumento.BS.value, TipoPrecioInstrumento.REGULAR.value, True, True, "Banco", "Bancos nacionales Bs · Cashea Tekio Electronics", None, Decimal("0.00")),
