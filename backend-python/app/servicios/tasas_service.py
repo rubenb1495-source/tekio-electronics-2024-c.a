@@ -390,16 +390,27 @@ def sincronizar_tasas_dia(
 
     tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == hoy).first()
 
+    es_tasa_manual_hoy = (
+        tasa is not None
+        and (
+            tasa.origen == OrigenTasa.MANUAL.value
+            or (getattr(tasa, "fuente", "") or "").lower() in ("manual", "manual_emergencia")
+        )
+    )
+
     necesita_sync = forzar or tasa is None
     if tasa is not None and not necesita_sync:
-        ultima_sync = tasa.ultima_sincronizacion
-        if ultima_sync is None:
-            necesita_sync = False  # tasa cargada manualmente hoy sin forzar
+        if es_tasa_manual_hoy:
+            necesita_sync = False  # nunca sobrescribir automáticamente una tasa fijada manualmente hoy
         else:
-            if ultima_sync.tzinfo is None:
-                ultima_sync = ultima_sync.replace(tzinfo=timezone.utc)
-            if ahora_utc - ultima_sync >= timedelta(hours=HORAS_REFRESCO_AUTO):
-                necesita_sync = True
+            ultima_sync = tasa.ultima_sincronizacion
+            if ultima_sync is None:
+                necesita_sync = False  # tasa cargada manualmente hoy sin forzar
+            else:
+                if ultima_sync.tzinfo is None:
+                    ultima_sync = ultima_sync.replace(tzinfo=timezone.utc)
+                if ahora_utc - ultima_sync >= timedelta(hours=HORAS_REFRESCO_AUTO):
+                    necesita_sync = True
 
     if not necesita_sync:
         # Asegurar fecha_valor_bcv coherente si faltaba en registros antiguos
@@ -438,9 +449,13 @@ def sincronizar_tasas_dia(
     else:
         try:
             bcv_api, usdt_api, fuente_api, fecha_valor_api = consultar_fuente_bcv_con_fecha_valor(timeout=12.0)
-            tasa_bcv = bcv_api
+            if es_tasa_manual_hoy and tasa is not None and "bcv.org.ve" not in fuente_api:
+                tasa_bcv = tasa.tasa_bcv
+                fuente = getattr(tasa, "fuente", "manual") or "manual"
+            else:
+                tasa_bcv = bcv_api
+                fuente = fuente_api
             tasa_usdt = usdt_api
-            fuente = fuente_api
 
             if requiere_proximo_habil:
                 # Si la API informa fecha valor explícita anterior al próximo día hábil,

@@ -276,6 +276,8 @@ def actualizar_tasa_hoy(
         if datos.nota is not None:
             tasa.nota = datos.nota.strip()
         tasa.origen = OrigenTasa.MANUAL.value
+        tasa.fuente = "manual"
+        tasa.ultima_sincronizacion = None
         tasa.recargo_confirmado_hoy = True
         tasa.verificar_proximo_dia_habil = False
         tasa.publicado_por_id = usuario_actual.id

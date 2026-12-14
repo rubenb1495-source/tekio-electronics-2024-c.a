@@ -1720,11 +1720,15 @@ def confirmar_recargo_diario(
             tasa.fecha_valor_bcv = fv_objetivo
         if datos.tasa_bcv is not None:
             tasa.tasa_bcv = datos.tasa_bcv
+            tasa.origen = _OrigenTasa.MANUAL.value
             tasa.fuente = "manual_emergencia"
+            tasa.ultima_sincronizacion = None
             tasa.verificar_proximo_dia_habil = False
         if datos.tasa_usdt is not None:
             tasa.tasa_usdt = datos.tasa_usdt
+            tasa.origen = _OrigenTasa.MANUAL.value
             tasa.fuente = "manual_emergencia"
+            tasa.ultima_sincronizacion = None
         if usuario_actual.rol in ROLES_ADMINISTRATIVOS:
             tasa.verificar_proximo_dia_habil = False
 
