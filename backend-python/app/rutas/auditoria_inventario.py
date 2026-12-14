@@ -1324,8 +1324,15 @@ def descargar_pdf_auditoria_semanal(
         bottomMargin=1.6 * cm,
     )
     base = getSampleStyleSheet()
-    st_sec = ParagraphStyle("AudSec", parent=base["Heading2"], fontName="Helvetica-Bold", fontSize=10.5, textColor=colors.HexColor("#191818"), spaceBefore=8, spaceAfter=4)
+    st_sec = ParagraphStyle("AudSec", parent=base["Heading2"], fontName="Helvetica-Bold", fontSize=10.5, textColor=colors.HexColor("#191818"), spaceBefore=9, spaceAfter=4)
     st_txt = ParagraphStyle("AudTxt", parent=base["Normal"], fontSize=8.2, textColor=colors.HexColor("#444444"), spaceAfter=3)
+    st_cell = ParagraphStyle("AudCell", parent=base["Normal"], fontName="Helvetica", fontSize=7.2, leading=9.2, textColor=colors.HexColor("#191818"))
+    st_cell_bold = ParagraphStyle("AudCellBold", parent=st_cell, fontName="Helvetica-Bold")
+    st_cell_mono = ParagraphStyle("AudCellMono", parent=st_cell, fontName="Helvetica-Bold", fontSize=6.8, leading=8.8)
+
+    def _p(txt: Any, estilo: ParagraphStyle = st_cell) -> Paragraph:
+        s = str(txt or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return Paragraph(s, estilo)
 
     res = data["resumen"]
     elementos: list[Any] = [
@@ -1387,31 +1394,40 @@ def descargar_pdf_auditoria_semanal(
     difs = [d for d in data.get("detalles", []) if d.get("estado_verificacion") in ("FALTANTE", "SOBRANTE", "UBICACION_ERRONEA")]
     elementos.append(Paragraph(f"2. Diferencias y Hallazgos Detectados ({len(difs)})", st_sec))
     if not difs:
-        elementos.append(Paragraph("✅ Sin diferencias registradas en el conteo físico.", st_txt))
+        elementos.append(Paragraph("Sin diferencias registradas en el conteo físico (cuadre al 100%).", st_txt))
     else:
-        filas_dif = [["Tipo", "Serial / SKU", "Descripción", "Teór.", "Cont.", "Dif.", "Estado"]]
-        for d in difs[:40]:
+        filas_dif: list[list[Any]] = [["Tipo", "Serial / SKU", "Descripción", "Teór.", "Cont.", "Dif.", "Estado"]]
+        for d in difs:
+            desc_full = (d["descripcion"] or "").strip()
+            obs_txt = (d.get("observacion") or "").strip()
+            desc_celda = f"{desc_full} ({obs_txt})" if obs_txt else desc_full
             filas_dif.append(
                 [
-                    d["tipo_item"],
-                    d["serial"] or d["sku"],
-                    (d["descripcion"] or "")[:36],
+                    _p(d["tipo_item"], st_cell_bold),
+                    _p(d["serial"] or d["sku"] or "-", st_cell_mono),
+                    _p(desc_celda, st_cell),
                     str(d["cantidad_teorica"] if d["cantidad_teorica"] is not None else "-"),
                     str(d["cantidad_contada"] if d["cantidad_contada"] is not None else "-"),
                     str(d["diferencia"] if d["diferencia"] is not None else "-"),
-                    d["estado_verificacion"],
+                    _p(d["estado_verificacion"].replace("_", " "), st_cell_bold),
                 ]
             )
-        t_dif = Table(filas_dif, colWidths=[2.1 * cm, 3.2 * cm, 6.2 * cm, 1.4 * cm, 1.4 * cm, 1.4 * cm, 2.8 * cm], repeatRows=1)
+        t_dif = Table(filas_dif, colWidths=[1.9 * cm, 3.6 * cm, 6.4 * cm, 1.2 * cm, 1.2 * cm, 1.2 * cm, 3.0 * cm], repeatRows=1)
         t_dif.setStyle(
             TableStyle(
                 [
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E85A28")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                    ("FONTSIZE", (0, 0), (-1, -1), 7.2),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF7F5")]),
                     ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#DDDDDD")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("ALIGN", (3, 0), (5, -1), "RIGHT"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
                 ]
             )
         )
@@ -1432,21 +1448,21 @@ def descargar_pdf_auditoria_semanal(
     if not confirmados_lista:
         elementos.append(Paragraph("Sin ítems confirmados aún en este conteo.", st_txt))
     else:
-        filas_ok = [["Tipo", "Serial / SKU", "Descripción", "Teór.", "Cont.", "Estado"]]
+        filas_ok: list[list[Any]] = [["Tipo", "Serial / SKU", "Descripción", "Teór.", "Cont.", "Estado"]]
         for d in confirmados_lista:
             filas_ok.append(
                 [
-                    d["tipo_item"],
-                    (d["serial"] or d["sku"] or "")[:22],
-                    (d["descripcion"] or "")[:44],
+                    _p(d["tipo_item"], st_cell_bold),
+                    _p(d["serial"] or d["sku"] or "-", st_cell_mono),
+                    _p((d["descripcion"] or "").strip(), st_cell),
                     str(d["cantidad_teorica"] if d["cantidad_teorica"] is not None else "-"),
                     str(d["cantidad_contada"] if d["cantidad_contada"] is not None else "-"),
-                    d["estado_verificacion"],
+                    _p(d["estado_verificacion"], st_cell_bold),
                 ]
             )
         t_ok = Table(
             filas_ok,
-            colWidths=[2.1 * cm, 3.4 * cm, 7.6 * cm, 1.4 * cm, 1.4 * cm, 2.6 * cm],
+            colWidths=[2.0 * cm, 3.8 * cm, 7.7 * cm, 1.2 * cm, 1.2 * cm, 2.6 * cm],
             repeatRows=1,
         )
         t_ok.setStyle(
@@ -1458,7 +1474,12 @@ def descargar_pdf_auditoria_semanal(
                     ("FONTSIZE", (0, 0), (-1, -1), 7.2),
                     ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F8F8")]),
                     ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#DDDDDD")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("ALIGN", (3, 0), (4, -1), "RIGHT"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
                 ]
             )
         )
@@ -1494,29 +1515,33 @@ def descargar_pdf_auditoria_semanal(
     if not top_p:
         elementos.append(Paragraph("Sin ventas registradas en los últimos 30 días.", st_txt))
     else:
-        filas_p = [["#", "Clase", "Producto", "Uds.", "Ingresos USD", "% Acum.", "Stock"]]
+        filas_p: list[list[Any]] = [["#", "Clase", "Producto", "Uds.", "Ingresos USD", "% Acum.", "Stock"]]
         for r in top_p:
             filas_p.append(
                 [
                     str(r["posicion"]),
                     r["clase_abc"],
-                    (r["descripcion"] or "")[:40],
+                    _p((r["descripcion"] or "").strip(), st_cell),
                     str(r["unidades_vendidas"]),
                     f"${r['ingresos_usd']:,.2f}",
                     f"{r['acumulado_pct']}%",
                     str(r["stock_actual"]),
                 ]
             )
-        t_p = Table(filas_p, colWidths=[1.0 * cm, 1.5 * cm, 7.8 * cm, 1.6 * cm, 2.8 * cm, 2.0 * cm, 1.8 * cm])
+        t_p = Table(filas_p, colWidths=[1.0 * cm, 1.5 * cm, 7.8 * cm, 1.6 * cm, 2.8 * cm, 2.0 * cm, 1.8 * cm], repeatRows=1)
         t_p.setStyle(
             TableStyle(
                 [
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#191818")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                    ("FONTSIZE", (0, 0), (-1, -1), 7.3),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F8F8")]),
                     ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#DDDDDD")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
                 ]
             )
         )
