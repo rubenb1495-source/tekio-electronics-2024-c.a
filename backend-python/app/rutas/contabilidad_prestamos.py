@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
@@ -296,6 +296,7 @@ def _serializar_prestamo(p: Prestamo) -> dict[str, Any]:
                 "fecha_pago": c.fecha_pago.isoformat() if c.fecha_pago else None,
                 "pago_egreso_id": c.pago_egreso_id,
                 "referencia_pago": c.referencia_pago,
+                "tiene_comprobante": bool(c.comprobante_imagen_b64),
             }
             for c in p.cuotas
         ],
@@ -801,6 +802,17 @@ def _preparar_datos_recibo_abono(
         monto_bs = Decimal(str(pago_obj.monto_moneda_origen or 0)).quantize(Decimal("0.01"))
         tasa_bcv = Decimal(str(pago_obj.tasa_bcv_dia or 0))
 
+    comprobante_bytes: bytes | None = None
+    if cuota.comprobante_imagen_b64:
+        import base64
+        try:
+            b64_raw = cuota.comprobante_imagen_b64
+            if "," in b64_raw:
+                b64_raw = b64_raw.split(",", 1)[1]
+            comprobante_bytes = base64.b64decode(b64_raw)
+        except Exception:
+            comprobante_bytes = None
+
     return {
         "nro_recibo": nro_recibo,
         "prestamo_id": prestamo.id,
@@ -823,7 +835,107 @@ def _preparar_datos_recibo_abono(
         "moneda_pago": moneda_pago,
         "monto_bs": monto_bs,
         "tasa_bcv": tasa_bcv,
+        "comprobante_bytes": comprobante_bytes,
     }
+
+
+@enrutador.post("/prestamos/{prestamo_id}/cuotas/{cuota_id}/comprobante")
+async def subir_comprobante_abono_prestamo(
+    prestamo_id: int,
+    cuota_id: int,
+    archivo: UploadFile = File(...),
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Adjunta o reemplaza la foto del efectivo o comprobante de pago de un abono para embeberlo en el recibo PDF/Word."""
+    import base64
+    from app.utils.recibo_prestamo_doc import normalizar_imagen_comprobante
+
+    cuota = (
+        bd.query(PrestamoCuota)
+        .filter(
+            PrestamoCuota.id == cuota_id,
+            PrestamoCuota.prestamo_id == prestamo_id,
+        )
+        .first()
+    )
+    if cuota is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cuota de préstamo no encontrada.",
+        )
+
+    raw = await archivo.read()
+    if not raw:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El archivo de imagen está vacío.",
+        )
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="La imagen supera el límite máximo de 10 MB.",
+        )
+
+    try:
+        jpg_bytes, img_w, img_h = normalizar_imagen_comprobante(raw)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Formato de imagen no válido. Sube una foto JPG, PNG o WEBP.",
+        )
+
+    cuota.comprobante_imagen_b64 = base64.b64encode(jpg_bytes).decode("ascii")
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "PRESTAMOS",
+        "ADJUNTAR_COMPROBANTE_ABONO",
+        f"PREST-{prestamo_id}-C{cuota.nro_cuota}",
+        {},
+        {"cuota_id": cuota.id, "bytes_jpg": len(jpg_bytes), "dimensiones": f"{img_w}x{img_h}"},
+    )
+    bd.commit()
+    return {
+        "ok": True,
+        "cuota_id": cuota.id,
+        "tiene_comprobante": True,
+        "bytes_jpg": len(jpg_bytes),
+    }
+
+
+@enrutador.delete("/prestamos/{prestamo_id}/cuotas/{cuota_id}/comprobante")
+def eliminar_comprobante_abono_prestamo(
+    prestamo_id: int,
+    cuota_id: int,
+    usuario_actual: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    cuota = (
+        bd.query(PrestamoCuota)
+        .filter(
+            PrestamoCuota.id == cuota_id,
+            PrestamoCuota.prestamo_id == prestamo_id,
+        )
+        .first()
+    )
+    if cuota is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cuota de préstamo no encontrada.",
+        )
+    cuota.comprobante_imagen_b64 = None
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "PRESTAMOS",
+        "ELIMINAR_COMPROBANTE_ABONO",
+        f"PREST-{prestamo_id}-C{cuota.nro_cuota}",
+        {},
+        {"cuota_id": cuota.id},
+    )
+    bd.commit()
+    return {"ok": True, "cuota_id": cuota.id, "tiene_comprobante": False}
 
 
 @enrutador.get("/prestamos/{prestamo_id}/cuotas/{cuota_id}/recibo-pdf")

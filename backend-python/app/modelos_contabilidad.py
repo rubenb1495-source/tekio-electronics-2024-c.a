@@ -176,6 +176,7 @@ class PrestamoCuota(Base):
         ForeignKey("instrumentos_financieros.id"), nullable=True
     )
     referencia_pago: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    comprobante_imagen_b64: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     prestamo = relationship("Prestamo", back_populates="cuotas")
     pago_egreso = relationship("Pago")

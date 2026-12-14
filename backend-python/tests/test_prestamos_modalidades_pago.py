@@ -224,3 +224,34 @@ def test_prestamo_solo_interes_en_ultima_cuota_extiende_plazo(cliente: TestClien
         doc_xml = zf.read("word/document.xml").decode("utf-8")
     assert 'w:w="12240" w:h="15840"' in doc_xml
     assert "FOTO DEL EFECTIVO" in doc_xml
+
+    # Subir foto de comprobante y verificar que se embebe tanto en PDF como en Word (.docx)
+    from PIL import Image
+
+    buf_img = io.BytesIO()
+    Image.new("RGB", (320, 200), color=(232, 90, 40)).save(buf_img, format="PNG")
+    r_up = cliente.post(
+        f"/api/finanzas/prestamos/{p['id']}/cuotas/{cuota_1['id']}/comprobante",
+        headers=cab_dir,
+        files={"archivo": ("efectivo.png", buf_img.getvalue(), "image/png")},
+    )
+    assert r_up.status_code == 200, r_up.text
+    assert r_up.json()["tiene_comprobante"] is True
+
+    r_pdf_img = cliente.get(
+        f"/api/finanzas/prestamos/{p['id']}/cuotas/{cuota_1['id']}/recibo-pdf",
+        headers=cab_dir,
+    )
+    assert r_pdf_img.status_code == 200
+    assert r_pdf_img.content.startswith(b"%PDF")
+    assert len(r_pdf_img.content) > len(r_pdf_ok.content)
+
+    r_word_img = cliente.get(
+        f"/api/finanzas/prestamos/{p['id']}/cuotas/{cuota_1['id']}/recibo-word",
+        headers=cab_dir,
+    )
+    assert r_word_img.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(r_word_img.content), "r") as zf_img:
+        assert "word/media/comprobante.jpg" in zf_img.namelist()
+        doc_xml_img = zf_img.read("word/document.xml").decode("utf-8")
+        assert "COMPROBANTE / FOTO DE SOPORTE ADJUNTO" in doc_xml_img

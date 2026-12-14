@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   CalendarClock,
+  Camera,
   CheckCircle2,
   CreditCard,
   FileSpreadsheet,
@@ -20,7 +21,9 @@ import {
   extraerMensajeError,
   fechaHoyCaracas,
   formatearUsd,
+  obtenerToken,
   solicitarApi,
+  URL_BASE_API,
 } from "@/servicios/api";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
@@ -36,6 +39,7 @@ interface CuotaPrestamo {
   fecha_pago: string | null;
   pago_egreso_id: number | null;
   referencia_pago: string;
+  tiene_comprobante?: boolean;
 }
 
 interface PrestamoResumen {
@@ -110,6 +114,8 @@ export default function PaginaPrestamos() {
   const [montoCapitalAbono, setMontoCapitalAbono] = useState("");
   const [instrumentoPagoId, setInstrumentoPagoId] = useState("");
   const [referenciaPago, setReferenciaPago] = useState("");
+  const [fotoComprobantePago, setFotoComprobantePago] = useState<File | null>(null);
+  const [subiendoFotoCuotaId, setSubiendoFotoCuotaId] = useState<number | null>(null);
   const [pagandoCuota, setPagandoCuota] = useState(false);
   const [descargandoReciboKey, setDescargandoReciboKey] = useState<string | null>(null);
   const [ultimoReciboPagado, setUltimoReciboPagado] = useState<{
@@ -218,6 +224,21 @@ export default function PaginaPrestamos() {
           body: JSON.stringify(payload),
         }
       );
+
+      let avisoFoto = "";
+      if (fotoComprobantePago) {
+        try {
+          await subirFotoComprobanteInterno(
+            cuotaSeleccionada.prestamoId,
+            cuotaSeleccionada.cuota.id,
+            fotoComprobantePago
+          );
+          avisoFoto = " Con foto/comprobante adjunto en el recibo.";
+        } catch {
+          avisoFoto = " (El pago se registró, pero no se pudo subir la foto; puedes adjuntarla desde la fila).";
+        }
+      }
+
       const etiqueta =
         modalidadPago === "SOLO_INTERES"
           ? "solo intereses"
@@ -225,7 +246,7 @@ export default function PaginaPrestamos() {
           ? "abono a capital + intereses"
           : "cuota programada";
       setExito(
-        `Cuota #${cuotaSeleccionada.cuota.nro_cuota} de ${cuotaSeleccionada.acreedor} pagada (${etiqueta}) y contabilizada.`
+        `Cuota #${cuotaSeleccionada.cuota.nro_cuota} de ${cuotaSeleccionada.acreedor} pagada (${etiqueta}) y contabilizada.${avisoFoto}`
       );
       setUltimoReciboPagado({
         prestamoId: cuotaSeleccionada.prestamoId,
@@ -236,11 +257,65 @@ export default function PaginaPrestamos() {
       setModalidadPago("CUOTA_COMPLETA");
       setMontoCapitalAbono("");
       setReferenciaPago("");
+      setFotoComprobantePago(null);
       await cargarTodo();
     } catch (err) {
       setError(extraerMensajeError(err, "No se pudo registrar el pago de la cuota."));
     } finally {
       setPagandoCuota(false);
+    }
+  };
+
+  const subirFotoComprobanteInterno = async (
+    prestamoId: number,
+    cuotaId: number,
+    archivo: File
+  ) => {
+    const formData = new FormData();
+    formData.append("archivo", archivo);
+    const token = obtenerToken();
+    const res = await fetch(
+      `${URL_BASE_API}/api/finanzas/prestamos/${prestamoId}/cuotas/${cuotaId}/comprobante`,
+      {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      }
+    );
+    if (!res.ok) {
+      let msg = "No se pudo subir la foto del comprobante.";
+      try {
+        const body = await res.json();
+        if (body?.detail) msg = String(body.detail);
+      } catch {
+        // Ignorar JSON inválido
+      }
+      throw new Error(msg);
+    }
+  };
+
+  const adjuntarFotoDesdeFila = async (
+    prestamoId: number,
+    cuotaId: number,
+    nroCuota: number,
+    archivo: File | null
+  ) => {
+    if (!archivo) return;
+    setError(null);
+    setSubiendoFotoCuotaId(cuotaId);
+    try {
+      await subirFotoComprobanteInterno(prestamoId, cuotaId, archivo);
+      setExito(
+        `Foto/comprobante adjuntado a la cuota #${nroCuota}. Ya aparece integrada al descargar PDF o Word.`
+      );
+      setUltimoReciboPagado({ prestamoId, cuotaId, nroCuota });
+      await cargarTodo();
+    } catch (err) {
+      setError(
+        extraerMensajeError(err, "No se pudo adjuntar la foto al recibo.")
+      );
+    } finally {
+      setSubiendoFotoCuotaId(null);
     }
   };
 
@@ -785,6 +860,46 @@ export default function PaginaPrestamos() {
               </p>
             )}
 
+            <div className="bg-white border border-dashed border-neutral-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-neutral-700">
+                <Camera className="w-4 h-4 text-[#E85A28] shrink-0" />
+                <span>
+                  <strong>Foto del efectivo / comprobante (opcional):</strong>{" "}
+                  {fotoComprobantePago ? (
+                    <span className="text-emerald-700 font-semibold">
+                      {fotoComprobantePago.name}
+                    </span>
+                  ) : (
+                    "Si la adjuntas aquí, el sistema la coloca automáticamente dentro del recibo PDF y Word."
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-xs font-bold text-[#191818] cursor-pointer">
+                  <Camera className="w-3.5 h-3.5 text-[#E85A28]" />
+                  {fotoComprobantePago ? "Cambiar foto" : "Seleccionar foto"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setFotoComprobantePago(f);
+                    }}
+                  />
+                </label>
+                {fotoComprobantePago && (
+                  <button
+                    type="button"
+                    onClick={() => setFotoComprobantePago(null)}
+                    className="text-xs font-bold text-red-600 hover:underline cursor-pointer"
+                  >
+                    Quitar
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <select
                 required
@@ -977,6 +1092,41 @@ export default function PaginaPrestamos() {
                                 <span className="text-slate-500">
                                   {c.referencia_pago || "Pagada"}
                                 </span>
+                                <label
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                    c.tiene_comprobante
+                                      ? "bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100"
+                                      : "bg-neutral-100 border border-neutral-300 text-neutral-700 hover:bg-neutral-200"
+                                  }`}
+                                  title={
+                                    c.tiene_comprobante
+                                      ? "Foto/comprobante ya adjunto en el recibo. Clic para reemplazar."
+                                      : "Adjuntar foto del efectivo o comprobante para incluirla en el recibo PDF y Word"
+                                  }
+                                >
+                                  <Camera className="w-3 h-3 text-[#E85A28]" />
+                                  {subiendoFotoCuotaId === c.id
+                                    ? "Subiendo..."
+                                    : c.tiene_comprobante
+                                    ? "Foto ✓"
+                                    : "Adjuntar Foto"}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={subiendoFotoCuotaId === c.id}
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0] || null;
+                                      e.target.value = "";
+                                      void adjuntarFotoDesdeFila(
+                                        p.id,
+                                        c.id,
+                                        c.nro_cuota,
+                                        f
+                                      );
+                                    }}
+                                  />
+                                </label>
                                 <button
                                   type="button"
                                   disabled={descargandoReciboKey === `${c.id}-word`}

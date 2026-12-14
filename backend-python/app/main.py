@@ -185,6 +185,13 @@ def asegurar_columnas_compatibles() -> None:
                 conexion.execute(
                     text("ALTER TABLE catalogo_articulos ADD COLUMN stock_minimo INTEGER NOT NULL DEFAULT 2")
                 )
+    if inspector.has_table("prestamos_cuotas"):
+        columnas_pc = {col["name"] for col in inspector.get_columns("prestamos_cuotas")}
+        if "comprobante_imagen_b64" not in columnas_pc:
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text("ALTER TABLE prestamos_cuotas ADD COLUMN comprobante_imagen_b64 TEXT NULL")
+                )
     if inspector.has_table("cierres_caja"):
         columnas_cc = {col["name"] for col in inspector.get_columns("cierres_caja")}
         nuevas_cc = [
