@@ -1412,7 +1412,7 @@ def descargar_pdf_auditoria_semanal(
                     _p(d["estado_verificacion"].replace("_", " "), st_cell_bold),
                 ]
             )
-        t_dif = Table(filas_dif, colWidths=[1.9 * cm, 3.6 * cm, 6.4 * cm, 1.2 * cm, 1.2 * cm, 1.2 * cm, 3.0 * cm], repeatRows=1)
+        t_dif = Table(filas_dif, colWidths=[1.9 * cm, 4.3 * cm, 6.1 * cm, 1.1 * cm, 1.1 * cm, 1.1 * cm, 2.9 * cm], repeatRows=1)
         t_dif.setStyle(
             TableStyle(
                 [
@@ -1462,7 +1462,7 @@ def descargar_pdf_auditoria_semanal(
             )
         t_ok = Table(
             filas_ok,
-            colWidths=[2.0 * cm, 3.8 * cm, 7.7 * cm, 1.2 * cm, 1.2 * cm, 2.6 * cm],
+            colWidths=[1.9 * cm, 4.4 * cm, 7.4 * cm, 1.1 * cm, 1.1 * cm, 2.6 * cm],
             repeatRows=1,
         )
         t_ok.setStyle(

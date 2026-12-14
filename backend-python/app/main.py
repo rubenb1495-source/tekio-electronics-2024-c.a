@@ -667,6 +667,19 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 if ya_trs_c is None:
                     res_trs_c = _trs_central(bd)
                     print(f"[TRASLADO-CARGADORES-CENTRAL-1412] OK {res_trs_c}")
+
+                from app.servicios.separar_cargadores_service import (
+                    corregir_auditoria_central_y_revertir_trs_1412 as _corr_aud_c,
+                )
+
+                ya_corr_c = (
+                    bd.query(_AudSep.id)
+                    .filter(_AudSep.accion == "CORRECCION_AUD_CENTRAL_1412")
+                    .first()
+                )
+                if ya_corr_c is None:
+                    res_corr_c = _corr_aud_c(bd)
+                    print(f"[CORRECCION-AUD-CENTRAL-1412] OK {res_corr_c}")
             except Exception as _exc_sep:
                 bd.rollback()
                 print(f"[SEPARAR-CARGADORES-1412] ERROR {_exc_sep}")
@@ -3365,11 +3378,23 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
                     if aud_trs_c and aud_trs_c.detalle_nuevo_json
                     else None
                 )
+                aud_corr_c = (
+                    bd_sep.query(_AudDiag)
+                    .filter(_AudDiag.accion == "CORRECCION_AUD_CENTRAL_1412")
+                    .order_by(_AudDiag.id.desc())
+                    .first()
+                )
+                corr_central_info = (
+                    _json_diag.loads(aud_corr_c.detalle_nuevo_json)
+                    if aud_corr_c and aud_corr_c.detalle_nuevo_json
+                    else None
+                )
             finally:
                 bd_sep.close()
         except Exception:
             sep_info = None
             trs_central_info = None
+            corr_central_info = None
 
         resp["diagnostico"] = {
             "motor_bd": motor.dialect.name,
@@ -3381,6 +3406,7 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
             "auditoria_cajas_bancos": auditoria_cajas_bancos,
             "separacion_cargadores_1412": sep_info,
             "traslado_cargadores_central_1412": trs_central_info,
+            "correccion_auditoria_central_1412": corr_central_info,
             "rp_id_efectivo": configuracion.rp_id_efectivo,
             "passkey_configurado": bool(
                 configuracion.creator_email_efectivo and configuracion.rp_id_efectivo

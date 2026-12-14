@@ -385,3 +385,150 @@ def trasladar_cargadores_a_tekio_central_1412(bd: Session) -> dict[str, Any]:
     )
     bd.commit()
     return resumen
+
+
+def corregir_auditoria_central_y_revertir_trs_1412(bd: Session) -> dict[str, Any]:
+    """
+    Corrección idempotente única (14/12/2026) solicitada por Dirección:
+    1) Revierte el traslado duplicado `TRS-20261214-CARG-CENTRAL` (-2 CARG-TIPO-C y -1 CARG-DELL-PUNTA-GRUESA
+       de Tekio Central de regreso a Depósito) porque el cierre de AUD-INV-2026-S51-02 ya había dejado
+       Tekio Central en su conteo físico real (6 Tipo C y 3 Dell Punta Gruesa).
+    2) Actualiza en `AUD-INV-2026-S51-02` las filas de `CARG-TIPO-C` y `CARG-DELL-PUNTA-GRUESA`
+       para reflejar que ya estaban en tienda (`cantidad_teorica = cantidad_contada`, `diferencia = 0`,
+       `estado_verificacion = 'CONFIRMADO'`).
+    """
+    from sqlalchemy import func
+    from app.modelos import RolUsuario
+    from app.modelos_logistica import (
+        AuditoriaInventario,
+        AuditoriaInventarioDetalle,
+        EstadoTraslado,
+        Traslado,
+    )
+
+    deposito = _obtener_deposito(bd)
+    central = (
+        bd.query(Sucursal)
+        .filter(func.lower(Sucursal.nombre).like("%central%"))
+        .order_by(Sucursal.id.asc())
+        .first()
+    )
+    usr_dir = (
+        bd.query(Usuario)
+        .filter(Usuario.rol == RolUsuario.DIRECCION.value, Usuario.activo.is_(True))
+        .order_by(Usuario.id.asc())
+        .first()
+    )
+    if usr_dir is None:
+        usr_dir = bd.query(Usuario).order_by(Usuario.id.asc()).first()
+
+    # 1. Revertir traslado TRS-20261214-CARG-CENTRAL si está RECIBIDO
+    trs = (
+        bd.query(Traslado)
+        .filter(Traslado.numero_traslado == "TRS-20261214-CARG-CENTRAL")
+        .first()
+    )
+    traslado_revertido = False
+    saldos_finales: list[dict[str, Any]] = []
+    if trs is not None and trs.estado != EstadoTraslado.ANULADO.value and deposito and central:
+        for sku, cant in (("CARG-TIPO-C", 2), ("CARG-DELL-PUNTA-GRUESA", 1)):
+            art = bd.query(CatalogoArticulo).filter(func.upper(CatalogoArticulo.sku) == sku).first()
+            if art is None:
+                continue
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.TRASLADO_SALIDA.value,
+                    articulo_id=art.id,
+                    equipo_id=None,
+                    sucursal_id=central.id,
+                    cantidad=-cant,
+                    costo_unitario_usd=Decimal("0.00"),
+                    documento_ref="REV-TRS-20261214-CARG-CENTRAL",
+                    motivo="Reversión de traslado excedente tras cierre de AUD-INV-2026-S51-02",
+                    usuario_id=usr_dir.id if usr_dir else None,
+                )
+            )
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.TRASLADO_ENTRADA.value,
+                    articulo_id=art.id,
+                    equipo_id=None,
+                    sucursal_id=deposito.id,
+                    cantidad=cant,
+                    costo_unitario_usd=Decimal("0.00"),
+                    documento_ref="REV-TRS-20261214-CARG-CENTRAL",
+                    motivo="Reingreso a Depósito por reversión de TRS-20261214-CARG-CENTRAL",
+                    usuario_id=usr_dir.id if usr_dir else None,
+                )
+            )
+            bd.flush()
+            stk_c = int(
+                bd.query(func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
+                .filter(
+                    MovimientoInventario.equipo_id.is_(None),
+                    MovimientoInventario.articulo_id == art.id,
+                    MovimientoInventario.sucursal_id == central.id,
+                )
+                .scalar()
+                or 0
+            )
+            stk_d = int(
+                bd.query(func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
+                .filter(
+                    MovimientoInventario.equipo_id.is_(None),
+                    MovimientoInventario.articulo_id == art.id,
+                    MovimientoInventario.sucursal_id == deposito.id,
+                )
+                .scalar()
+                or 0
+            )
+            saldos_finales.append(
+                {"sku": art.sku, "stock_tekio_central": stk_c, "stock_deposito": stk_d}
+            )
+        trs.estado = EstadoTraslado.ANULADO.value
+        trs.motivo_anulacion = "Revertido: AUD-INV-2026-S51-02 ya reflejaba el conteo físico real (6 Tipo C y 3 Dell Punta Gruesa)."
+        traslado_revertido = True
+
+    # 2. Cuadrar AUD-INV-2026-S51-02 (CARG-TIPO-C y CARG-DELL-PUNTA-GRUESA como ya existentes / CONFIRMADO)
+    aud = (
+        bd.query(AuditoriaInventario)
+        .filter(AuditoriaInventario.codigo == "AUD-INV-2026-S51-02")
+        .first()
+    )
+    detalles_corregidos: list[dict[str, Any]] = []
+    if aud is not None:
+        dets = (
+            bd.query(AuditoriaInventarioDetalle)
+            .filter(AuditoriaInventarioDetalle.auditoria_id == aud.id)
+            .all()
+        )
+        for d in dets:
+            sku_up = (d.sku or "").strip().upper()
+            if sku_up in ("CARG-TIPO-C", "CARG-DELL-PUNTA-GRUESA") and d.cantidad_contada is not None:
+                teor_ant = int(d.cantidad_teorica or 0)
+                cont = int(d.cantidad_contada)
+                d.cantidad_teorica = cont
+                d.diferencia = 0
+                d.estado_verificacion = "CONFIRMADO"
+                detalles_corregidos.append(
+                    {"sku": sku_up, "teorico_anterior": teor_ant, "nuevo_teorico_y_contado": cont}
+                )
+
+    resumen = {
+        "ok": True,
+        "traslado_revertido": traslado_revertido,
+        "saldos_finales": saldos_finales,
+        "auditoria_codigo": aud.codigo if aud else None,
+        "detalles_corregidos": detalles_corregidos,
+    }
+    registrar_auditoria(
+        bd,
+        usuario=usr_dir,
+        modulo="LOGISTICA_AUDITORIA",
+        accion="CORRECCION_AUD_CENTRAL_1412",
+        entidad_id=str(aud.id) if aud else "GLOBAL",
+        detalle_anterior={"auditoria": "AUD-INV-2026-S51-02"},
+        detalle_nuevo=resumen,
+    )
+    bd.commit()
+    return resumen
