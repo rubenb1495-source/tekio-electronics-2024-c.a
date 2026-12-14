@@ -1402,7 +1402,7 @@ def descargar_pdf_auditoria_semanal(
                     d["estado_verificacion"],
                 ]
             )
-        t_dif = Table(filas_dif, colWidths=[2.1 * cm, 3.2 * cm, 6.2 * cm, 1.4 * cm, 1.4 * cm, 1.4 * cm, 2.8 * cm])
+        t_dif = Table(filas_dif, colWidths=[2.1 * cm, 3.2 * cm, 6.2 * cm, 1.4 * cm, 1.4 * cm, 1.4 * cm, 2.8 * cm], repeatRows=1)
         t_dif.setStyle(
             TableStyle(
                 [
@@ -1416,6 +1416,53 @@ def descargar_pdf_auditoria_semanal(
             )
         )
         elementos.append(t_dif)
+
+    # 2B. Equipos y Componentes Verificados / Confirmados (listado completo)
+    confirmados_lista = [
+        d
+        for d in data.get("detalles", [])
+        if d.get("estado_verificacion") in ("CONFIRMADO", "CONTADO")
+    ]
+    elementos.append(
+        Paragraph(
+            f"2B. Equipos y Componentes Verificados / Confirmados ({len(confirmados_lista)})",
+            st_sec,
+        )
+    )
+    if not confirmados_lista:
+        elementos.append(Paragraph("Sin ítems confirmados aún en este conteo.", st_txt))
+    else:
+        filas_ok = [["Tipo", "Serial / SKU", "Descripción", "Teór.", "Cont.", "Estado"]]
+        for d in confirmados_lista:
+            filas_ok.append(
+                [
+                    d["tipo_item"],
+                    (d["serial"] or d["sku"] or "")[:22],
+                    (d["descripcion"] or "")[:44],
+                    str(d["cantidad_teorica"] if d["cantidad_teorica"] is not None else "-"),
+                    str(d["cantidad_contada"] if d["cantidad_contada"] is not None else "-"),
+                    d["estado_verificacion"],
+                ]
+            )
+        t_ok = Table(
+            filas_ok,
+            colWidths=[2.1 * cm, 3.4 * cm, 7.6 * cm, 1.4 * cm, 1.4 * cm, 2.6 * cm],
+            repeatRows=1,
+        )
+        t_ok.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#191818")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 7.2),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F8F8")]),
+                    ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#DDDDDD")),
+                    ("ALIGN", (3, 0), (4, -1), "RIGHT"),
+                ]
+            )
+        )
+        elementos.append(t_ok)
 
     # 3. Antigüedad de Inventario (Aging)
     elementos.append(Paragraph("3. Antigüedad de Inventario (Aging)", st_sec))
