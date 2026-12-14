@@ -600,11 +600,20 @@ def _detectar_columnas_cashea(
     if col_descuento_override and col_descuento_override in encabezados:
         cols_descuento = [col_descuento_override]
     else:
-        for h, n in norm_map.items():
-            if h in (col_orden, col_neto, col_bruto):
-                continue
-            if any(p in n for p in ("descuento", "comision", "fee", "iva", "islr", "factoring", "retencion", "deduccion")):
-                cols_descuento.append(h)
+        col_desc_real = buscar_col(
+            None,
+            ("descuento real", "comision real", "deduccion real"),
+        )
+        if col_desc_real and col_desc_real not in (col_orden, col_neto, col_bruto):
+            cols_descuento = [col_desc_real]
+        else:
+            for h, n in norm_map.items():
+                if h in (col_orden, col_neto, col_bruto):
+                    continue
+                if "esperad" in n:
+                    continue
+                if any(p in n for p in ("descuento", "comision", "fee", "iva", "islr", "factoring", "retencion", "deduccion")):
+                    cols_descuento.append(h)
 
     col_fecha = buscar_col(None, ("fecha pago", "fecha liquidacion", "fecha", "date"))
     col_ref_banco = buscar_col(None, ("referencia bancaria", "ref banco", "banco", "comprobante"))
