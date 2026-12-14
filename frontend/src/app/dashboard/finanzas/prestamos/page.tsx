@@ -111,7 +111,7 @@ export default function PaginaPrestamos() {
   const [instrumentoPagoId, setInstrumentoPagoId] = useState("");
   const [referenciaPago, setReferenciaPago] = useState("");
   const [pagandoCuota, setPagandoCuota] = useState(false);
-  const [descargandoReciboId, setDescargandoReciboId] = useState<number | null>(null);
+  const [descargandoReciboKey, setDescargandoReciboKey] = useState<string | null>(null);
   const [ultimoReciboPagado, setUltimoReciboPagado] = useState<{
     prestamoId: number;
     cuotaId: number;
@@ -247,21 +247,31 @@ export default function PaginaPrestamos() {
   const descargarReciboAbono = async (
     prestamoId: number,
     cuotaId: number,
-    nroCuota: number
+    nroCuota: number,
+    formato: "pdf" | "word" = "word"
   ) => {
     setError(null);
-    setDescargandoReciboId(cuotaId);
+    const key = `${cuotaId}-${formato}`;
+    setDescargandoReciboKey(key);
     try {
+      const ruta =
+        formato === "word"
+          ? `/api/finanzas/prestamos/${prestamoId}/cuotas/${cuotaId}/recibo-word`
+          : `/api/finanzas/prestamos/${prestamoId}/cuotas/${cuotaId}/recibo-pdf`;
+      const ext = formato === "word" ? "docx" : "pdf";
       await descargarPdfApi(
-        `/api/finanzas/prestamos/${prestamoId}/cuotas/${cuotaId}/recibo-pdf`,
-        `Recibo_Prestamo_${prestamoId}_Cuota_${nroCuota}.pdf`
+        ruta,
+        `Recibo_Prestamo_${prestamoId}_Cuota_${nroCuota}.${ext}`
       );
     } catch (err) {
       setError(
-        extraerMensajeError(err, "No se pudo generar el recibo de pago en PDF.")
+        extraerMensajeError(
+          err,
+          `No se pudo generar el recibo de pago en ${formato === "word" ? "Word" : "PDF"}.`
+        )
       );
     } finally {
-      setDescargandoReciboId(null);
+      setDescargandoReciboKey(null);
     }
   };
 
@@ -424,23 +434,44 @@ export default function PaginaPrestamos() {
             <span>{exito}</span>
           </div>
           {ultimoReciboPagado && (
-            <button
-              type="button"
-              disabled={descargandoReciboId === ultimoReciboPagado.cuotaId}
-              onClick={() =>
-                void descargarReciboAbono(
-                  ultimoReciboPagado.prestamoId,
-                  ultimoReciboPagado.cuotaId,
-                  ultimoReciboPagado.nroCuota
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-            >
-              <FileText className="w-3.5 h-3.5 text-[#E85A28]" />
-              {descargandoReciboId === ultimoReciboPagado.cuotaId
-                ? "Generando PDF..."
-                : "Descargar Recibo PDF"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={descargandoReciboKey === `${ultimoReciboPagado.cuotaId}-word`}
+                onClick={() =>
+                  void descargarReciboAbono(
+                    ultimoReciboPagado.prestamoId,
+                    ultimoReciboPagado.cuotaId,
+                    ultimoReciboPagado.nroCuota,
+                    "word"
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                {descargandoReciboKey === `${ultimoReciboPagado.cuotaId}-word`
+                  ? "Generando Word..."
+                  : "Recibo Word (Media Carta)"}
+              </button>
+              <button
+                type="button"
+                disabled={descargandoReciboKey === `${ultimoReciboPagado.cuotaId}-pdf`}
+                onClick={() =>
+                  void descargarReciboAbono(
+                    ultimoReciboPagado.prestamoId,
+                    ultimoReciboPagado.cuotaId,
+                    ultimoReciboPagado.nroCuota,
+                    "pdf"
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#E85A28]" />
+                {descargandoReciboKey === `${ultimoReciboPagado.cuotaId}-pdf`
+                  ? "Generando PDF..."
+                  : "Recibo PDF"}
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -948,17 +979,31 @@ export default function PaginaPrestamos() {
                                 </span>
                                 <button
                                   type="button"
-                                  disabled={descargandoReciboId === c.id}
+                                  disabled={descargandoReciboKey === `${c.id}-word`}
                                   onClick={() =>
-                                    void descargarReciboAbono(p.id, c.id, c.nro_cuota)
+                                    void descargarReciboAbono(p.id, c.id, c.nro_cuota, "word")
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                  title="Generar recibo editable en Word (Media Carta) para adjuntar foto o comprobante"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  {descargandoReciboKey === `${c.id}-word`
+                                    ? "Generando..."
+                                    : "Word"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={descargandoReciboKey === `${c.id}-pdf`}
+                                  onClick={() =>
+                                    void descargarReciboAbono(p.id, c.id, c.nro_cuota, "pdf")
                                   }
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#191818] hover:bg-neutral-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                                  title="Generar recibo de pago en PDF"
+                                  title="Generar recibo de pago en PDF (Media Carta)"
                                 >
                                   <FileText className="w-3 h-3 text-[#E85A28]" />
-                                  {descargandoReciboId === c.id
+                                  {descargandoReciboKey === `${c.id}-pdf`
                                     ? "Generando..."
-                                    : "Recibo PDF"}
+                                    : "PDF"}
                                 </button>
                               </>
                             )}

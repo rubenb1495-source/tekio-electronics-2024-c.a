@@ -720,22 +720,11 @@ def pagar_cuota_prestamo(
     return _serializar_prestamo(prestamo_full)
 
 
-@enrutador.get("/prestamos/{prestamo_id}/cuotas/{cuota_id}/recibo-pdf")
-def descargar_recibo_abono_prestamo_pdf(
+def _preparar_datos_recibo_abono(
+    bd: Session,
     prestamo_id: int,
     cuota_id: int,
-    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
-    bd: Session = Depends(obtener_bd),
-) -> Response:
-    """Genera un Recibo de Pago / Abono en PDF con branding Tekio para una cuota pagada."""
-    import io
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import letter
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.lib.units import cm
-    from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-    from app.utils.pdf_branding import dibujar_marca_de_agua
-
+) -> dict[str, Any]:
     cuota = (
         bd.query(PrestamoCuota)
         .options(
@@ -800,217 +789,79 @@ def descargar_recibo_abono_prestamo_pdf(
     ref_str = (cuota.referencia_pago or "").strip() or f"PREST-{prestamo.id}-C{cuota.nro_cuota}"
     inst_nombre = inst_obj.nombre if inst_obj else "Caja / Banco"
     moneda_pago = pago_obj.moneda if pago_obj else (inst_obj.moneda if inst_obj else "USD")
-
-    negro = colors.HexColor("#191818")
-    naranja = colors.HexColor("#E85A28")
-    gris_claro = colors.HexColor("#F7F7F7")
-    gris_borde = colors.HexColor("#DCDCDC")
-    crema = colors.HexColor("#FDF0EB")
-
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buf,
-        pagesize=letter,
-        leftMargin=1.8 * cm,
-        rightMargin=1.8 * cm,
-        topMargin=1.6 * cm,
-        bottomMargin=1.8 * cm,
-        title=f"Recibo de Pago {nro_recibo}",
-        author="Tekio Electronics 2024, C.A.",
-    )
-    base = getSampleStyleSheet()
-    st_empresa = ParagraphStyle("RecEmp", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=11, textColor=colors.white)
-    st_emp_sub = ParagraphStyle("RecEmpSub", parent=base["Normal"], fontName="Helvetica", fontSize=8.5, textColor=colors.HexColor("#E5E7EB"))
-    st_num = ParagraphStyle("RecNum", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=11, alignment=2, textColor=naranja)
-    st_num_sub = ParagraphStyle("RecNumSub", parent=base["Normal"], fontName="Helvetica", fontSize=8.5, alignment=2, textColor=colors.white)
-    st_sec = ParagraphStyle("RecSec", parent=base["Heading2"], fontName="Helvetica-Bold", fontSize=10, textColor=naranja, spaceBefore=10, spaceAfter=4)
-    st_cell = ParagraphStyle("RecCell", parent=base["Normal"], fontName="Helvetica", fontSize=9, leading=12.5, textColor=negro)
-    st_cell_b = ParagraphStyle("RecCellB", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=9, leading=12.5, textColor=negro)
-    st_cell_r = ParagraphStyle("RecCellR", parent=base["Normal"], fontName="Helvetica", fontSize=9, leading=12.5, alignment=2, textColor=negro)
-    st_cell_rb = ParagraphStyle("RecCellRB", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=10, leading=13, alignment=2, textColor=naranja)
-    st_pie = ParagraphStyle("RecPie", parent=base["Normal"], fontName="Helvetica", fontSize=8, alignment=1, textColor=colors.HexColor("#6B7280"))
-
-    # Encabezado corporativo
-    header_tbl = Table(
-        [
-            [
-                Paragraph(
-                    "<b>TEKIO ELECTRONICS 2024, C.A.</b><br/>"
-                    "<font size='8.5' color='#E5E7EB'>RIF: J-50637518-4 · C.C. Freemarket, Naguanagua, Carabobo</font>",
-                    st_empresa,
-                ),
-                Paragraph(
-                    f"<font color='#E85A28'><b>RECIBO DE ABONO</b></font><br/>"
-                    f"<font size='9' color='#FFFFFF'><b>{nro_recibo}</b></font><br/>"
-                    f"<font size='8' color='#E5E7EB'>Fecha de pago: {fecha_pago_str}</font>",
-                    st_num_sub,
-                ),
-            ]
-        ],
-        colWidths=[11.0 * cm, 7.0 * cm],
-    )
-    header_tbl.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), negro),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 12),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 12),
-                ("TOPPADDING", (0, 0), (-1, -1), 10),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
-                ("LINEBELOW", (0, 0), (-1, -1), 2.5, naranja),
-            ]
-        )
+    estado_saldo_txt = (
+        "LIQUIDADO ($0.00)"
+        if saldo_pendiente <= Decimal("0.00")
+        else f"${float(saldo_pendiente):,.2f} USD"
     )
 
-    elementos: list[Any] = [header_tbl, Spacer(1, 0.45 * cm)]
-
-    # Datos del Préstamo y Acreedor
-    elementos.append(Paragraph("1. DATOS DEL PRÉSTAMO Y BENEFICIARIO", st_sec))
-    tasa_mensual_pct = (Decimal(str(prestamo.tasa_interes_anual_pct or 0)) / Decimal("12")).quantize(Decimal("0.01"))
-    datos_tbl = Table(
-        [
-            [Paragraph("Acreedor / Beneficiario:", st_cell_b), Paragraph(str(prestamo.acreedor), st_cell), Paragraph("Préstamo N°:", st_cell_b), Paragraph(f"#{prestamo.id}", st_cell)],
-            [Paragraph("Monto Principal:", st_cell_b), Paragraph(f"${float(prestamo.monto_principal_usd):,.2f} USD", st_cell), Paragraph("Tasa Mensual:", st_cell_b), Paragraph(f"{float(tasa_mensual_pct):.2f}%", st_cell)],
-            [Paragraph("Fecha de Inicio:", st_cell_b), Paragraph(prestamo.fecha_inicio.isoformat(), st_cell), Paragraph("Cuota / Abono:", st_cell_b), Paragraph(f"#{cuota.nro_cuota} (Vence {cuota.fecha_vencimiento.isoformat()})", st_cell)],
-            [Paragraph("Cuenta / Banco Pago:", st_cell_b), Paragraph(f"{inst_nombre} ({moneda_pago})", st_cell), Paragraph("Referencia:", st_cell_b), Paragraph(ref_str, st_cell)],
-        ],
-        colWidths=[3.8 * cm, 5.7 * cm, 3.2 * cm, 5.3 * cm],
-    )
-    datos_tbl.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), gris_claro),
-                ("BOX", (0, 0), (-1, -1), 0.6, gris_borde),
-                ("INNERGRID", (0, 0), (-1, -1), 0.35, gris_borde),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 7),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-            ]
-        )
-    )
-    elementos.append(datos_tbl)
-    elementos.append(Spacer(1, 0.35 * cm))
-
-    # Desglose del Abono
-    elementos.append(Paragraph(f"2. DETALLE DEL PAGO REALIZADO ({modalidad_txt.upper()})", st_sec))
-    filas_detalle: list[list[Any]] = [
-        [
-            Paragraph('<font color="white"><b>Concepto</b></font>', st_cell),
-            Paragraph('<font color="white"><b>Monto (USD)</b></font>', st_cell_r),
-        ],
-        [
-            Paragraph(f"Abono / Amortización a Capital (Cuota #{cuota.nro_cuota})", st_cell),
-            Paragraph(f"${float(capital_pagado_cuota):,.2f}", st_cell_r),
-        ],
-        [
-            Paragraph(f"Intereses Financieros del Período (Cuota #{cuota.nro_cuota})", st_cell),
-            Paragraph(f"${float(interes_pagado_cuota):,.2f}", st_cell_r),
-        ],
-        [
-            Paragraph("<b>TOTAL ABONADO EN ESTE RECIBO (USD)</b>", st_cell_b),
-            Paragraph(f"<b>${float(total_abonado):,.2f} USD</b>", st_cell_rb),
-        ],
-    ]
+    monto_bs = None
+    tasa_bcv = None
     if pago_obj is not None and str(pago_obj.moneda).upper() == "BS":
-        filas_detalle.append(
-            [
-                Paragraph(
-                    f"Equivalente pagado en Bolívares (Tasa BCV: Bs. {float(pago_obj.tasa_bcv_dia or 0):,.4f})",
-                    st_cell,
-                ),
-                Paragraph(f"Bs. {float(pago_obj.monto_moneda_origen or 0):,.2f}", st_cell_r),
-            ]
-        )
+        monto_bs = Decimal(str(pago_obj.monto_moneda_origen or 0)).quantize(Decimal("0.01"))
+        tasa_bcv = Decimal(str(pago_obj.tasa_bcv_dia or 0))
 
-    det_tbl = Table(filas_detalle, colWidths=[13.0 * cm, 5.0 * cm])
-    det_tbl.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), negro),
-                ("BACKGROUND", (0, 3), (-1, 3), crema),
-                ("BOX", (0, 0), (-1, -1), 0.7, gris_borde),
-                ("INNERGRID", (0, 0), (-1, -1), 0.4, gris_borde),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                ("TOPPADDING", (0, 0), (-1, -1), 6),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-            ]
-        )
-    )
-    elementos.append(det_tbl)
-    elementos.append(Spacer(1, 0.35 * cm))
+    return {
+        "nro_recibo": nro_recibo,
+        "prestamo_id": prestamo.id,
+        "nro_cuota": cuota.nro_cuota,
+        "acreedor": str(prestamo.acreedor),
+        "principal_usd": Decimal(str(prestamo.monto_principal_usd or 0)).quantize(Decimal("0.01")),
+        "capital_usd": capital_pagado_cuota,
+        "interes_usd": interes_pagado_cuota,
+        "total_usd": total_abonado,
+        "capital_acumulado_usd": capital_pagado_total,
+        "saldo_pendiente_usd": saldo_pendiente,
+        "estado_saldo_txt": estado_saldo_txt,
+        "cuotas_pagadas": cuotas_pagadas,
+        "cuotas_totales": cuotas_totales,
+        "modalidad_txt": modalidad_txt,
+        "fecha_pago": fecha_pago_str,
+        "fecha_emision": fecha_emision_str,
+        "referencia": ref_str,
+        "inst_nombre": inst_nombre,
+        "moneda_pago": moneda_pago,
+        "monto_bs": monto_bs,
+        "tasa_bcv": tasa_bcv,
+    }
 
-    # Estado actualizado del préstamo
-    elementos.append(Paragraph("3. ESTADO ACTUALIZADO DEL PRÉSTAMO", st_sec))
-    estado_txt = "LIQUIDADO ($0.00)" if saldo_pendiente <= Decimal("0.00") else f"${float(saldo_pendiente):,.2f} USD"
-    saldo_tbl = Table(
-        [
-            [
-                Paragraph("Capital Acumulado Pagado:", st_cell_b),
-                Paragraph(f"${float(capital_pagado_total):,.2f} USD", st_cell),
-                Paragraph("Saldo de Capital Pendiente:", st_cell_b),
-                Paragraph(f"<b>{estado_txt}</b>", st_cell),
-            ],
-            [
-                Paragraph("Cuotas Pagadas:", st_cell_b),
-                Paragraph(f"{cuotas_pagadas} de {cuotas_totales}", st_cell),
-                Paragraph("Estado del Préstamo:", st_cell_b),
-                Paragraph(str(prestamo.estado), st_cell),
-            ],
-        ],
-        colWidths=[4.5 * cm, 4.5 * cm, 4.8 * cm, 4.2 * cm],
-    )
-    saldo_tbl.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), colors.white),
-                ("BOX", (0, 0), (-1, -1), 0.6, gris_borde),
-                ("INNERGRID", (0, 0), (-1, -1), 0.35, gris_borde),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 7),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-            ]
-        )
-    )
-    elementos.append(saldo_tbl)
 
-    if prestamo.notas and prestamo.notas.strip():
-        elementos.append(Spacer(1, 0.25 * cm))
-        elementos.append(Paragraph(f"<b>Notas del préstamo:</b> {prestamo.notas.strip()}", st_cell))
+@enrutador.get("/prestamos/{prestamo_id}/cuotas/{cuota_id}/recibo-pdf")
+def descargar_recibo_abono_prestamo_pdf(
+    prestamo_id: int,
+    cuota_id: int,
+    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera un Recibo de Pago / Abono en PDF tamaño Media Carta (8.5 x 5.5 in)."""
+    from app.utils.recibo_prestamo_doc import generar_recibo_prestamo_pdf
 
-    elementos.append(Spacer(1, 1.4 * cm))
-    firmas_tbl = Table(
-        [
-            [
-                Paragraph("________________________________________<br/><b>Entregado por</b><br/>Tekio Electronics 2024, C.A.", st_pie),
-                Paragraph(f"________________________________________<br/><b>Recibido conforme</b><br/>{prestamo.acreedor}", st_pie),
-            ]
-        ],
-        colWidths=[9.0 * cm, 9.0 * cm],
-    )
-    firmas_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
-    elementos.append(firmas_tbl)
-    elementos.append(Spacer(1, 0.5 * cm))
-    elementos.append(HRFlowable(width="100%", thickness=0.5, color=gris_borde, spaceAfter=4))
-    elementos.append(
-        Paragraph(
-            f"Documento generado por el sistema administrativo de Tekio Electronics · Emitido el {fecha_emision_str} · Ref: {ref_str}",
-            st_pie,
-        )
-    )
-
-    doc.build(elementos, onFirstPage=dibujar_marca_de_agua, onLaterPages=dibujar_marca_de_agua)
-    pdf_bytes = buf.getvalue()
-    nombre_archivo = f"Recibo_Prestamo_{prestamo.id}_Cuota_{cuota.nro_cuota}.pdf"
+    datos = _preparar_datos_recibo_abono(bd, prestamo_id, cuota_id)
+    pdf_bytes = generar_recibo_prestamo_pdf(datos)
+    nombre_archivo = f"Recibo_Prestamo_{datos['prestamo_id']}_Cuota_{datos['nro_cuota']}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nombre_archivo}"'},
+    )
+
+
+@enrutador.get("/prestamos/{prestamo_id}/cuotas/{cuota_id}/recibo-word")
+def descargar_recibo_abono_prestamo_word(
+    prestamo_id: int,
+    cuota_id: int,
+    _usuario: Usuario = Depends(require_permiso(Permiso.VER_FINANZAS_GLOBALES)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera un Recibo de Pago / Abono editable en Word (.docx) tamaño Media Carta con espacio para foto."""
+    from app.utils.recibo_prestamo_doc import generar_recibo_prestamo_docx
+
+    datos = _preparar_datos_recibo_abono(bd, prestamo_id, cuota_id)
+    docx_bytes = generar_recibo_prestamo_docx(datos)
+    nombre_archivo = f"Recibo_Prestamo_{datos['prestamo_id']}_Cuota_{datos['nro_cuota']}.docx"
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{nombre_archivo}"'},
     )
 

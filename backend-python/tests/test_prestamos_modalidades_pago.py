@@ -209,3 +209,18 @@ def test_prestamo_solo_interes_en_ultima_cuota_extiende_plazo(cliente: TestClien
     assert r_pdf_ok.status_code == 200, r_pdf_ok.text
     assert r_pdf_ok.headers["content-type"].startswith("application/pdf")
     assert r_pdf_ok.content.startswith(b"%PDF")
+
+    # Recibo Word (.docx Media Carta editable para adjuntar foto/comprobante)
+    import io
+    import zipfile
+
+    r_word_ok = cliente.get(
+        f"/api/finanzas/prestamos/{p['id']}/cuotas/{cuota_1['id']}/recibo-word",
+        headers=cab_dir,
+    )
+    assert r_word_ok.status_code == 200, r_word_ok.text
+    assert "wordprocessingml.document" in r_word_ok.headers["content-type"]
+    with zipfile.ZipFile(io.BytesIO(r_word_ok.content), "r") as zf:
+        doc_xml = zf.read("word/document.xml").decode("utf-8")
+    assert 'w:w="12240" w:h="7920"' in doc_xml
+    assert "FOTO DEL EFECTIVO" in doc_xml
