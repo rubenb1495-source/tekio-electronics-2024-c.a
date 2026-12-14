@@ -3337,8 +3337,8 @@ def verificar_salud(diagnostico: bool = False) -> dict[str, object]:
                     .first()
                 )
                 sep_info = (
-                    _json_diag.loads(aud_sep.detalle_nuevo)
-                    if aud_sep and aud_sep.detalle_nuevo
+                    _json_diag.loads(aud_sep.detalle_nuevo_json)
+                    if aud_sep and aud_sep.detalle_nuevo_json
                     else None
                 )
             finally:
