@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CreditCard,
   FileSpreadsheet,
+  FileText,
   Pencil,
   Plus,
   Trash2,
@@ -110,6 +111,12 @@ export default function PaginaPrestamos() {
   const [instrumentoPagoId, setInstrumentoPagoId] = useState("");
   const [referenciaPago, setReferenciaPago] = useState("");
   const [pagandoCuota, setPagandoCuota] = useState(false);
+  const [descargandoReciboId, setDescargandoReciboId] = useState<number | null>(null);
+  const [ultimoReciboPagado, setUltimoReciboPagado] = useState<{
+    prestamoId: number;
+    cuotaId: number;
+    nroCuota: number;
+  } | null>(null);
 
   const cargarTodo = useCallback(async () => {
     setCargando(true);
@@ -220,6 +227,11 @@ export default function PaginaPrestamos() {
       setExito(
         `Cuota #${cuotaSeleccionada.cuota.nro_cuota} de ${cuotaSeleccionada.acreedor} pagada (${etiqueta}) y contabilizada.`
       );
+      setUltimoReciboPagado({
+        prestamoId: cuotaSeleccionada.prestamoId,
+        cuotaId: cuotaSeleccionada.cuota.id,
+        nroCuota: cuotaSeleccionada.cuota.nro_cuota,
+      });
       setCuotaSeleccionada(null);
       setModalidadPago("CUOTA_COMPLETA");
       setMontoCapitalAbono("");
@@ -229,6 +241,27 @@ export default function PaginaPrestamos() {
       setError(extraerMensajeError(err, "No se pudo registrar el pago de la cuota."));
     } finally {
       setPagandoCuota(false);
+    }
+  };
+
+  const descargarReciboAbono = async (
+    prestamoId: number,
+    cuotaId: number,
+    nroCuota: number
+  ) => {
+    setError(null);
+    setDescargandoReciboId(cuotaId);
+    try {
+      await descargarPdfApi(
+        `/api/finanzas/prestamos/${prestamoId}/cuotas/${cuotaId}/recibo-pdf`,
+        `Recibo_Prestamo_${prestamoId}_Cuota_${nroCuota}.pdf`
+      );
+    } catch (err) {
+      setError(
+        extraerMensajeError(err, "No se pudo generar el recibo de pago en PDF.")
+      );
+    } finally {
+      setDescargandoReciboId(null);
     }
   };
 
@@ -385,9 +418,30 @@ export default function PaginaPrestamos() {
         </div>
       )}
       {exito && (
-        <div className="flex items-center gap-2.5 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-700">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{exito}</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-700">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{exito}</span>
+          </div>
+          {ultimoReciboPagado && (
+            <button
+              type="button"
+              disabled={descargandoReciboId === ultimoReciboPagado.cuotaId}
+              onClick={() =>
+                void descargarReciboAbono(
+                  ultimoReciboPagado.prestamoId,
+                  ultimoReciboPagado.cuotaId,
+                  ultimoReciboPagado.nroCuota
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#191818] hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#E85A28]" />
+              {descargandoReciboId === ultimoReciboPagado.cuotaId
+                ? "Generando PDF..."
+                : "Descargar Recibo PDF"}
+            </button>
+          )}
         </div>
       )}
 
@@ -888,9 +942,25 @@ export default function PaginaPrestamos() {
                                 Pagar Cuota
                               </button>
                             ) : (
-                              <span className="text-slate-500">
-                                {c.referencia_pago || "Pagada"}
-                              </span>
+                              <>
+                                <span className="text-slate-500">
+                                  {c.referencia_pago || "Pagada"}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={descargandoReciboId === c.id}
+                                  onClick={() =>
+                                    void descargarReciboAbono(p.id, c.id, c.nro_cuota)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#191818] hover:bg-neutral-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                  title="Generar recibo de pago en PDF"
+                                >
+                                  <FileText className="w-3 h-3 text-[#E85A28]" />
+                                  {descargandoReciboId === c.id
+                                    ? "Generando..."
+                                    : "Recibo PDF"}
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>

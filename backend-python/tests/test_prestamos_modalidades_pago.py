@@ -194,3 +194,18 @@ def test_prestamo_solo_interes_en_ultima_cuota_extiende_plazo(cliente: TestClien
     assert pendientes[0]["capital_usd"] == 500.0
     assert pendientes[0]["interes_usd"] == 20.0
     _verificar_balance_cuadrado(cliente, cab_dir)
+
+    # Recibo PDF: 400 si está pendiente, 200 application/pdf si ya fue pagada
+    r_pdf_pend = cliente.get(
+        f"/api/finanzas/prestamos/{p['id']}/cuotas/{pendientes[0]['id']}/recibo-pdf",
+        headers=cab_dir,
+    )
+    assert r_pdf_pend.status_code == 400
+
+    r_pdf_ok = cliente.get(
+        f"/api/finanzas/prestamos/{p['id']}/cuotas/{cuota_1['id']}/recibo-pdf",
+        headers=cab_dir,
+    )
+    assert r_pdf_ok.status_code == 200, r_pdf_ok.text
+    assert r_pdf_ok.headers["content-type"].startswith("application/pdf")
+    assert r_pdf_ok.content.startswith(b"%PDF")
