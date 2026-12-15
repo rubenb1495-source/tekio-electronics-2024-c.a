@@ -1317,7 +1317,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 (_d(2026, 12, 4), _D("65230.80"), _D("60.00"), _D("1087.18"), "994360", "406592", "Cambio Bs/USDT · 04/12/26"),
             ]
             for f_op, m_bs, m_usdt, tasa_op, ref_out, ref_in, desc_op in cambios:
-                if not bd.query(_PG).filter(_PG.referencia == ref_out, _PG.anulado.is_(False)).first():
+                if not bd.query(_PG).filter(_PG.referencia == ref_out).first():
                     bd.add(
                         _PG(
                             venta_id=None,
@@ -1338,7 +1338,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         )
                     )
                     creados_sync.append(f"CAMBIO_OUT:{ref_out}")
-                if not bd.query(_PG).filter(_PG.referencia == ref_in, _PG.anulado.is_(False)).first():
+                if not bd.query(_PG).filter(_PG.referencia == ref_in).first():
                     bd.add(
                         _PG(
                             venta_id=None,
@@ -1362,7 +1362,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
 
             # B) Nómina faltante: Caira Romero $50 Binance (01/12/26)
             ref_caira = "468816015131779072"
-            if not bd.query(_PG).filter(_PG.referencia == ref_caira, _PG.anulado.is_(False)).first():
+            if not bd.query(_PG).filter(_PG.referencia == ref_caira).first():
                 bd.add(
                     _PG(
                         venta_id=None,
