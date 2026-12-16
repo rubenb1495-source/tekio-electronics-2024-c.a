@@ -8,13 +8,16 @@ import {
   ExternalLink,
   Eye,
   FileDown,
+  FileSpreadsheet,
   Pencil,
   Plus,
   Search,
   UserPlus,
   Users,
+  X,
   Zap,
 } from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
 import ModalEditarDescripcion, {
   type ObjetivoEdicionDescripcion,
 } from "@/componentes/ModalEditarDescripcion";
@@ -168,8 +171,22 @@ function quincenaDesdeFecha(fechaIso: string): string {
 }
 
 export default function PaginaNominaLaboral() {
+  const { usuario } = usarSesion();
+  const esDireccionOAdmin =
+    usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION";
   const hoy = fechaHoyCaracas();
   const [empleados, setEmpleados] = useState<EmpleadoNomina[]>([]);
+
+  // Modal Exportar Reporte Integral de Personal (.xlsx)
+  const [modalExcelAbierto, setModalExcelAbierto] = useState(false);
+  const [excelDesde, setExcelDesde] = useState(() => {
+    const [a, m, d] = hoy.split("-");
+    return `${a}-${m}-${Number(d) <= 15 ? "01" : "16"}`;
+  });
+  const [excelHasta, setExcelHasta] = useState(hoy);
+  const [excelEmpleadoId, setExcelEmpleadoId] = useState("");
+  const [excelSoloPendientes, setExcelSoloPendientes] = useState(true);
+  const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [periodos, setPeriodos] = useState<PeriodoNomina[]>([]);
   const [usuarios, setUsuarios] = useState<UsuarioOperativo[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
@@ -530,6 +547,33 @@ export default function PaginaNominaLaboral() {
     }
   };
 
+  const descargarExcelIntegral = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setError(null);
+    setDescargandoExcel(true);
+    try {
+      const qs = new URLSearchParams();
+      if (excelDesde) qs.set("fecha_desde", excelDesde);
+      if (excelHasta) qs.set("fecha_hasta", excelHasta);
+      if (excelEmpleadoId) qs.set("empleado_id", excelEmpleadoId);
+      qs.set("solo_pendientes", String(excelSoloPendientes));
+      await descargarPdfApi(
+        `/api/nomina/exportar-detalle-integral-excel?${qs.toString()}`,
+        `Reporte_Integral_Personal_${excelDesde}_al_${excelHasta}.xlsx`
+      );
+      setModalExcelAbierto(false);
+      setExito("Reporte Integral de Personal (.xlsx) descargado correctamente.");
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo generar el Reporte Integral de Personal en Excel."
+      );
+    } finally {
+      setDescargandoExcel(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -543,6 +587,17 @@ export default function PaginaNominaLaboral() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {esDireccionOAdmin && (
+            <button
+              type="button"
+              onClick={() => setModalExcelAbierto(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-xs font-black cursor-pointer shadow-xs"
+              title="Exportar Excel Integral de Personal (5 pestañas: Resumen, Nómina, Comisiones, ST/Prep y Adelantos)"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[#E85A28]" />
+              Excel Integral Personal
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1428,6 +1483,110 @@ export default function PaginaNominaLaboral() {
           await cargar();
         }}
       />
+
+      {/* Modal Exportar Reporte Integral de Personal (.xlsx) */}
+      {modalExcelAbierto && esDireccionOAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-[#191818] flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-[#E85A28]" />
+                  Exportar Reporte Integral de Personal (.xlsx)
+                </h3>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  Incluye 5 pestañas: Resumen a Pagar, Detalle Nómina, Comisiones Ventas, Servicio Técnico/Prep y Adelantos/Por Cobrar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalExcelAbierto(false)}
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 cursor-pointer"
+                aria-label="Cerrar modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={descargarExcelIntegral} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Fecha desde
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={excelDesde}
+                    onChange={(e) => setExcelDesde(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Fecha hasta
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={excelHasta}
+                    onChange={(e) => setExcelHasta(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Personal (opcional)
+                </label>
+                <select
+                  value={excelEmpleadoId}
+                  onChange={(e) => setExcelEmpleadoId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs"
+                >
+                  <option value="">Todo el personal</option>
+                  {empleados.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.usuario_nombre} · {emp.cargo || emp.usuario_rol}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-neutral-700 bg-neutral-50 border border-neutral-200 rounded-xl px-3 py-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={excelSoloPendientes}
+                  onChange={(e) => setExcelSoloPendientes(e.target.checked)}
+                  className="rounded border-neutral-300"
+                />
+                <span>
+                  Solo montos pendientes por pagar (desmarca para incluir también lo ya pagado en el período)
+                </span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalExcelAbierto(false)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={descargandoExcel}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#D14D1F] text-white text-xs font-black disabled:opacity-50 cursor-pointer"
+                >
+                  <FileDown className="w-4 h-4" />
+                  {descargandoExcel ? "Generando Excel..." : "Descargar Excel (.xlsx)"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
