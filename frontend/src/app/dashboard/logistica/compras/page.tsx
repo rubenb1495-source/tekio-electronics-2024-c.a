@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   Laptop,
+  PackageCheck,
   Plus,
   ScanBarcode,
   ShoppingBag,
@@ -15,9 +16,11 @@ import {
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import ModalEquiposCompra from "@/components/ModalEquiposCompra";
+import { ModalAbonarCxpMercancia } from "@/components/ModalesCompensacionCxcCxp";
 import PanelImportacionMasiva from "@/components/PanelImportacionMasiva";
 import PanelRequisicionesRepuestos from "@/components/PanelRequisicionesRepuestos";
 import PanelTrackingsInternacionales from "@/components/PanelTrackingsInternacionales";
+import { usePermisos } from "@/lib/permisos";
 import {
   ErrorApi,
   fechaHoyCaracas,
@@ -101,8 +104,10 @@ interface PrestamoBasico {
 }
 
 export default function PaginaCompras() {
+  const { esDireccion, esAdmin } = usePermisos();
   const [pestana, setPestana] = useState<"COMPRAS" | "REQUISICIONES">("COMPRAS");
   const [compras, setCompras] = useState<CompraResumen[]>([]);
+  const [cxpMercancia, setCxpMercancia] = useState<CompraResumen | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [proveedores, setProveedores] = useState<Tercero[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
@@ -995,6 +1000,16 @@ export default function PaginaCompras() {
                         <Laptop className="w-3.5 h-3.5" />
                         Equipos / Editar
                       </button>
+                      {(esDireccion || esAdmin) && (c.saldo_pendiente_usd ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setCxpMercancia(c)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-50 hover:bg-[#E85A28] text-[#C9461A] hover:text-white border border-orange-200 text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          Abonar con Mercancía
+                        </button>
+                      )}
                       {c.estado === "EN_TRANSITO" && (
                         <button
                           type="button"
@@ -1570,6 +1585,21 @@ export default function PaginaCompras() {
           sucursales={sucursales}
           alCerrar={() => setCompraEquiposModal(null)}
           alActualizarCompra={() => void cargarDatos()}
+        />
+      )}
+      {cxpMercancia && (
+        <ModalAbonarCxpMercancia
+          cxp={{
+            id: cxpMercancia.id,
+            numero_compra: cxpMercancia.numero_compra,
+            proveedor: cxpMercancia.proveedor,
+            saldo_pendiente_usd: Number(cxpMercancia.saldo_pendiente_usd ?? 0),
+          }}
+          alCerrar={() => setCxpMercancia(null)}
+          alCompletar={() => {
+            setExito("Abono de CxP con mercancía registrado correctamente.");
+            void cargarDatos();
+          }}
         />
       )}
         </>

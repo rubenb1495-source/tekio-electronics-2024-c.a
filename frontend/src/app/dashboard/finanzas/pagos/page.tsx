@@ -3,10 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeftRight,
   CheckCircle2,
   CheckSquare,
   Copy,
   FileSpreadsheet,
+  PackageCheck,
   Pencil,
   Plus,
   X,
@@ -15,6 +17,10 @@ import BuscadorTabla from "@/componentes/BuscadorTabla";
 import ModalEditarDescripcion, {
   type ObjetivoEdicionDescripcion,
 } from "@/componentes/ModalEditarDescripcion";
+import {
+  ModalCobrarCxcMercancia,
+  ModalCruzarCxcCxp,
+} from "@/components/ModalesCompensacionCxcCxp";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import {
@@ -55,6 +61,8 @@ export default function PaginaFinanzasPagos() {
   const [guardandoModal, setGuardandoModal] = useState(false);
 
   const [cxcAbono, setCxcAbono] = useState<CuentaPorCobrarResumen | null>(null);
+  const [cxcMercancia, setCxcMercancia] = useState<CuentaPorCobrarResumen | null>(null);
+  const [cxcCruzar, setCxcCruzar] = useState<CuentaPorCobrarResumen | null>(null);
   const [instAbono, setInstAbono] = useState("");
   const [montoAbono, setMontoAbono] = useState("");
   const [refAbono, setRefAbono] = useState("");
@@ -563,6 +571,26 @@ export default function PaginaFinanzasPagos() {
                           Editar
                         </button>
                       )}
+                      {(esDireccion || esAdmin) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setCxcMercancia(c)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-orange-200 bg-orange-50 hover:bg-orange-100 text-[#C9461A] text-xs font-bold cursor-pointer"
+                          >
+                            <PackageCheck className="w-3.5 h-3.5" />
+                            Cobrar con Mercancía
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCxcCruzar(c)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold cursor-pointer"
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                            Cruzar con CxP
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -894,6 +922,37 @@ export default function PaginaFinanzasPagos() {
           await cargarDatos();
         }}
       />
+      {cxcMercancia && (
+        <ModalCobrarCxcMercancia
+          cxc={{
+            id: cxcMercancia.id,
+            numero_venta: cxcMercancia.numero_venta || `CXC-${cxcMercancia.id}`,
+            cliente: cxcMercancia.cliente || "Cliente",
+            saldo_pendiente_usd: Number(cxcMercancia.saldo_pendiente_usd),
+          }}
+          sucursales={sucursales}
+          alCerrar={() => setCxcMercancia(null)}
+          alCompletar={() => {
+            setExito("Cobro de CxC con mercancía aplicado correctamente.");
+            void cargarDatos();
+          }}
+        />
+      )}
+      {cxcCruzar && (
+        <ModalCruzarCxcCxp
+          cxc={{
+            id: cxcCruzar.id,
+            numero_venta: cxcCruzar.numero_venta || `CXC-${cxcCruzar.id}`,
+            cliente: cxcCruzar.cliente || "Cliente",
+            saldo_pendiente_usd: Number(cxcCruzar.saldo_pendiente_usd),
+          }}
+          alCerrar={() => setCxcCruzar(null)}
+          alCompletar={() => {
+            setExito("Cruce CxC vs. CxP registrado correctamente.");
+            void cargarDatos();
+          }}
+        />
+      )}
     </div>
   );
 }

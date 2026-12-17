@@ -79,6 +79,7 @@ class TipoCuentaPorCobrar(str, Enum):
 
 class EstadoCuentaPorCobrar(str, Enum):
     PENDIENTE = "PENDIENTE"
+    COBRADA = "COBRADA"
     PAGADA = "PAGADA"
     ANULADA = "ANULADA"
 

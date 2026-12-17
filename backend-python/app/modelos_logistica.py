@@ -35,6 +35,7 @@ class OrigenCompra(str, Enum):
     CONSIGNACION = "CONSIGNACION"
     INVENTARIO_EXISTENTE = "INVENTARIO_EXISTENTE"
     PARTE_DE_PAGO = "PARTE_DE_PAGO"
+    COMPENSACION_CXC = "COMPENSACION_CXC"
 
 
 class EstadoCompra(str, Enum):
@@ -64,6 +65,7 @@ class EstadoEquipo(str, Enum):
     RESERVADO = "RESERVADO"
     CEMENTERIO = "CEMENTERIO"
     VENDIDO = "VENDIDO"
+    ENTREGADO_COMPENSACION = "ENTREGADO_COMPENSACION"
 
 
 class TipoMovimientoInventario(str, Enum):
@@ -75,6 +77,7 @@ class TipoMovimientoInventario(str, Enum):
     BAJA = "BAJA"
     TALLER = "TALLER"
     VENTA = "VENTA"
+    COMPENSACION_CXP = "COMPENSACION_CXP"
 
 
 class EstadoTraslado(str, Enum):

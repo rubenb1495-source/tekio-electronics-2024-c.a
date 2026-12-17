@@ -35,6 +35,7 @@ CUENTAS_BASE_TEKIO: list[tuple[str, str, TipoCuentaContable]] = [
     ("4.1.01", "Ingresos por Ventas de Equipos y Componentes", TipoCuentaContable.INGRESO),
     ("4.1.02", "Ingresos por Servicios Técnicos y Taller", TipoCuentaContable.INGRESO),
     ("4.2.01", "Ganancia por Diferencial Cambiario", TipoCuentaContable.INGRESO),
+    ("4.2.02", "Ganancia por Compensación de Mercancía", TipoCuentaContable.INGRESO),
     ("5.1.01", "Costo de Ventas", TipoCuentaContable.COSTO),
     ("6.1.01", "Gastos de Comisiones", TipoCuentaContable.GASTO),
     ("6.2.01", "Gastos Operativos Administrativos", TipoCuentaContable.GASTO),
@@ -44,6 +45,7 @@ CUENTAS_BASE_TEKIO: list[tuple[str, str, TipoCuentaContable]] = [
     ("6.3.01", "Intereses Financieros", TipoCuentaContable.GASTO),
     ("6.3.02", "Pérdida por Diferencial Cambiario", TipoCuentaContable.GASTO),
     ("6.3.03", "Comisiones Financieras Cashea", TipoCuentaContable.GASTO),
+    ("6.3.04", "Pérdida / Ajuste por Compensación de Mercancía", TipoCuentaContable.GASTO),
     ("3.1.03", "Utilidades Distribuidas a Socios", TipoCuentaContable.PATRIMONIO),
 ]
 
