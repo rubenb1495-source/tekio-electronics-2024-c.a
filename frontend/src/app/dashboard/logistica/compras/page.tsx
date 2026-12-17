@@ -713,6 +713,23 @@ export default function PaginaCompras() {
                 />
               </label>
 
+              {(esDireccion || esAdmin) &&
+                compras.some((c) => (c.saldo_pendiente_usd ?? 0) > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const primera = compras.find(
+                        (c) => (c.saldo_pendiente_usd ?? 0) > 0
+                      );
+                      if (primera) setCxpMercancia(primera);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold cursor-pointer shadow-xs"
+                  >
+                    <PackageCheck className="w-4 h-4" />
+                    Abonar CxP con Mercancía
+                  </button>
+                )}
+
               <button
                 type="button"
                 onClick={() => setModalNueva(true)}
@@ -1595,6 +1612,14 @@ export default function PaginaCompras() {
             proveedor: cxpMercancia.proveedor,
             saldo_pendiente_usd: Number(cxpMercancia.saldo_pendiente_usd ?? 0),
           }}
+          todasCxp={compras
+            .filter((x) => (x.saldo_pendiente_usd ?? 0) > 0)
+            .map((x) => ({
+              id: x.id,
+              numero_compra: x.numero_compra,
+              proveedor: x.proveedor,
+              saldo_pendiente_usd: Number(x.saldo_pendiente_usd ?? 0),
+            }))}
           alCerrar={() => setCxpMercancia(null)}
           alCompletar={() => {
             setExito("Abono de CxP con mercancía registrado correctamente.");

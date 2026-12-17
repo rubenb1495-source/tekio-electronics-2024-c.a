@@ -78,15 +78,18 @@ interface EquipoSeleccionadoCxp {
 
 export function ModalCobrarCxcMercancia({
   cxc,
+  todasCxc,
   sucursales,
   alCerrar,
   alCompletar,
 }: {
   cxc: CxcObjetivo;
+  todasCxc?: CxcObjetivo[];
   sucursales: Sucursal[];
   alCerrar: () => void;
   alCompletar: () => void;
 }) {
+  const [cxcActiva, setCxcActiva] = useState<CxcObjetivo>(cxc);
   const [fecha, setFecha] = useState(fechaHoyCaracas());
   const [sucursalId, setSucursalId] = useState(
     sucursales[0] ? String(sucursales[0].id) : ""
@@ -119,7 +122,7 @@ export function ModalCobrarCxcMercancia({
       filas.reduce((acc, f) => acc + (Number(f.valor_acordado_usd) || 0), 0),
     [filas]
   );
-  const excedeSaldo = totalAcordado > Number(cxc.saldo_pendiente_usd) + 0.001;
+  const excedeSaldo = totalAcordado > Number(cxcActiva.saldo_pendiente_usd) + 0.001;
 
   const enviar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,7 +150,7 @@ export function ModalCobrarCxcMercancia({
         estado_cxc: string;
         excedente_cxp_usd: number;
         comprobante_pdf_url: string;
-      }>(`/api/finanzas/cxc/${cxc.id}/cobrar-con-mercancia`, {
+      }>(`/api/finanzas/cxc/${cxcActiva.id}/cobrar-con-mercancia`, {
         method: "POST",
         body: JSON.stringify({
           fecha,
@@ -187,9 +190,9 @@ export function ModalCobrarCxcMercancia({
               Cobrar CxC con Mercancía (No Líquido)
             </h3>
             <p className="text-xs text-slate-500">
-              {cxc.numero_venta} · <strong>{cxc.cliente}</strong> · Saldo pendiente:{" "}
+              {cxcActiva.numero_venta} · <strong>{cxcActiva.cliente}</strong> · Saldo pendiente:{" "}
               <strong className="text-[#C9461A]">
-                {formatearUsd(cxc.saldo_pendiente_usd)}
+                {formatearUsd(cxcActiva.saldo_pendiente_usd)}
               </strong>
             </p>
           </div>
@@ -201,6 +204,35 @@ export function ModalCobrarCxcMercancia({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {todasCxc && todasCxc.length > 1 && !resultado && (
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Seleccionar Cuenta por Cobrar (CxC)
+            </label>
+            <select
+              value={cxcActiva.id}
+              onChange={(e) => {
+                const found = todasCxc.find((x) => String(x.id) === e.target.value);
+                if (found) {
+                  setCxcActiva(found);
+                  setFilas((prev) =>
+                    prev.length === 1
+                      ? [{ ...prev[0], valor_acordado_usd: String(found.saldo_pendiente_usd) }]
+                      : prev
+                  );
+                }
+              }}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
+            >
+              {todasCxc.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.numero_venta} · {x.cliente} · Saldo: {formatearUsd(x.saldo_pendiente_usd)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {error && (
           <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
@@ -420,7 +452,7 @@ export function ModalCobrarCxcMercancia({
             <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span>
                 Total Mercancía: <strong>{formatearUsd(totalAcordado)}</strong> ·
-                Saldo CxC: <strong>{formatearUsd(cxc.saldo_pendiente_usd)}</strong>
+                Saldo CxC: <strong>{formatearUsd(cxcActiva.saldo_pendiente_usd)}</strong>
               </span>
               <span className="text-slate-600">
                 Asiento: Debe <code>1.1.04</code> / Haber <code>1.1.02</code> (sin tocar{" "}
@@ -440,7 +472,7 @@ export function ModalCobrarCxcMercancia({
                   <strong>Generar saldo a favor (CxP):</strong> crear automáticamente
                   una Cuenta por Pagar por el excedente de{" "}
                   <strong>
-                    {formatearUsd(totalAcordado - Number(cxc.saldo_pendiente_usd))}
+                    {formatearUsd(totalAcordado - Number(cxcActiva.saldo_pendiente_usd))}
                   </strong>
                   .
                 </span>
@@ -489,13 +521,16 @@ export function ModalCobrarCxcMercancia({
 
 export function ModalCruzarCxcCxp({
   cxc,
+  todasCxc,
   alCerrar,
   alCompletar,
 }: {
   cxc: CxcObjetivo;
+  todasCxc?: CxcObjetivo[];
   alCerrar: () => void;
   alCompletar: () => void;
 }) {
+  const [cxcActiva, setCxcActiva] = useState<CxcObjetivo>(cxc);
   const [cxps, setCxps] = useState<CxpPendienteItem[]>([]);
   const [cargando, setCargando] = useState(true);
   const [cxpId, setCxpId] = useState("");
@@ -547,7 +582,7 @@ export function ModalCruzarCxcCxp({
   const cxpSeleccionada = cxps.find((x) => String(x.id) === cxpId) || null;
   const maxCruzar = cxpSeleccionada
     ? Math.min(
-        Number(cxc.saldo_pendiente_usd),
+        Number(cxcActiva.saldo_pendiente_usd),
         Number(cxpSeleccionada.saldo_pendiente_usd)
       )
     : 0;
@@ -579,7 +614,7 @@ export function ModalCruzarCxcCxp({
       }>("/api/finanzas/cruzar-cxc-cxp", {
         method: "POST",
         body: JSON.stringify({
-          cxc_id: cxc.id,
+          cxc_id: cxcActiva.id,
           cxp_id: cxpSeleccionada.id,
           monto_usd: m,
           motivo: motivo.trim(),
@@ -609,9 +644,9 @@ export function ModalCruzarCxcCxp({
               Cruzar CxC contra CxP
             </h3>
             <p className="text-xs text-slate-500">
-              {cxc.numero_venta} · <strong>{cxc.cliente}</strong> · Saldo CxC:{" "}
+              {cxcActiva.numero_venta} · <strong>{cxcActiva.cliente}</strong> · Saldo CxC:{" "}
               <strong className="text-[#C9461A]">
-                {formatearUsd(cxc.saldo_pendiente_usd)}
+                {formatearUsd(cxcActiva.saldo_pendiente_usd)}
               </strong>
             </p>
           </div>
@@ -623,6 +658,38 @@ export function ModalCruzarCxcCxp({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {todasCxc && todasCxc.length > 1 && !resultado && (
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Cuenta por Cobrar (CxC) a cruzar
+            </label>
+            <select
+              value={cxcActiva.id}
+              onChange={(e) => {
+                const found = todasCxc.find((x) => String(x.id) === e.target.value);
+                if (found) {
+                  setCxcActiva(found);
+                  if (cxpSeleccionada) {
+                    setMonto(
+                      Math.min(
+                        Number(found.saldo_pendiente_usd),
+                        Number(cxpSeleccionada.saldo_pendiente_usd)
+                      ).toFixed(2)
+                    );
+                  }
+                }
+              }}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
+            >
+              {todasCxc.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.numero_venta} · {x.cliente} · Saldo: {formatearUsd(x.saldo_pendiente_usd)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {error && (
           <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
@@ -787,13 +854,16 @@ export function ModalCruzarCxcCxp({
 
 export function ModalAbonarCxpMercancia({
   cxp,
+  todasCxp,
   alCerrar,
   alCompletar,
 }: {
   cxp: CxpObjetivo;
+  todasCxp?: CxpObjetivo[];
   alCerrar: () => void;
   alCompletar: () => void;
 }) {
+  const [cxpActiva, setCxpActiva] = useState<CxpObjetivo>(cxp);
   const [disponibles, setDisponibles] = useState<EquipoDisponibleItem[]>([]);
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState("");
@@ -913,9 +983,9 @@ export function ModalAbonarCxpMercancia({
       setError("El monto total acordado debe ser mayor a $0.00.");
       return;
     }
-    if (totalAcordado > Number(cxp.saldo_pendiente_usd) + 0.001) {
+    if (totalAcordado > Number(cxpActiva.saldo_pendiente_usd) + 0.001) {
       setError(
-        `El total (${formatearUsd(totalAcordado)}) excede el saldo pendiente de la CxP (${formatearUsd(cxp.saldo_pendiente_usd)}).`
+        `El total (${formatearUsd(totalAcordado)}) excede el saldo pendiente de la CxP (${formatearUsd(cxpActiva.saldo_pendiente_usd)}).`
       );
       return;
     }
@@ -928,7 +998,7 @@ export function ModalAbonarCxpMercancia({
         saldo_cxp_nuevo_usd: number;
         estado_cxp: string;
         comprobante_pdf_url: string;
-      }>(`/api/finanzas/cxp/${cxp.id}/abonar-con-mercancia`, {
+      }>(`/api/finanzas/cxp/${cxpActiva.id}/abonar-con-mercancia`, {
         method: "POST",
         body: JSON.stringify({
           fecha,
@@ -966,10 +1036,10 @@ export function ModalAbonarCxpMercancia({
               Abonar CxP con Mercancía (No Líquido)
             </h3>
             <p className="text-xs text-slate-500">
-              {cxp.numero_compra} · <strong>{cxp.proveedor}</strong> · Saldo por
+              {cxpActiva.numero_compra} · <strong>{cxpActiva.proveedor}</strong> · Saldo por
               pagar:{" "}
               <strong className="text-amber-700">
-                {formatearUsd(cxp.saldo_pendiente_usd)}
+                {formatearUsd(cxpActiva.saldo_pendiente_usd)}
               </strong>
             </p>
           </div>
@@ -981,6 +1051,28 @@ export function ModalAbonarCxpMercancia({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {todasCxp && todasCxp.length > 1 && !resultado && (
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Seleccionar Cuenta por Pagar (CxP)
+            </label>
+            <select
+              value={cxpActiva.id}
+              onChange={(e) => {
+                const found = todasCxp.find((x) => String(x.id) === e.target.value);
+                if (found) setCxpActiva(found);
+              }}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
+            >
+              {todasCxp.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.numero_compra} · {x.proveedor} · Por pagar: {formatearUsd(x.saldo_pendiente_usd)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {error && (
           <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">

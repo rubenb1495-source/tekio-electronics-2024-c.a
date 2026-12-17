@@ -366,6 +366,26 @@ export default function PaginaFinanzasPagos() {
               </option>
             ))}
           </select>
+          {(esDireccion || esAdmin) && cuentas.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setCxcCruzar(cuentas[0])}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer shadow-xs"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+                Cruzar CxC ↔ CxP
+              </button>
+              <button
+                type="button"
+                onClick={() => setCxcMercancia(cuentas[0])}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold cursor-pointer shadow-xs"
+              >
+                <PackageCheck className="w-4 h-4" />
+                Cobrar CxC con Mercancía
+              </button>
+            </>
+          )}
           {esAdmin && (
             <>
               <button
@@ -930,6 +950,12 @@ export default function PaginaFinanzasPagos() {
             cliente: cxcMercancia.cliente || "Cliente",
             saldo_pendiente_usd: Number(cxcMercancia.saldo_pendiente_usd),
           }}
+          todasCxc={cuentas.map((x) => ({
+            id: x.id,
+            numero_venta: x.numero_venta || `CXC-${x.id}`,
+            cliente: x.cliente || "Cliente",
+            saldo_pendiente_usd: Number(x.saldo_pendiente_usd),
+          }))}
           sucursales={sucursales}
           alCerrar={() => setCxcMercancia(null)}
           alCompletar={() => {
@@ -946,6 +972,12 @@ export default function PaginaFinanzasPagos() {
             cliente: cxcCruzar.cliente || "Cliente",
             saldo_pendiente_usd: Number(cxcCruzar.saldo_pendiente_usd),
           }}
+          todasCxc={cuentas.map((x) => ({
+            id: x.id,
+            numero_venta: x.numero_venta || `CXC-${x.id}`,
+            cliente: x.cliente || "Cliente",
+            saldo_pendiente_usd: Number(x.saldo_pendiente_usd),
+          }))}
           alCerrar={() => setCxcCruzar(null)}
           alCompletar={() => {
             setExito("Cruce CxC vs. CxP registrado correctamente.");
