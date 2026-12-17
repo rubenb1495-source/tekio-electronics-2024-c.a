@@ -449,13 +449,63 @@ def sincronizar_tasas_dia(
     else:
         try:
             bcv_api, usdt_api, fuente_api, fecha_valor_api = consultar_fuente_bcv_con_fecha_valor(timeout=12.0)
-            if es_tasa_manual_hoy and tasa is not None and "bcv.org.ve" not in fuente_api:
+
+            # Blindaje vespertino (lunes-viernes): cuando BCV publica en la tarde la tasa del
+            # próximo día hábil (`fecha_valor_api > hoy`), NO sobrescribir la tasa BCV oficial
+            # vigente de hoy; pre-guardar la nueva tasa directamente en la fecha futura.
+            if (
+                not requiere_proximo_habil
+                and fecha_valor_api is not None
+                and fecha_valor_api > hoy
+                and bcv_api > 0
+            ):
+                tasa_futura = bd.query(TasaDiaria).filter(TasaDiaria.fecha == fecha_valor_api).first()
+                if tasa_futura is None:
+                    recargo_fut = (
+                        tasa.recargo_porcentaje
+                        if tasa is not None
+                        else (tasa_anterior.recargo_porcentaje if tasa_anterior is not None else Decimal("30.00"))
+                    )
+                    bd.add(
+                        TasaDiaria(
+                            fecha=fecha_valor_api,
+                            tasa_bcv=bcv_api,
+                            tasa_usdt=usdt_api,
+                            recargo_porcentaje=recargo_fut,
+                            origen=OrigenTasa.AUTOMATICO.value,
+                            fuente=fuente_api,
+                            fecha_valor_bcv=fecha_valor_api,
+                            verificar_proximo_dia_habil=False,
+                            ultima_sincronizacion=ahora_utc,
+                            recargo_confirmado_hoy=False,
+                            nota=f"Pre-publicación oficial BCV para {fecha_valor_api.isoformat()}",
+                        )
+                    )
+                elif tasa_futura.origen != OrigenTasa.MANUAL.value:
+                    tasa_futura.tasa_bcv = bcv_api
+                    tasa_futura.tasa_usdt = usdt_api
+                    tasa_futura.fuente = fuente_api
+                    tasa_futura.fecha_valor_bcv = fecha_valor_api
+                    tasa_futura.ultima_sincronizacion = ahora_utc
+
+                if tasa is not None and _a_decimal_4(tasa.tasa_bcv) > 0:
+                    tasa_bcv = tasa.tasa_bcv
+                    fuente = getattr(tasa, "fuente", fuente_api) or fuente_api
+                elif tasa_anterior is not None and _a_decimal_4(tasa_anterior.tasa_bcv) > 0:
+                    tasa_bcv = tasa_anterior.tasa_bcv
+                    fuente = fuente_api
+                else:
+                    tasa_bcv = bcv_api
+                    fuente = fuente_api
+                tasa_usdt = usdt_api
+            elif es_tasa_manual_hoy and tasa is not None and "bcv.org.ve" not in fuente_api:
                 tasa_bcv = tasa.tasa_bcv
                 fuente = getattr(tasa, "fuente", "manual") or "manual"
+                tasa_usdt = usdt_api
             else:
                 tasa_bcv = bcv_api
                 fuente = fuente_api
-            tasa_usdt = usdt_api
+                tasa_usdt = usdt_api
 
             if requiere_proximo_habil:
                 # Si la API informa fecha valor explícita anterior al próximo día hábil,
