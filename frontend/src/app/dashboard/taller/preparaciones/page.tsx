@@ -75,6 +75,7 @@ export default function PaginaPreparaciones() {
   const [busquedaSerial, setBusquedaSerial] = useState("");
   const [tipo, setTipo] = useState<TipoPreparacion>("ESTANDAR");
   const [pagoEspecial, setPagoEspecial] = useState("");
+  const [reparacionEspecialDetalle, setReparacionEspecialDetalle] = useState("");
   const [resultado, setResultado] = useState<ResultadoPreparacion>("LISTO");
   const [nota, setNota] = useState("");
   // Escucha escaneos QR del móvil para filtrar/seleccionar el equipo en cola del técnico
@@ -368,6 +369,11 @@ export default function PaginaPreparaciones() {
             }))
         : [];
 
+    const notaFinal =
+      tipo === "ESPECIAL" && reparacionEspecialDetalle.trim()
+        ? `[REPARACIÓN ESPECIAL: ${reparacionEspecialDetalle.trim()}]${nota.trim() ? ` ${nota.trim()}` : ""}`
+        : nota.trim();
+
     setGuardando(true);
     try {
       await solicitarApi("/api/taller/preparaciones", {
@@ -382,12 +388,14 @@ export default function PaginaPreparaciones() {
           componentes_usados: compsValidos,
           resultado,
           repuestos_faltantes: faltantesValidos,
-          nota: nota.trim(),
+          nota: notaFinal,
         }),
       });
       setExito("Preparación registrada correctamente (comisión y cargador/componentes sumados automáticamente al costo del equipo).");
       setEquipoId("");
       setNota("");
+      setReparacionEspecialDetalle("");
+      setPagoEspecial("");
       setCargadorPrepId("");
       setComponentesUsados([]);
       setRepuestosFaltantes([{ descripcion: "", cantidad: "1" }]);
@@ -630,20 +638,21 @@ export default function PaginaPreparaciones() {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
               >
                 <option value="ESTANDAR">ESTANDAR ($1.00)</option>
-                <option value="ESPECIAL">ESPECIAL (monto personalizado)</option>
+                <option value="ESPECIAL">ESPECIAL — Reparación especial (monto personalizado)</option>
               </select>
             </div>
 
             {tipo === "ESPECIAL" && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Pago especial técnico (USD)
+                  Pago reparación especial (USD)
                 </label>
                 <input
                   type="number"
                   step="0.01"
                   min="0"
                   required
+                  placeholder="Ej: 5.00"
                   value={pagoEspecial}
                   onChange={(e) => setPagoEspecial(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
@@ -668,6 +677,44 @@ export default function PaginaPreparaciones() {
               </select>
             </div>
           </div>
+
+          {tipo === "ESPECIAL" && (
+            <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+              <label className="block text-xs font-black uppercase text-amber-900">
+                Detalle de Reparación Especial (se guarda en historial y suma al costo del equipo)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "Cambio de pantalla",
+                  "Cambio de teclado",
+                  "Reparación de placa / Microsoldadura",
+                  "Bisagras / Carcasa",
+                  "Pin de carga / Flex",
+                  "Mantenimiento térmico profundo",
+                ].map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setReparacionEspecialDetalle(chip)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                      reparacionEspecialDetalle === chip
+                        ? "bg-amber-600 text-white border-amber-600"
+                        : "bg-white text-amber-900 border-amber-200 hover:bg-amber-100"
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={reparacionEspecialDetalle}
+                onChange={(e) => setReparacionEspecialDetalle(e.target.value)}
+                placeholder="Describe la reparación especial realizada (ej. Reconstrucción de bisagra + cambio de flex)..."
+                className="w-full px-3 py-2 rounded-xl border border-amber-300 text-sm bg-white"
+              />
+            </div>
+          )}
 
           {/* Cargador asignado al equipo (descuenta stock y suma costo automáticamente) */}
           <div className="p-3.5 rounded-xl bg-[#FDF0EB]/70 border border-[#E85A28]/30 space-y-1.5">

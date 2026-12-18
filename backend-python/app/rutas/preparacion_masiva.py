@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import unicodedata
 from datetime import date, datetime
@@ -9,7 +10,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -91,6 +92,9 @@ COLUMNAS_28: list[str] = [
     "Repuesto_Faltante",
     "Prioridad",
     "Observaciones_Tecnico",
+    # 4. Reparaciones Especiales (opcionales, 2)
+    "Reparacion_Especial",
+    "Pago_Reparacion_Especial_USD",
 ]
 
 PARES_COMPONENTES: list[tuple[str, str, str]] = [
@@ -499,6 +503,19 @@ def _evaluar_filas_masivas(
         else:
             con_errores += 1
 
+        rep_esp_txt = limpiar_mojibake(raw.get("reparacion_especial") or "")
+        if rep_esp_txt.upper() in VALORES_VACIOS:
+            rep_esp_txt = ""
+        pago_esp_raw = limpiar_mojibake(raw.get("pago_reparacion_especial_usd") or "").replace("$", "").replace(",", ".")
+        pago_esp_usd = Decimal("0.00")
+        if pago_esp_raw and pago_esp_raw.upper() not in VALORES_VACIOS:
+            try:
+                pago_esp_usd = _d2(Decimal(pago_esp_raw))
+                if pago_esp_usd < Decimal("0.00"):
+                    errores.append("Pago_Reparacion_Especial_USD no puede ser negativo.")
+            except Exception:
+                errores.append(f"Pago_Reparacion_Especial_USD inválido: '{pago_esp_raw}'.")
+
         marca_modelo = f"{marca} {modelo}".strip() or (equipo.modelo if equipo else "")
         filas_out.append(
             {
@@ -525,6 +542,8 @@ def _evaluar_filas_masivas(
                 "bateria_salud_real": bateria_salud,
                 "mac_address": mac_address,
                 "observaciones_tecnico": obs_tecnico,
+                "reparacion_especial": rep_esp_txt,
+                "pago_reparacion_especial_usd": float(pago_esp_usd),
                 "componentes_descontar": componentes_descontar,
                 "requisiciones_crear": [
                     {
@@ -704,6 +723,7 @@ async def preview_carga_masiva_preparacion(
 @enrutador.post("/api/preparacion/carga-masiva/confirmar", status_code=status.HTTP_201_CREATED)
 async def confirmar_carga_masiva_preparacion(
     archivo: UploadFile = File(...),
+    reparaciones_especiales_json: str | None = Form(default=None),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
@@ -711,6 +731,14 @@ async def confirmar_carga_masiva_preparacion(
     contenido = await archivo.read()
     if not contenido:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El archivo está vacío.")
+    overrides_esp: dict[str, dict[str, Any]] = {}
+    if reparaciones_especiales_json:
+        try:
+            raw_ov = json.loads(reparaciones_especiales_json)
+            if isinstance(raw_ov, dict):
+                overrides_esp = {str(k).strip().upper(): v for k, v in raw_ov.items() if isinstance(v, dict)}
+        except Exception:
+            overrides_esp = {}
     try:
         filas_raw = _leer_archivo_28_cols(contenido, archivo.filename or "preparacion.csv")
     except Exception as exc:
@@ -791,16 +819,35 @@ async def confirmar_carga_masiva_preparacion(
                 costo_comps_equipo += costo_u * Decimal(comp["cantidad"])
                 componentes_descontados += int(comp["cantidad"])
 
-            # 2b. Sumar costo de componentes/cargadores + comisión de preparación ($1.00 si aún no tenía) al costo del equipo
+            # 2b. Resolver reparación especial (desde columna Excel o edición inline en el modal)
+            ov_fila = overrides_esp.get(str(fila["serial"]).strip().upper(), {})
+            rep_esp_final = str(
+                ov_fila.get("reparacion_especial")
+                if "reparacion_especial" in ov_fila
+                else (fila.get("reparacion_especial") or "")
+            ).strip()
+            pago_esp_final = _d2(
+                ov_fila.get("pago_reparacion_especial_usd")
+                if "pago_reparacion_especial_usd" in ov_fila
+                else (fila.get("pago_reparacion_especial_usd") or 0)
+            )
+            es_rep_especial = bool(rep_esp_final) or pago_esp_final > Decimal("0.00")
+            pago_prep_objetivo = pago_esp_final if pago_esp_final > Decimal("0.00") else Decimal("1.00")
+
+            if es_rep_especial:
+                etiqueta_esp = f"[REPARACIÓN ESPECIAL: {rep_esp_final or 'Especial'} (${pago_prep_objetivo:,.2f})]"
+                if etiqueta_esp not in (equipo.observaciones_tecnico or ""):
+                    equipo.observaciones_tecnico = f"{(equipo.observaciones_tecnico or '').strip()} | {etiqueta_esp}".strip(" |")
+
+            # Sumar costo de componentes/cargadores + comisión de preparación ($1.00 estándar o monto especial) al costo del equipo
+            comision_actual = _d2(equipo.comision_preparacion_usd or 0)
             comision_nueva = (
-                Decimal("1.00")
-                if Decimal(equipo.comision_preparacion_usd or 0) <= Decimal("0.00")
-                else Decimal("0.00")
+                pago_prep_objetivo
+                if comision_actual <= Decimal("0.00")
+                else max(Decimal("0.00"), _d2(pago_prep_objetivo - comision_actual))
             )
             if comision_nueva > Decimal("0.00"):
-                equipo.comision_preparacion_usd = _d2(
-                    Decimal(equipo.comision_preparacion_usd or 0) + comision_nueva
-                )
+                equipo.comision_preparacion_usd = _d2(comision_actual + comision_nueva)
             incremento_taller = _d2(costo_comps_equipo + comision_nueva)
             if incremento_taller > Decimal("0.00"):
                 equipo.costo_taller_usd = _d2(
@@ -886,10 +933,10 @@ async def confirmar_carga_masiva_preparacion(
                     equipo_id=equipo.id,
                     tecnico_id=tec_id_final,
                     fecha=equipo.fecha_revision_tecnica or hoy,
-                    tipo=TipoPreparacion.ESTANDAR.value,
-                    pago_tecnico_usd=Decimal("1.00"),
+                    tipo=TipoPreparacion.ESPECIAL.value if es_rep_especial else TipoPreparacion.ESTANDAR.value,
+                    pago_tecnico_usd=pago_prep_objetivo,
                     resultado=res_prep,
-                    nota=(equipo.observaciones_tecnico or "Carga masiva de preparación (28 cols)")[:500],
+                    nota=(equipo.observaciones_tecnico or "Carga masiva de preparación")[:500],
                 )
                 bd.add(prep_nueva)
                 bd.flush()

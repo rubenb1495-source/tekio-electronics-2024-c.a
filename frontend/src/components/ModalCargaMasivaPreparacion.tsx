@@ -43,6 +43,8 @@ interface FilaPreview28 {
   ram_detectada: string;
   bateria_salud_real: string;
   observaciones_tecnico: string;
+  reparacion_especial?: string;
+  pago_reparacion_especial_usd?: number;
   componentes_descontar: ComponenteDescPreview[];
   requisiciones_crear: RequisicionPreview[];
 }
@@ -74,12 +76,16 @@ export default function ModalCargaMasivaPreparacion({
   const [analizando, setAnalizando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [repEspeciales, setRepEspeciales] = useState<
+    Record<string, { reparacion_especial: string; pago_reparacion_especial_usd: string }>
+  >({});
 
   if (!abierto) return null;
 
   const analizarArchivo = async (file: File) => {
     setArchivo(file);
     setPreview(null);
+    setRepEspeciales({});
     setError(null);
     setAnalizando(true);
     try {
@@ -90,6 +96,19 @@ export default function ModalCargaMasivaPreparacion({
         fd
       );
       setPreview(res);
+      const initMap: Record<string, { reparacion_especial: string; pago_reparacion_especial_usd: string }> = {};
+      for (const f of res.filas) {
+        if (f.serial && (f.reparacion_especial || (f.pago_reparacion_especial_usd ?? 0) > 0)) {
+          initMap[f.serial] = {
+            reparacion_especial: f.reparacion_especial || "",
+            pago_reparacion_especial_usd:
+              (f.pago_reparacion_especial_usd ?? 0) > 0
+                ? String(f.pago_reparacion_especial_usd)
+                : "",
+          };
+        }
+      }
+      setRepEspeciales(initMap);
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -108,12 +127,27 @@ export default function ModalCargaMasivaPreparacion({
     try {
       const fd = new FormData();
       fd.append("archivo", archivo);
+      const payloadEsp: Record<string, { reparacion_especial: string; pago_reparacion_especial_usd: number }> = {};
+      for (const [sn, val] of Object.entries(repEspeciales)) {
+        const desc = (val.reparacion_especial || "").trim();
+        const monto = Number(val.pago_reparacion_especial_usd || 0);
+        if (desc || monto > 0) {
+          payloadEsp[sn] = {
+            reparacion_especial: desc,
+            pago_reparacion_especial_usd: Number.isFinite(monto) && monto > 0 ? monto : 0,
+          };
+        }
+      }
+      if (Object.keys(payloadEsp).length > 0) {
+        fd.append("reparaciones_especiales_json", JSON.stringify(payloadEsp));
+      }
       const res = await subirArchivoApi<{ mensaje: string }>(
         "/api/preparacion/carga-masiva/confirmar",
         fd
       );
       setArchivo(null);
       setPreview(null);
+      setRepEspeciales({});
       onExito(res.mensaje);
       onCerrar();
     } catch (err) {
@@ -277,6 +311,7 @@ export default function ModalCargaMasivaPreparacion({
                       <th className="px-3 py-2">Ficha Limpia</th>
                       <th className="px-3 py-2">Estado Resultante</th>
                       <th className="px-3 py-2">Componentes a Descontar</th>
+                      <th className="px-3 py-2">Reparación Especial (Opcional)</th>
                       <th className="px-3 py-2">Requisiciones / Validación</th>
                     </tr>
                   </thead>
@@ -313,11 +348,49 @@ export default function ModalCargaMasivaPreparacion({
                             <ul className="space-y-0.5">
                               {f.componentes_descontar.map((c, idx) => (
                                 <li key={idx} className="font-mono text-[#191818]">
-                                  -1 {c.sku} <span className="text-neutral-500">({c.almacen})</span>
+                                  -{c.cantidad} {c.sku} <span className="text-neutral-500">({c.almacen})</span>
                                 </li>
                               ))}
                             </ul>
                           )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-col gap-1 min-w-[175px]">
+                            <input
+                              type="text"
+                              placeholder="Ej: Bisagras / Teclado..."
+                              value={repEspeciales[f.serial]?.reparacion_especial || ""}
+                              onChange={(e) =>
+                                setRepEspeciales((prev) => ({
+                                  ...prev,
+                                  [f.serial]: {
+                                    reparacion_especial: e.target.value,
+                                    pago_reparacion_especial_usd:
+                                      prev[f.serial]?.pago_reparacion_especial_usd || "",
+                                  },
+                                }))
+                              }
+                              className="px-2 py-1 rounded-lg border border-amber-200 bg-amber-50/40 text-[11px]"
+                            />
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="Pago USD (def. $1)"
+                              value={repEspeciales[f.serial]?.pago_reparacion_especial_usd || ""}
+                              onChange={(e) =>
+                                setRepEspeciales((prev) => ({
+                                  ...prev,
+                                  [f.serial]: {
+                                    reparacion_especial:
+                                      prev[f.serial]?.reparacion_especial || "",
+                                    pago_reparacion_especial_usd: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="px-2 py-1 rounded-lg border border-amber-200 bg-white text-[11px] font-bold"
+                            />
+                          </div>
                         </td>
                         <td className="px-3 py-2 text-[11px] space-y-1">
                           {f.requisiciones_crear.map((r, idx) => (
