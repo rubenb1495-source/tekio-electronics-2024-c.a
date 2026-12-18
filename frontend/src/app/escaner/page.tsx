@@ -85,6 +85,12 @@ function ContenidoEscanerMovil() {
     }
   }, [sesionQuery]);
 
+  // Precalentar el backend al abrir el escáner móvil para evitar cold starts en el primer escaneo
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    fetch(`${URL_BASE_API}/api/health`, { cache: "no-store" }).catch(() => {});
+  }, []);
+
   const enviarSerialAPc = useCallback(
     async (serialRaw: string, sesionDestino?: string) => {
       const sesion = (sesionDestino || codigoSesion).trim().toUpperCase();
@@ -98,28 +104,66 @@ function ContenidoEscanerMovil() {
       }
       setEnviando(true);
       setError(null);
+      const url = `${URL_BASE_API}/api/ventas/escaner-sesion/${encodeURIComponent(sesion)}/enviar`;
+      const maxIntentos = 3;
+      let ultimoError: unknown = null;
+
       try {
-        const resp = await fetch(
-          `${URL_BASE_API}/api/ventas/escaner-sesion/${encodeURIComponent(sesion)}/enviar`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ serial: limpio }),
+        for (let intento = 1; intento <= maxIntentos; intento++) {
+          const controlador = new AbortController();
+          const timerTimeout = setTimeout(() => controlador.abort(), 18000);
+          try {
+            const resp = await fetch(url, {
+              method: "POST",
+              cache: "no-store",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ serial: limpio }),
+              signal: controlador.signal,
+            });
+            clearTimeout(timerTimeout);
+
+            if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && intento < maxIntentos) {
+              await new Promise((r) => setTimeout(r, intento * 1200));
+              continue;
+            }
+
+            const data = await resp.json().catch(() => null);
+            if (!resp.ok) {
+              throw new Error(
+                data?.detail || "No se pudo enviar el serial a la PC Windows."
+              );
+            }
+            setUltimoResultado(data as ResultadoEnvioEscaner);
+            setSerialManual("");
+            return;
+          } catch (err) {
+            clearTimeout(timerTimeout);
+            ultimoError = err;
+            const msg = err instanceof Error ? err.message.toLowerCase() : "";
+            const esErrorRed =
+              err instanceof TypeError ||
+              (err instanceof DOMException && err.name === "AbortError") ||
+              msg.includes("failed to fetch") ||
+              msg.includes("load failed") ||
+              msg.includes("networkerror");
+            if (esErrorRed && intento < maxIntentos) {
+              await new Promise((r) => setTimeout(r, intento * 1200));
+              continue;
+            }
+            throw err;
           }
-        );
-        const data = await resp.json().catch(() => null);
-        if (!resp.ok) {
-          throw new Error(
-            data?.detail || "No se pudo enviar el serial a la PC Windows."
-          );
         }
-        setUltimoResultado(data as ResultadoEnvioEscaner);
-        setSerialManual("");
+        if (ultimoError) throw ultimoError;
       } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        const esRed =
+          err instanceof TypeError ||
+          (err instanceof DOMException && err.name === "AbortError") ||
+          /failed to fetch|load failed|networkerror|abort/i.test(msg);
         setError(
-          err instanceof Error
-            ? err.message
-            : "Error de conexión al enviar el serial."
+          esRed
+            ? "No se pudo conectar con el servidor tras 3 intentos. Verifica la señal del teléfono e intenta nuevamente."
+            : msg || "Error de conexión al enviar el serial."
         );
       } finally {
         setEnviando(false);
