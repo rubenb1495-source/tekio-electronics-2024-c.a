@@ -408,13 +408,33 @@ def _evaluar_filas_masivas(
         obs_tecnico = limpiar_mojibake(raw.get("observaciones_tecnico") or "")
 
         # Componentes instalados (pares *_Agregado / *_Almacen)
+        # Soporta multiplicadores opcionales como "2x RAM-DDR3-4GB", "2 RAM DDR3 4GB", "RAM-DDR3-4GB x2", "RAM DDR3 4GB (x2)"
         componentes_descontar: list[dict[str, Any]] = []
         for etiqueta, col_comp, col_alm in PARES_COMPONENTES:
             val_comp = limpiar_mojibake(raw.get(col_comp) or "")
             if not val_comp or val_comp.upper() in VALORES_VACIOS:
                 continue
+            cant_comp = 1
+            val_comp_limpio = val_comp.strip()
+            m_pref = re.match(r"^\s*(\d+)\s*(?:[xX×]\s*|\s+)(.+)$", val_comp_limpio)
+            m_suf = re.match(r"^(.+?)\s*(?:\(\s*[xX×]?\s*(\d+)\s*\)|[xX×]\s*(\d+))\s*$", val_comp_limpio)
+            art = _resolver_articulo_componente(articulos, val_comp_limpio)
+            if art is None and m_pref:
+                c_tmp = int(m_pref.group(1))
+                if 1 <= c_tmp <= 20:
+                    art_tmp = _resolver_articulo_componente(articulos, m_pref.group(2).strip())
+                    if art_tmp is not None:
+                        art = art_tmp
+                        cant_comp = c_tmp
+            if art is None and m_suf:
+                c_tmp = int(m_suf.group(2) or m_suf.group(3))
+                if 1 <= c_tmp <= 20:
+                    art_tmp = _resolver_articulo_componente(articulos, m_suf.group(1).strip())
+                    if art_tmp is not None:
+                        art = art_tmp
+                        cant_comp = c_tmp
+
             val_alm = limpiar_mojibake(raw.get(col_alm) or "")
-            art = _resolver_articulo_componente(articulos, val_comp)
             suc_alm = _resolver_sucursal_almacen(sucursales, val_alm, default_almacen)
             if art is None:
                 errores.append(f"{etiqueta} '{val_comp}' no encontrado en el catálogo de componentes.")
@@ -426,12 +446,12 @@ def _evaluar_filas_masivas(
             if clave_st not in stock_simulado:
                 stock_simulado[clave_st] = _stock_componente_sucursal(bd, art.id, suc_alm.id)
             disponible = stock_simulado[clave_st]
-            if disponible < 1:
+            if disponible < cant_comp:
                 errores.append(
-                    f"Stock insuficiente de '{art.sku}' en '{suc_alm.nombre}' (disponible: {disponible})."
+                    f"Stock insuficiente de '{art.sku}' en '{suc_alm.nombre}' (disponible: {disponible}, requerido: {cant_comp})."
                 )
                 continue
-            stock_simulado[clave_st] = disponible - 1
+            stock_simulado[clave_st] = disponible - cant_comp
             costo_u = _costo_unitario_componente(bd, art.id)
             comp_info: dict[str, Any] = {
                 "tipo_slot": etiqueta,
@@ -440,7 +460,7 @@ def _evaluar_filas_masivas(
                 "descripcion": art.descripcion,
                 "sucursal_id": suc_alm.id,
                 "almacen": suc_alm.nombre,
-                "cantidad": 1,
+                "cantidad": cant_comp,
                 "stock_disponible": disponible,
             }
             if ver_costos:
