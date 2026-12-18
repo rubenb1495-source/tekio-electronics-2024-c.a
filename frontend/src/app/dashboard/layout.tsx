@@ -104,8 +104,9 @@ export default function DisenoDashboard({
         const res = await solicitarApi<{
           version: number;
           ultimo_modulo: string;
+          huella?: string;
         }>("/api/sistema/sync-version");
-        procesarVersionServidor(res.version, res.ultimo_modulo);
+        procesarVersionServidor(res.version, res.ultimo_modulo, res.huella || "");
       } catch {
         // Silencioso si hay corte temporal de red
       }
@@ -116,7 +117,7 @@ export default function DisenoDashboard({
       setSyncReciente(true);
       if (timerFlash) clearTimeout(timerFlash);
       timerFlash = setTimeout(() => setSyncReciente(false), 2500);
-      if (detalle?.modulo?.startsWith("tasas")) {
+      if (detalle?.modulo?.startsWith("tasas") || detalle?.origen === "servidor") {
         void sincronizarTasaHoy();
       }
     };
@@ -130,10 +131,12 @@ export default function DisenoDashboard({
     void verificarVersionServidor();
     const intervalo = setInterval(() => {
       void verificarVersionServidor();
-    }, 10000);
+    }, 5000);
 
     window.addEventListener(EVENTO_SYNC_GLOBAL, manejarEventoSync);
     window.addEventListener("focus", manejarFoco);
+    window.addEventListener("online", manejarFoco);
+    window.addEventListener("pageshow", manejarFoco);
     document.addEventListener("visibilitychange", manejarFoco);
 
     return () => {
@@ -142,6 +145,8 @@ export default function DisenoDashboard({
       if (timerFlash) clearTimeout(timerFlash);
       window.removeEventListener(EVENTO_SYNC_GLOBAL, manejarEventoSync);
       window.removeEventListener("focus", manejarFoco);
+      window.removeEventListener("online", manejarFoco);
+      window.removeEventListener("pageshow", manejarFoco);
       document.removeEventListener("visibilitychange", manejarFoco);
       limpiarPuente();
     };

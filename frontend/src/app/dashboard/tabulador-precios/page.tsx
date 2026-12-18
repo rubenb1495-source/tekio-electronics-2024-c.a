@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import { extraerMensajeError, formatearUsd, solicitarApi } from "@/servicios/api";
 
 interface FilaCpu {
@@ -105,6 +106,10 @@ export default function PaginaTabuladorPrecios() {
   useEffect(() => {
     void cargarTabulador();
   }, [cargarTabulador]);
+
+  usarAutoRefresco(cargarTabulador, {
+    deshabilitado: guardandoCpuId !== null || guardandoAdic || aplicandoAjuste,
+  });
 
   if (!esDireccion) {
     return (

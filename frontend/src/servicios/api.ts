@@ -87,6 +87,14 @@ export async function solicitarApi<T>(
   }
 
   const metodo = (opciones.method || "GET").toUpperCase();
+  if (metodo === "GET") {
+    if (!cabeceras.has("Cache-Control")) {
+      cabeceras.set("Cache-Control", "no-cache");
+    }
+    if (!cabeceras.has("Pragma")) {
+      cabeceras.set("Pragma", "no-cache");
+    }
+  }
 
   let respuesta: Response;
   try {

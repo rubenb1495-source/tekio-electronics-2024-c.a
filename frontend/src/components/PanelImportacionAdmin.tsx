@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   Upload,
 } from "lucide-react";
+import { notificarCambioLocal } from "@/lib/autoSync";
 import { ErrorApi, descargarPdfApi, obtenerToken } from "@/servicios/api";
 
 export type FlujoAdminMasivo =
@@ -72,6 +73,9 @@ export default function PanelImportacionAdmin({
           ? cuerpo.detail
           : cuerpo?.detail?.mensaje || `Error HTTP ${res.status}`;
       throw new ErrorApi(msg, res.status);
+    }
+    if (!ruta.includes("preview")) {
+      notificarCambioLocal(ruta, "POST");
     }
     return cuerpo as T;
   };

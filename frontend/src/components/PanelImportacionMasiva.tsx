@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   Upload,
 } from "lucide-react";
+import { notificarCambioLocal } from "@/lib/autoSync";
 import { usePermisos } from "@/lib/permisos";
 import { ErrorApi, descargarPdfApi, obtenerToken } from "@/servicios/api";
 
@@ -104,6 +105,9 @@ export default function PanelImportacionMasiva({
           ? cuerpo.detail
           : cuerpo?.detail?.mensaje || `Error HTTP ${res.status}`;
       throw new ErrorApi(msg, res.status);
+    }
+    if (!ruta.includes("preview")) {
+      notificarCambioLocal(ruta, "POST");
     }
     return cuerpo as T;
   };

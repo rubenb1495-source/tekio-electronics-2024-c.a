@@ -22,6 +22,7 @@ const ID_PESTANA =
 let canalCompartido: BroadcastChannel | null = null;
 let puenteInicializado = false;
 let ultimaVersionServidor = 0;
+let ultimaHuellaServidor = "";
 
 function obtenerCanal(): BroadcastChannel | null {
   if (typeof window === "undefined") return null;
@@ -142,25 +143,40 @@ export function notificarCambioLocal(ruta: string, metodo: string): void {
 }
 
 /**
- * Registra una nueva versión reportada por el servidor (/api/sistema/sync-version).
- * Si la versión aumentó respecto a la última conocida, dispara el auto-refresco
- * en el módulo activo (útil para cambios hechos desde otra PC o sucursal).
+ * Registra una nueva versión y/o huella reportada por el servidor (/api/sistema/sync-version).
+ * Si la versión aumentó o cambió la huella de BD respecto a la última conocida, dispara el
+ * auto-refresco en el módulo activo (útil para cambios hechos desde otra PC, teléfono, sucursal o BD).
  */
 export function procesarVersionServidor(
   version: number,
-  ultimoModulo: string
+  ultimoModulo: string,
+  huella = ""
 ): boolean {
-  if (!Number.isFinite(version) || version <= 0) return false;
-  if (ultimaVersionServidor === 0) {
-    ultimaVersionServidor = version;
+  const versionValida = Number.isFinite(version) && version > 0;
+  const huellaValida = typeof huella === "string" && huella.length > 0;
+  if (!versionValida && !huellaValida) return false;
+
+  if (ultimaVersionServidor === 0 && !ultimaHuellaServidor) {
+    if (versionValida) ultimaVersionServidor = version;
+    if (huellaValida) ultimaHuellaServidor = huella;
     return false;
   }
-  if (version > ultimaVersionServidor) {
+
+  let cambio = false;
+  if (versionValida && version > ultimaVersionServidor) {
     ultimaVersionServidor = version;
+    cambio = true;
+  }
+  if (huellaValida && huella !== ultimaHuellaServidor) {
+    ultimaHuellaServidor = huella;
+    cambio = true;
+  }
+
+  if (cambio) {
     despacharEventoLocal({
       origen: "servidor",
       modulo: ultimoModulo || "sistema",
-      version,
+      version: versionValida ? version : ultimaVersionServidor,
       timestamp: Date.now(),
     });
     return true;
@@ -175,7 +191,7 @@ export interface OpcionesAutoRefresco {
   debounceMs?: number;
   /** Si se indica, solo refresca cuando el cambio pertenezca a alguno de estos prefijos de módulo. */
   modulos?: string[];
-  /** Si es true, también refresca cuando la pestaña vuelve a estar visible tras haber estado oculta. */
+  /** Si es true, también refresca cuando la pestaña/app vuelve a estar visible o activa. */
   refrescarAlVolver?: boolean;
 }
 
@@ -190,7 +206,7 @@ export function usarAutoRefresco(
 ): void {
   const {
     deshabilitado = false,
-    debounceMs = 450,
+    debounceMs = 350,
     modulos,
     refrescarAlVolver = true,
   } = opciones;
@@ -199,7 +215,9 @@ export function usarAutoRefresco(
   callbackRef.current = refrescar;
 
   const enVueloRef = useRef(false);
+  const reintentarAlTerminarRef = useRef(false);
   const pendienteAlVolverRef = useRef(false);
+  const ultimoRefrescoFocoRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modulosKey = modulos ? modulos.join("|") : "";
 
@@ -210,14 +228,23 @@ export function usarAutoRefresco(
 
     const ejecutar = () => {
       const fn = callbackRef.current;
-      if (!fn || enVueloRef.current) return;
+      if (!fn) return;
+      if (enVueloRef.current) {
+        reintentarAlTerminarRef.current = true;
+        return;
+      }
       enVueloRef.current = true;
+      reintentarAlTerminarRef.current = false;
       Promise.resolve(fn())
         .catch(() => {
           // El propio módulo maneja sus errores si corresponde
         })
         .finally(() => {
           enVueloRef.current = false;
+          if (reintentarAlTerminarRef.current && document.visibilityState !== "hidden") {
+            reintentarAlTerminarRef.current = false;
+            programar();
+          }
         });
     };
 
@@ -239,6 +266,7 @@ export function usarAutoRefresco(
       if (
         listaModulos &&
         mod &&
+        mod !== "sistema" &&
         !listaModulos.some((pref) => mod.startsWith(pref))
       ) {
         return;
@@ -246,23 +274,52 @@ export function usarAutoRefresco(
       programar();
     };
 
-    const manejarVisibilidad = () => {
-      if (
-        document.visibilityState === "visible" &&
-        (pendienteAlVolverRef.current || refrescarAlVolver)
-      ) {
-        if (pendienteAlVolverRef.current) {
-          pendienteAlVolverRef.current = false;
-          programar();
-        }
+    const dispararAlVolver = (forzar = false) => {
+      if (document.visibilityState === "hidden") return;
+      const ahora = Date.now();
+      if (pendienteAlVolverRef.current) {
+        pendienteAlVolverRef.current = false;
+        ultimoRefrescoFocoRef.current = ahora;
+        programar();
+        return;
+      }
+      if ((refrescarAlVolver || forzar) && ahora - ultimoRefrescoFocoRef.current >= 2000) {
+        ultimoRefrescoFocoRef.current = ahora;
+        programar();
       }
     };
 
+    const manejarVisibilidad = () => {
+      if (document.visibilityState === "visible") {
+        dispararAlVolver();
+      }
+    };
+
+    const manejarFoco = () => {
+      dispararAlVolver();
+    };
+
+    const manejarPageShow = (ev: PageTransitionEvent) => {
+      if (ev.persisted) {
+        dispararAlVolver(true);
+      }
+    };
+
+    const manejarOnline = () => {
+      dispararAlVolver(true);
+    };
+
     window.addEventListener(EVENTO_SYNC_GLOBAL, manejarEvento);
+    window.addEventListener("focus", manejarFoco);
+    window.addEventListener("pageshow", manejarPageShow);
+    window.addEventListener("online", manejarOnline);
     document.addEventListener("visibilitychange", manejarVisibilidad);
 
     return () => {
       window.removeEventListener(EVENTO_SYNC_GLOBAL, manejarEvento);
+      window.removeEventListener("focus", manejarFoco);
+      window.removeEventListener("pageshow", manejarPageShow);
+      window.removeEventListener("online", manejarOnline);
       document.removeEventListener("visibilitychange", manejarVisibilidad);
       if (timerRef.current) {
         clearTimeout(timerRef.current);

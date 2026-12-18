@@ -27,6 +27,7 @@ import ModulePanelLayout, {
   type TabModuloItem,
 } from "@/components/ModulePanelLayout";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import { usePermisos } from "@/lib/permisos";
 import { copiarTextoPortapapeles } from "@/lib/whatsapp";
 import {
@@ -378,6 +379,8 @@ export default function PaginaAuditoriaInventario() {
   useEffect(() => {
     void cargarTodo();
   }, [cargarTodo]);
+
+  usarAutoRefresco(cargarTodo);
 
   const seleccionarAuditoria = async (id: number) => {
     setError(null);

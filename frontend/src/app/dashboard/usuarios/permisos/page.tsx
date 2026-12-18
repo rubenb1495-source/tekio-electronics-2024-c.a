@@ -16,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { EstadoBadge } from "@/components/ModulePanelLayout";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import { claveEditar } from "@/lib/permisos";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 
@@ -90,6 +91,8 @@ export default function PaginaControlAccesos() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar, { deshabilitado: guardando });
 
   const usuarioActivo = usuarios.find((u) => u.id === seleccionadoId) ?? null;
 

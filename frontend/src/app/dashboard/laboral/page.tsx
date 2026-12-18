@@ -18,6 +18,7 @@ import ModalNuevoIngresoPersonal, {
   type DatosInicialesIngreso,
 } from "@/components/ModalNuevoIngresoPersonal";
 import ModulePanelLayout, { EstadoBadge } from "@/components/ModulePanelLayout";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import {
   ErrorApi,
   fechaHoyCaracas,
@@ -113,6 +114,8 @@ export default function PaginaGestionLaboral() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar, { deshabilitado: modalIngreso });
 
   const empsFiltrados = empleados.filter((e) => {
     if (sucursalSel && String(e.sucursal_id ?? "") !== sucursalSel) return false;

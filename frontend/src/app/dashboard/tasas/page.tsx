@@ -11,6 +11,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import { usePermisos } from "@/lib/permisos";
 import {
   copiarTextoPortapapeles,
@@ -67,6 +68,11 @@ export default function PaginaTasas() {
   useEffect(() => {
     void cargarHistorial(pagina);
   }, [cargarHistorial, pagina]);
+
+  usarAutoRefresco(
+    () => cargarHistorial(pagina),
+    { deshabilitado: guardando }
+  );
 
   useEffect(() => {
     if (!tasaHoy) return;

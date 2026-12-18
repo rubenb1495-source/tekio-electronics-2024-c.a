@@ -13,6 +13,7 @@ import {
   Search,
 } from "lucide-react";
 import ModulePanelLayout, { EstadoBadge } from "@/components/ModulePanelLayout";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import {
   ErrorApi,
   descargarPdfApi,
@@ -115,6 +116,8 @@ export default function PaginaGestionFiscal() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const docsFiltrados = documentos.filter((d) => {
     if (desde && d.fecha < desde) return false;

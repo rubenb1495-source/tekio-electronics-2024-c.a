@@ -12,6 +12,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import ModulePanelLayout, { EstadoBadge } from "@/components/ModulePanelLayout";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import {
   ErrorApi,
   descargarPdfApi,
@@ -90,6 +91,8 @@ export default function PaginaGestionContable() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const asientosFiltrados = asientos.filter((a) => {
     if (desde && a.fecha < desde) return false;

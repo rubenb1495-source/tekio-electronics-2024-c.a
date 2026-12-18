@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import ModulePanelLayout, { EstadoBadge } from "@/components/ModulePanelLayout";
+import { usarAutoRefresco } from "@/lib/autoSync";
 import {
   ErrorApi,
   descargarPdfApi,
@@ -121,6 +122,8 @@ export default function PaginaAuditoriaControl() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const eventosSeguridad = registros.filter((r) =>
     ["AUTH", "USUARIOS", "SEGURIDAD"].includes((r.modulo || "").toUpperCase()) ||

@@ -3674,11 +3674,45 @@ async def middleware_sync_cambios(request: Request, call_next):
         and not request.url.path.startswith("/api/sistema/sync-version")
     ):
         _bump_version_sync(_extraer_modulo_sync(request.url.path))
+    if (
+        request.method == "GET"
+        and request.url.path.startswith("/api/")
+        and "cache-control" not in respuesta.headers
+    ):
+        respuesta.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        respuesta.headers["Pragma"] = "no-cache"
     return respuesta
+
+
+def _calcular_huella_bd(conexion) -> str:
+    """Calcula una huella liviana (<2ms usando PKs) para detectar cambios en BD aunque no pasen por HTTP."""
+    tablas = (
+        ("mi", "movimientos_inventario"),
+        ("pg", "pagos"),
+        ("vt", "ventas"),
+        ("gs", "gastos_operativos"),
+        ("as", "asientos_contables"),
+        ("eq", "equipos"),
+        ("cm", "compras"),
+        ("cx", "cuentas_por_cobrar"),
+        ("ts", "tasas_diarias"),
+    )
+    partes: list[str] = []
+    for alias, tabla in tablas:
+        try:
+            row = conexion.execute(
+                text(f"SELECT COALESCE(MAX(id), 0), COUNT(*) FROM {tabla}")
+            ).first()
+            if row:
+                partes.append(f"{alias}:{int(row[0] or 0)}/{int(row[1] or 0)}")
+        except Exception:
+            continue
+    return "|".join(partes)
 
 
 @app.get("/api/sistema/sync-version", tags=["Sistema"])
 def obtener_version_sync() -> JSONResponse:
+    huella = ""
     try:
         with motor.connect() as conexion:
             fila = conexion.execute(
@@ -3686,21 +3720,31 @@ def obtener_version_sync() -> JSONResponse:
                     "SELECT version, ultimo_modulo, actualizado_en FROM sistema_sync_estado WHERE id = 1"
                 )
             ).first()
+            huella = _calcular_huella_bd(conexion)
     except Exception:
         fila = None
 
     if not fila:
-        datos = {"version": 1, "ultimo_modulo": "", "actualizado_en": None}
+        datos = {
+            "version": 1,
+            "ultimo_modulo": "",
+            "actualizado_en": None,
+            "huella": huella,
+        }
     else:
         ts = fila[2]
         datos = {
             "version": int(fila[0] or 1),
             "ultimo_modulo": str(fila[1] or ""),
             "actualizado_en": ts.isoformat() if hasattr(ts, "isoformat") else (str(ts) if ts else None),
+            "huella": huella,
         }
     return JSONResponse(
         content=datos,
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+        },
     )
 
 
