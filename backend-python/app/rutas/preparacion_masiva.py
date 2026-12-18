@@ -912,6 +912,15 @@ async def confirmar_carga_masiva_preparacion(
                 base_primer + Decimal(equipo.costo_taller_usd or 0)
             )
 
+            # 2.5 Aplicar automáticamente el Tabulador de Precios 2026 desde el diagnóstico
+            from app.servicios.tabulador_precios import poblar_y_aplicar_tabulador_a_equipo
+
+            poblar_y_aplicar_tabulador_a_equipo(
+                bd,
+                equipo,
+                sobrescribir_specs=not bool(equipo.precio_personalizado),
+            )
+
             # 3. Requisiciones de repuestos o pase a LISTO
             if fila["requisiciones_crear"]:
                 equipo.estado = EstadoEquipo.POR_INCIDENCIA.value

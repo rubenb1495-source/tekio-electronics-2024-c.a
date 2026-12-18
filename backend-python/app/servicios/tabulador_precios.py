@@ -373,3 +373,258 @@ def aplicar_tabulador_a_equipo(bd: Session, equipo: Equipo) -> dict[str, Any]:
     res_calc["margen_bruto_pct"] = margen_pct
     res_calc["costo_total_usd"] = float(costo_total)
     return res_calc
+
+
+_MAPA_GEN_INTEL = {
+    3: "3ra",
+    4: "4ta",
+    5: "5ta",
+    6: "6ta",
+    7: "7ma",
+    8: "8va",
+    9: "9na",
+    10: "10ma",
+    11: "11va",
+    12: "12va",
+    13: "13va",
+}
+
+
+def _inferir_cpu(texto_cpu: str) -> tuple[str | None, str | None, str | None]:
+    txt = (texto_cpu or "").strip()
+    if not txt:
+        return None, None, None
+    up = txt.upper()
+
+    # 1. Intel Core i3 / i5 / i7
+    m_core = re.search(r"\bI([357])[\s\-]+(\d{4,5})([A-Z0-9]*)", up)
+    if m_core:
+        fam = f"CORE_I{m_core.group(1)}"
+        num_str = m_core.group(2)
+        if len(num_str) == 5 or num_str.startswith(("10", "11", "12", "13")):
+            gen_num = int(num_str[:2])
+        else:
+            gen_num = int(num_str[0])
+        gen = _MAPA_GEN_INTEL.get(gen_num)
+        return "INTEL", fam, gen
+
+    # Intel Core con generación explícita sin código (ej. "11th Gen Intel Core i5")
+    m_core_gen = re.search(r"\bI([357])\b", up)
+    if m_core_gen and ("INTEL" in up or "CORE" in up):
+        fam = f"CORE_I{m_core_gen.group(1)}"
+        m_gen = re.search(r"\b(1[0-3]|[3-9])\s*(?:TH|RD|ND|ST|RA|TA|MA|VA|NA)\b", up)
+        gen = _MAPA_GEN_INTEL.get(int(m_gen.group(1))) if m_gen else None
+        return "INTEL", fam, gen
+
+    # 2. Intel Celeron / Pentium
+    if "CELERON" in up or "PENTIUM" in up or re.search(r"\bINTEL\b.*\b[NJ]\d{4}\b", up):
+        return "INTEL", "CELERON_PENTIUM", None
+
+    # 3. AMD Ryzen 3 / 5 / 7 (incluye PRO)
+    m_ryzen = re.search(r"RYZEN\s*([357])(?:\s+PRO)?[\s\-]+(\d{4})[A-Z0-9]*", up)
+    if m_ryzen:
+        serie_fam = f"RYZEN_{m_ryzen.group(1)}"
+        modelo_num = int(m_ryzen.group(2))
+        digito = modelo_num // 1000
+        if serie_fam == "RYZEN_3" and (digito == 6 or modelo_num in (7020, 7320)):
+            gen = "6000/7020"
+        elif digito in (2, 3, 4, 5, 6, 7):
+            gen = f"{digito}000"
+        else:
+            gen = None
+        return "AMD", serie_fam, gen
+
+    # 4. AMD Athlon / A-Series / E-Series
+    if (
+        "ATHLON" in up
+        or re.search(r"\bAMD\b.*\b(?:A(?:4|6|8|9|10|12)|E[12])[\-\s]?\d{3,4}", up)
+        or re.search(r"\b(?:A(?:4|6|8|9|10|12)|E[12])\-\d{4}\b", up)
+    ):
+        return "AMD", "ATHLON_A_SERIES", None
+
+    return None, None, None
+
+
+def _inferir_ram(ram_texto: str, configuracion: str) -> tuple[int | None, str | None]:
+    txt = (ram_texto or "").strip()
+    tipo_ram: str | None = None
+    up = f"{txt} {configuracion or ''}".upper()
+    if "DDR3" in up:
+        tipo_ram = "DDR3"
+    elif "DDR4" in up or "DDR5" in up or "LPDDR4" in up:
+        tipo_ram = "DDR4"
+    else:
+        m_mhz = re.search(r"(\d{3,4})\s*MHZ", up)
+        if m_mhz:
+            mhz = int(m_mhz.group(1))
+            if 1000 <= mhz <= 1866:
+                tipo_ram = "DDR3"
+            elif mhz >= 2133:
+                tipo_ram = "DDR4"
+
+    # Prioridad 1: "(X GB Total)" en ram_detectada
+    m_tot = re.search(r"\(\s*(\d+)\s*GB\s*TOTAL\s*\)", txt, flags=re.IGNORECASE)
+    if m_tot:
+        return int(m_tot.group(1)), tipo_ram
+
+    # Prioridad 2: módulos explícitos en ram_detectada
+    mods = re.findall(r"(\d+)\s*GB", txt, flags=re.IGNORECASE)
+    if mods:
+        vals = [int(x) for x in mods if 1 <= int(x) <= 128]
+        if vals:
+            return sum(vals) if len(vals) <= 4 and "+" in txt else max(vals), tipo_ram
+
+    # Prioridad 3: configuracion (ej. "8GB RAM / 256GB SSD")
+    m_cfg = re.search(r"(\d+)\s*GB\s*(?:DDR[345]\s*)?RAM\b", configuracion or "", flags=re.IGNORECASE)
+    if m_cfg:
+        return int(m_cfg.group(1)), tipo_ram
+
+    return None, tipo_ram
+
+
+def _inferir_ssd(disco_texto: str, configuracion: str) -> int | None:
+    def _a_escalon(gb: int) -> int:
+        if gb <= 145:
+            return 128
+        if gb <= 300:
+            return 256
+        if gb <= 600:
+            return 512
+        return 1000
+
+    txt = (disco_texto or "").strip()
+    if txt:
+        segmentos = [s.strip() for s in txt.split("|") if s.strip()]
+        internos = [
+            s
+            for s in segmentos
+            if not re.search(
+                r"\b(USB|JMICRON|EXTERNAL|MASS\s*STORAGE|FLASH|PENDRIVE|SD\s*CARD)\b",
+                s,
+                flags=re.IGNORECASE,
+            )
+        ]
+        # Si hay varios y alguno es SCSI junto a SATA/NVMe/SSD, preferir no-SCSI
+        no_scsi = [s for s in internos if "SCSI" not in s.upper()]
+        candidatos = no_scsi or internos or segmentos
+        capacidades: list[int] = []
+        for seg in candidatos:
+            m_paren_tb = re.search(r"\(\s*(\d+(?:\.\d+)?)\s*TB\s*\)", seg, flags=re.IGNORECASE)
+            if m_paren_tb:
+                capacidades.append(int(round(float(m_paren_tb.group(1)) * 1000)))
+                continue
+            m_paren_gb = re.search(r"\(\s*(\d+)\s*GB\s*\)", seg, flags=re.IGNORECASE)
+            if m_paren_gb and int(m_paren_gb.group(1)) >= 60:
+                capacidades.append(int(m_paren_gb.group(1)))
+                continue
+            m_tb = re.search(r"\b(\d+(?:\.\d+)?)\s*TB\b", seg, flags=re.IGNORECASE)
+            if m_tb:
+                capacidades.append(int(round(float(m_tb.group(1)) * 1000)))
+                continue
+            gbs = [int(x) for x in re.findall(r"\b(\d+)\s*GB\b", seg, flags=re.IGNORECASE) if int(x) >= 60]
+            if gbs:
+                capacidades.append(max(gbs))
+        if capacidades:
+            return _a_escalon(max(capacidades))
+
+    m_cfg_tb = re.search(r"(\d+)\s*TB\s*(?:SSD|NVME|M\.2)?", configuracion or "", flags=re.IGNORECASE)
+    if m_cfg_tb:
+        return 1000
+    m_cfg = re.search(r"(120|128|240|250|256|480|500|512|1000)\s*GB", configuracion or "", flags=re.IGNORECASE)
+    if m_cfg:
+        return _a_escalon(int(m_cfg.group(1)))
+
+    return None
+
+
+def _inferir_pantalla(modelo: str, configuracion: str) -> str:
+    up = f"{modelo or ''} {configuracion or ''}".upper()
+    if re.search(r'17\.3|17"|INSPIRON\s*5748|\b5748\b', up):
+        return '17.3"'
+    if re.search(
+        r'15\.6|15"|15U|ZBOOK\s*15|V330[\-\s]*15|\bV15\b|'
+        r'\b(?:650|450|455|250|255|3510|3520|3570|3580|3590|5559|5580|5590|E560|E570|E580|T560|T570|T580|L560|L580)\b',
+        up,
+    ):
+        return '15.6"'
+    if re.search(r'12\.5|\b(?:E?7240|E?7250|E?7270|7280|7290|X240|X250|X260|X270|X280)\b', up):
+        return '12.5"'
+    if re.search(r'13\.3|13"|\b(?:3380|3390|5300|5310|5320|7390|X390|X395|X13)\b', up):
+        return '13"'
+    return '14"'
+
+
+def _inferir_gpu_dedicada(gpu_texto: str) -> bool:
+    txt = (gpu_texto or "").strip()
+    if not txt:
+        return False
+    for seg in txt.split("|"):
+        up = seg.strip().upper()
+        if not up:
+            continue
+        if any(
+            kw in up
+            for kw in (
+                "NVIDIA",
+                "GEFORCE",
+                "QUADRO",
+                "RTX",
+                "GTX",
+                "FIREPRO",
+                "RADEON PRO",
+                "RADEON RX",
+                "RADEON R7 M",
+                "RADEON R5 M",
+                "RADEON 530",
+                "RADEON 520",
+            )
+        ):
+            return True
+        if re.search(r"\bMX\s*[1-5]\d{2}\b", up):
+            return True
+    return False
+
+
+def poblar_y_aplicar_tabulador_a_equipo(
+    bd: Session,
+    equipo: Equipo,
+    *,
+    sobrescribir_specs: bool = False,
+) -> dict[str, Any]:
+    """
+    Extrae automáticamente las specs estructuradas del Tabulador 2026 desde los campos de
+    diagnóstico de taller (`procesador`, `ram_detectada`, `disco_detectado`, `gpu_video`,
+    `modelo`, `configuracion`) y ejecuta `aplicar_tabulador_a_equipo(bd, equipo)`.
+    Nunca sobrescribe un precio manual (`precio_personalizado == True`).
+    """
+    texto_cpu = f"{equipo.procesador or ''} {equipo.configuracion or ''}".strip()
+    marca_cpu, familia_cpu, generacion_cpu = _inferir_cpu(texto_cpu)
+    ram_gb, tipo_ram = _inferir_ram(equipo.ram_detectada or "", equipo.configuracion or "")
+    ssd_gb = _inferir_ssd(equipo.disco_detectado or "", equipo.configuracion or "")
+    pantalla = _inferir_pantalla(equipo.modelo or "", equipo.configuracion or "")
+    gpu_ded = _inferir_gpu_dedicada(equipo.gpu_video or "")
+
+    if marca_cpu and (sobrescribir_specs or not equipo.marca_cpu):
+        equipo.marca_cpu = marca_cpu
+    if familia_cpu and (sobrescribir_specs or not equipo.familia_cpu):
+        equipo.familia_cpu = familia_cpu
+    if generacion_cpu and (sobrescribir_specs or not equipo.generacion_cpu):
+        equipo.generacion_cpu = generacion_cpu
+    if ram_gb is not None and (sobrescribir_specs or not equipo.ram_gb):
+        equipo.ram_gb = ram_gb
+    if tipo_ram and (sobrescribir_specs or not equipo.tipo_ram):
+        equipo.tipo_ram = tipo_ram
+    if ssd_gb is not None and (sobrescribir_specs or not equipo.ssd_gb):
+        equipo.ssd_gb = ssd_gb
+    if pantalla and (
+        sobrescribir_specs
+        or not equipo.pantalla_pulgadas
+        or (equipo.pantalla_pulgadas == '14"' and pantalla != '14"' and not equipo.precio_tabulador_usd)
+    ):
+        equipo.pantalla_pulgadas = pantalla
+    if gpu_ded and (sobrescribir_specs or not equipo.tiene_grafica_dedicada):
+        equipo.tiene_grafica_dedicada = True
+    if detectar_serie_h(equipo.procesador):
+        equipo.es_serie_h = True
+
+    return aplicar_tabulador_a_equipo(bd, equipo)

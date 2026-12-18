@@ -560,6 +560,11 @@ def registrar_preparacion(
     if datos.nota.strip():
         equipo.nota = datos.nota.strip()
 
+    # Aplicar automáticamente el Tabulador de Precios 2026 al cerrar preparación
+    from app.servicios.tabulador_precios import poblar_y_aplicar_tabulador_a_equipo
+
+    poblar_y_aplicar_tabulador_a_equipo(bd, equipo, sobrescribir_specs=False)
+
     bd.add(
         MovimientoInventario(
             tipo=TipoMovimientoInventario.TALLER.value,
