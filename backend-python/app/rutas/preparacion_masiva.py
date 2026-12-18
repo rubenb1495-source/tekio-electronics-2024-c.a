@@ -75,7 +75,7 @@ COLUMNAS_28: list[str] = [
     "Disco_Detectado_Placa",
     "Bateria_Salud_Real",
     "MAC_Address",
-    # 2. Componentes/Repuestos Instalados (12 en pares)
+    # 2. Componentes/Repuestos Instalados (12 en pares — orden original intacto)
     "RAM_Agregada",
     "RAM_Almacen",
     "Disco_Agregado",
@@ -92,18 +92,24 @@ COLUMNAS_28: list[str] = [
     "Repuesto_Faltante",
     "Prioridad",
     "Observaciones_Tecnico",
-    # 4. Reparaciones Especiales (opcionales, 2)
+    # 4. Cantidades de Componentes y Reparaciones Especiales (opcionales, al final)
+    "RAM_Cantidad",
+    "Disco_Cantidad",
+    "Bateria_Cantidad",
+    "Pantalla_Cantidad",
+    "Teclado_Cantidad",
+    "Otros_Cantidad",
     "Reparacion_Especial",
     "Pago_Reparacion_Especial_USD",
 ]
 
-PARES_COMPONENTES: list[tuple[str, str, str]] = [
-    ("RAM", "ram_agregada", "ram_almacen"),
-    ("Disco", "disco_agregado", "disco_almacen"),
-    ("Batería", "bateria_agregada", "bateria_almacen"),
-    ("Pantalla", "pantalla_agregada", "pantalla_almacen"),
-    ("Teclado", "teclado_agregado", "teclado_almacen"),
-    ("Otros", "otros_agregado", "otros_almacen"),
+PARES_COMPONENTES: list[tuple[str, str, str, str]] = [
+    ("RAM", "ram_agregada", "ram_almacen", "ram_cantidad"),
+    ("Disco", "disco_agregado", "disco_almacen", "disco_cantidad"),
+    ("Batería", "bateria_agregada", "bateria_almacen", "bateria_cantidad"),
+    ("Pantalla", "pantalla_agregada", "pantalla_almacen", "pantalla_cantidad"),
+    ("Teclado", "teclado_agregado", "teclado_almacen", "teclado_cantidad"),
+    ("Otros", "otros_agregado", "otros_almacen", "otros_cantidad"),
 ]
 
 VALORES_VACIOS = frozenset({"", "0", "NO", "N/A", "NA", "NONE", "NULL", "NINGUNO", "NINGUNA", "-"})
@@ -411,65 +417,90 @@ def _evaluar_filas_masivas(
         mac_address = limpiar_mojibake(raw.get("mac_address") or "")
         obs_tecnico = limpiar_mojibake(raw.get("observaciones_tecnico") or "")
 
-        # Componentes instalados (pares *_Agregado / *_Almacen)
-        # Soporta multiplicadores opcionales como "2x RAM-DDR3-4GB", "2 RAM DDR3 4GB", "RAM-DDR3-4GB x2", "RAM DDR3 4GB (x2)"
+        # Componentes instalados (pares *_Agregado / *_Cantidad / *_Almacen)
+        # Soporta columna *_Cantidad explícita, multiplicadores ("2x RAM-DDR3-4GB", "RAM-DDR3-4GB x2")
+        # y múltiples ítems separados por "+" o "," (ej. "RAM-DDR3-4GB + RAM-DDR3-4GB")
         componentes_descontar: list[dict[str, Any]] = []
-        for etiqueta, col_comp, col_alm in PARES_COMPONENTES:
+        for etiqueta, col_comp, col_alm, col_cant in PARES_COMPONENTES:
             val_comp = limpiar_mojibake(raw.get(col_comp) or "")
             if not val_comp or val_comp.upper() in VALORES_VACIOS:
                 continue
-            cant_comp = 1
-            val_comp_limpio = val_comp.strip()
-            m_pref = re.match(r"^\s*(\d+)\s*(?:[xX×]\s*|\s+)(.+)$", val_comp_limpio)
-            m_suf = re.match(r"^(.+?)\s*(?:\(\s*[xX×]?\s*(\d+)\s*\)|[xX×]\s*(\d+))\s*$", val_comp_limpio)
-            art = _resolver_articulo_componente(articulos, val_comp_limpio)
-            if art is None and m_pref:
-                c_tmp = int(m_pref.group(1))
-                if 1 <= c_tmp <= 20:
-                    art_tmp = _resolver_articulo_componente(articulos, m_pref.group(2).strip())
-                    if art_tmp is not None:
-                        art = art_tmp
-                        cant_comp = c_tmp
-            if art is None and m_suf:
-                c_tmp = int(m_suf.group(2) or m_suf.group(3))
-                if 1 <= c_tmp <= 20:
-                    art_tmp = _resolver_articulo_componente(articulos, m_suf.group(1).strip())
-                    if art_tmp is not None:
-                        art = art_tmp
-                        cant_comp = c_tmp
+
+            # Cantidad explícita desde columna *_Cantidad (si se especificó)
+            cant_col = 0
+            raw_cant = limpiar_mojibake(raw.get(col_cant) or "")
+            if raw_cant and raw_cant.upper() not in VALORES_VACIOS:
+                try:
+                    cant_col = int(Decimal(raw_cant.replace(",", ".")))
+                    if cant_col < 1 or cant_col > 20:
+                        errores.append(f"Cantidad inválida '{raw_cant}' para {etiqueta} (debe ser entre 1 y 20).")
+                        continue
+                except Exception:
+                    errores.append(f"Cantidad inválida '{raw_cant}' para {etiqueta}.")
+                    continue
 
             val_alm = limpiar_mojibake(raw.get(col_alm) or "")
             suc_alm = _resolver_sucursal_almacen(sucursales, val_alm, default_almacen)
-            if art is None:
-                errores.append(f"{etiqueta} '{val_comp}' no encontrado en el catálogo de componentes.")
-                continue
             if suc_alm is None:
                 errores.append(f"Almacén '{val_alm}' no reconocido para {etiqueta}.")
                 continue
-            clave_st = (art.id, suc_alm.id)
-            if clave_st not in stock_simulado:
-                stock_simulado[clave_st] = _stock_componente_sucursal(bd, art.id, suc_alm.id)
-            disponible = stock_simulado[clave_st]
-            if disponible < cant_comp:
-                errores.append(
-                    f"Stock insuficiente de '{art.sku}' en '{suc_alm.nombre}' (disponible: {disponible}, requerido: {cant_comp})."
-                )
-                continue
-            stock_simulado[clave_st] = disponible - cant_comp
-            costo_u = _costo_unitario_componente(bd, art.id)
-            comp_info: dict[str, Any] = {
-                "tipo_slot": etiqueta,
-                "articulo_id": art.id,
-                "sku": art.sku,
-                "descripcion": art.descripcion,
-                "sucursal_id": suc_alm.id,
-                "almacen": suc_alm.nombre,
-                "cantidad": cant_comp,
-                "stock_disponible": disponible,
-            }
-            if ver_costos:
-                comp_info["costo_unitario_usd"] = _r2(costo_u)
-            componentes_descontar.append(comp_info)
+
+            sub_items = [s.strip() for s in re.split(r"[+,]", val_comp) if s.strip() and s.strip().upper() not in VALORES_VACIOS]
+            for sub in sub_items:
+                cant_comp = cant_col if cant_col > 0 else 1
+                sub_limpio = sub.strip()
+                art = None
+
+                # Parsear multiplicador PRIMERO (antes de búsqueda parcial) para que "2x RAM-DDR3-4GB" tome cantidad=2
+                m_pref = re.match(r"^\s*(\d+)\s*(?:[xX×]\s*|\s+)(.+)$", sub_limpio)
+                m_suf = re.match(r"^(.+?)\s*(?:\(\s*[xX×]?\s*(\d+)\s*\)|[xX×]\s*(\d+))\s*$", sub_limpio)
+                if m_pref:
+                    c_tmp = int(m_pref.group(1))
+                    if 1 <= c_tmp <= 20:
+                        art_tmp = _resolver_articulo_componente(articulos, m_pref.group(2).strip())
+                        if art_tmp is not None:
+                            art = art_tmp
+                            if cant_col == 0:
+                                cant_comp = c_tmp
+                if art is None and m_suf:
+                    c_tmp = int(m_suf.group(2) or m_suf.group(3))
+                    if 1 <= c_tmp <= 20:
+                        art_tmp = _resolver_articulo_componente(articulos, m_suf.group(1).strip())
+                        if art_tmp is not None:
+                            art = art_tmp
+                            if cant_col == 0:
+                                cant_comp = c_tmp
+                if art is None:
+                    art = _resolver_articulo_componente(articulos, sub_limpio)
+
+                if art is None:
+                    errores.append(f"{etiqueta} '{sub}' no encontrado en el catálogo de componentes.")
+                    continue
+
+                clave_st = (art.id, suc_alm.id)
+                if clave_st not in stock_simulado:
+                    stock_simulado[clave_st] = _stock_componente_sucursal(bd, art.id, suc_alm.id)
+                disponible = stock_simulado[clave_st]
+                if disponible < cant_comp:
+                    errores.append(
+                        f"Stock insuficiente de '{art.sku}' en '{suc_alm.nombre}' (disponible: {disponible}, requerido: {cant_comp})."
+                    )
+                    continue
+                stock_simulado[clave_st] = disponible - cant_comp
+                costo_u = _costo_unitario_componente(bd, art.id)
+                comp_info: dict[str, Any] = {
+                    "tipo_slot": etiqueta,
+                    "articulo_id": art.id,
+                    "sku": art.sku,
+                    "descripcion": art.descripcion,
+                    "sucursal_id": suc_alm.id,
+                    "almacen": suc_alm.nombre,
+                    "cantidad": cant_comp,
+                    "stock_disponible": disponible,
+                }
+                if ver_costos:
+                    comp_info["costo_unitario_usd"] = _r2(costo_u)
+                componentes_descontar.append(comp_info)
 
         # Repuestos faltantes -> Requisiciones de Compras casadas por Serial
         rep_raw = limpiar_mojibake(raw.get("repuesto_faltante") or "")
@@ -593,8 +624,8 @@ def descargar_plantilla_preparacion_28(
             "NVMe 512GB Samsung",
             "89% (44.5 Wh / 50 Wh)",
             "A4:5E:60:11:22:33",
-            "",
-            "",
+            "RAM-DDR3-4GB",
+            "Depósito / Tekio Support",
             "SSD-NVME-512",
             "Depósito / Tekio Support",
             "",
@@ -608,6 +639,14 @@ def descargar_plantilla_preparacion_28(
             "",
             "",
             "Equipo verificado, pruebas de estrés OK.",
+            "2",
+            "1",
+            "",
+            "",
+            "",
+            "",
+            "Reconstrucción de bisagra",
+            "5.00",
         ],
         [
             hoy_str,
@@ -638,6 +677,14 @@ def descargar_plantilla_preparacion_28(
             "Batería Dell 3190, Teclado Español",
             "ALTA",
             "Batería inflada y teclas Q/W no responden.",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
         ],
     ]
 
