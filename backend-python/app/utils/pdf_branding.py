@@ -38,27 +38,28 @@ HEX_BORDE = colors.HexColor("#E5E7EB")
 
 
 def dibujar_pie_corporativo(pdf_canvas: Canvas, doc: Any = None) -> None:
-    """Dibuja la franja inferior Naranja Tekio (#E85A28), contactos oficiales y eslogan."""
+    """Dibuja la franja inferior Naranja Tekio (#E85A28), contactos oficiales y eslogan en zona imprimible segura."""
     ancho, _alto = getattr(doc, "pagesize", None) or getattr(pdf_canvas, "_pagesize", letter)
+    margen_x = 0.58 * inch
     pdf_canvas.saveState()
 
-    # Franja inferior delgada en Naranja Tekio (#E85A28)
+    # Franja inferior delgada en Naranja Tekio (#E85A28) dentro del área imprimible segura
     pdf_canvas.setFillColor(HEX_NARANJA)
-    pdf_canvas.rect(0, 0, ancho, 6, stroke=0, fill=1)
+    pdf_canvas.rect(margen_x, 0.28 * inch, ancho - 2 * margen_x, 3.0, stroke=0, fill=1)
 
-    # Línea de contacto y eslogan encima de la franja
-    pdf_canvas.setFont("Helvetica", 6.8)
+    # Línea de contacto y eslogan encima de la franja (sin solapamiento)
+    pdf_canvas.setFont("Helvetica", 6.0)
     pdf_canvas.setFillColor(HEX_GRIS)
     texto_contacto = (
         f"{RAZON_SOCIAL} · RIF {RIF} · "
-        f"Tekio Central: 0412-5284961 · Tekio Gran Bazar: 0422-5556609 · "
-        f"Tekio Support: {TELEFONO_SOPORTE} · Admin: {TELEFONO_ADMIN}"
+        f"Central: 0412-5284961 · Gran Bazar: 0422-5556609 · "
+        f"Support: {TELEFONO_SOPORTE} · Admin: {TELEFONO_ADMIN}"
     )
-    pdf_canvas.drawString(0.5 * inch, 14, texto_contacto)
+    pdf_canvas.drawString(margen_x, 0.36 * inch, texto_contacto)
 
-    pdf_canvas.setFont("Helvetica-BoldOblique", 7.5)
+    pdf_canvas.setFont("Helvetica-BoldOblique", 6.8)
     pdf_canvas.setFillColor(HEX_NARANJA)
-    pdf_canvas.drawRightString(ancho - 0.5 * inch, 14, ESLOGAN)
+    pdf_canvas.drawRightString(ancho - margen_x, 0.36 * inch, ESLOGAN)
 
     pdf_canvas.restoreState()
 
