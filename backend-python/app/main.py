@@ -15,13 +15,14 @@ from app.core.validacion import formatear_error_validacion_es
 from app import modelos_activos_fijos as _modelos_activos_fijos  # noqa: F401
 from app import modelos_admin_finanzas as _modelos_admin_finanzas  # noqa: F401
 from app import modelos_contabilidad as _modelos_contabilidad  # noqa: F401
+from app import modelos_cotizador as _modelos_cotizador  # noqa: F401
 from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_lider as _modelos_lider  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_tabulador as _modelos_tabulador  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, compensaciones_cxc_cxp, componentes_danados, contabilidad_prestamos, direccion_tesoreria, finanzas, garantias, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, nomina_export, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, tabulador_precios, taller, tasas, usuarios, ventas
+from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, compensaciones_cxc_cxp, componentes_danados, contabilidad_prestamos, cotizador_expansiones, direccion_tesoreria, finanzas, garantias, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, nomina_export, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, tabulador_precios, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -3775,6 +3776,7 @@ app.include_router(taller.enrutador)
 app.include_router(recepcion_tecnica.enrutador)
 app.include_router(lider_ventas.enrutador)
 app.include_router(ventas.enrutador)
+app.include_router(cotizador_expansiones.enrutador)
 app.include_router(finanzas.enrutador)
 app.include_router(cashea_conciliacion.enrutador)
 app.include_router(liquidaciones_caja.enrutador)

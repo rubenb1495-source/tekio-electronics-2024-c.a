@@ -19,6 +19,7 @@ export interface PermisosUsuario {
   puedeVerComisiones: boolean;
   puedeVerFinanzasGlobales: boolean;
   puedeGestionarUsuarios: boolean;
+  puedeGestionarPreciosExpansion: boolean;
   puedeEditarTasasManual: boolean;
   puedeTaller: boolean;
   sucursalRestringidaId: number | null;
@@ -84,6 +85,8 @@ export function obtenerPermisos(
         ].some((k) => tienePermisoModulo(ef, k, false))
     );
   const puedeGestionarUsuarios = puedeEditarModulo(ef, "usuarios_permisos", esAdmin);
+  const puedeGestionarPreciosExpansion =
+    esAdmin || tienePermisoModulo(ef, "gestionar_precios_expansion", false);
   const puedeEditarTasasManual =
     puedeEditarModulo(ef, "tasas_diarias", esAdmin) ||
     tienePermisoModulo(ef, "editar_precios", false);
@@ -108,6 +111,7 @@ export function obtenerPermisos(
     puedeVerComisiones,
     puedeVerFinanzasGlobales,
     puedeGestionarUsuarios,
+    puedeGestionarPreciosExpansion,
     puedeEditarTasasManual,
     puedeTaller,
     sucursalRestringidaId: esAdmin || esLiderVentas ? null : (sucursalId ?? null),
@@ -142,6 +146,8 @@ export function puedeEditarModulo(
 const RUTAS_A_PERMISO: ReadonlyArray<{ prefijo: string; clave: string }> = [
   // Operaciones y Comercial (prefijos más específicos primero)
   { prefijo: "/dashboard/ventas/nueva", clave: "ventas_pos" },
+  { prefijo: "/dashboard/ventas/cotizador", clave: "cotizaciones" },
+  { prefijo: "/dashboard/configuracion/precios-expansion", clave: "gestionar_precios_expansion" },
   { prefijo: "/dashboard/ventas/devoluciones", clave: "garantias" },
   { prefijo: "/dashboard/devoluciones", clave: "garantias" },
   { prefijo: "/dashboard/ventas-en-vivo", clave: "ventas_en_vivo" },
@@ -222,6 +228,26 @@ export function puedeAccederRuta(
   // Control de Accesos y Permisos (exclusivo DIRECCION)
   if (ruta.startsWith("/dashboard/usuarios/permisos")) {
     return rol === "DIRECCION";
+  }
+
+  // Tabla de Precios de Expansión (DIRECCION, ADMINISTRACION o permiso delegable gestionar_precios_expansion)
+  if (ruta.startsWith("/dashboard/configuracion/precios-expansion")) {
+    return (
+      rol === "DIRECCION" ||
+      rol === "ADMINISTRACION" ||
+      tienePermisoModulo(permisosEfectivos, "gestionar_precios_expansion", false)
+    );
+  }
+
+  // Cotizador y Buscador de Stock (comercial / ventas / cotizaciones)
+  if (ruta.startsWith("/dashboard/ventas/cotizador")) {
+    if (Array.isArray(permisosEfectivos)) {
+      return (
+        tienePermisoModulo(permisosEfectivos, "cotizaciones", false) ||
+        tienePermisoModulo(permisosEfectivos, "ventas_pos", false)
+      );
+    }
+    return rol !== "TECNICO";
   }
 
   const clave = obtenerClaveModuloDeRuta(ruta);

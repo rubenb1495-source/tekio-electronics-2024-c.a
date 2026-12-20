@@ -250,6 +250,12 @@ export default function DisenoDashboard({
           visible: tieneMod("cotizaciones", true),
         },
         {
+          href: "/dashboard/ventas/cotizador",
+          etiqueta: "Cotizador y Stock",
+          icono: <Cpu className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: tieneMod("cotizaciones", true) || tieneMod("ventas_pos", true),
+        },
+        {
           href: "/dashboard/ventas/devoluciones",
           etiqueta: "Devoluciones y Garantías",
           icono: <RotateCcw className="w-4 h-4 shrink-0" />,
@@ -272,6 +278,12 @@ export default function DisenoDashboard({
           etiqueta: "Tabulador de Precios",
           icono: <Cpu className="w-4 h-4 shrink-0 text-[#E85A28]" />,
           visible: usuario.rol === "DIRECCION",
+        },
+        {
+          href: "/dashboard/configuracion/precios-expansion",
+          etiqueta: "Precios de Expansión",
+          icono: <Cpu className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: permisos.puedeGestionarPreciosExpansion,
         },
       ],
     },
