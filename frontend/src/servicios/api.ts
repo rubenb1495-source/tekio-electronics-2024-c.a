@@ -123,12 +123,21 @@ export async function solicitarApi<T>(
     throw new ErrorApi(detalle, respuesta.status);
   }
 
+  const esPostSoloLectura =
+    ruta.includes("/simular") ||
+    ruta.includes("/preview") ||
+    ruta.includes("/calcular") ||
+    ruta.includes("/validar") ||
+    ruta.includes("/exportar") ||
+    ruta.includes("/escaner-sesion");
+
   if (
     (metodo === "POST" ||
       metodo === "PUT" ||
       metodo === "PATCH" ||
       metodo === "DELETE") &&
-    !ruta.startsWith("/api/auth")
+    !ruta.startsWith("/api/auth") &&
+    !esPostSoloLectura
   ) {
     notificarCambioLocal(ruta, metodo);
   }

@@ -206,7 +206,7 @@ export function usarAutoRefresco(
 ): void {
   const {
     deshabilitado = false,
-    debounceMs = 350,
+    debounceMs = 600,
     modulos,
     refrescarAlVolver = true,
   } = opciones;
@@ -217,7 +217,6 @@ export function usarAutoRefresco(
   const enVueloRef = useRef(false);
   const reintentarAlTerminarRef = useRef(false);
   const pendienteAlVolverRef = useRef(false);
-  const ultimoRefrescoFocoRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modulosKey = modulos ? modulos.join("|") : "";
 
@@ -274,51 +273,25 @@ export function usarAutoRefresco(
       programar();
     };
 
-    const dispararAlVolver = (forzar = false) => {
-      if (document.visibilityState === "hidden") return;
-      const ahora = Date.now();
-      if (pendienteAlVolverRef.current) {
-        pendienteAlVolverRef.current = false;
-        ultimoRefrescoFocoRef.current = ahora;
-        programar();
-        return;
-      }
-      if ((refrescarAlVolver || forzar) && ahora - ultimoRefrescoFocoRef.current >= 2000) {
-        ultimoRefrescoFocoRef.current = ahora;
-        programar();
-      }
-    };
-
     const manejarVisibilidad = () => {
-      if (document.visibilityState === "visible") {
-        dispararAlVolver();
-      }
-    };
-
-    const manejarFoco = () => {
-      dispararAlVolver();
-    };
-
-    const manejarPageShow = (ev: PageTransitionEvent) => {
-      if (ev.persisted) {
-        dispararAlVolver(true);
+      if (document.visibilityState === "visible" && pendienteAlVolverRef.current) {
+        pendienteAlVolverRef.current = false;
+        programar();
       }
     };
 
     const manejarOnline = () => {
-      dispararAlVolver(true);
+      if (refrescarAlVolver && document.visibilityState === "visible") {
+        programar();
+      }
     };
 
     window.addEventListener(EVENTO_SYNC_GLOBAL, manejarEvento);
-    window.addEventListener("focus", manejarFoco);
-    window.addEventListener("pageshow", manejarPageShow);
     window.addEventListener("online", manejarOnline);
     document.addEventListener("visibilitychange", manejarVisibilidad);
 
     return () => {
       window.removeEventListener(EVENTO_SYNC_GLOBAL, manejarEvento);
-      window.removeEventListener("focus", manejarFoco);
-      window.removeEventListener("pageshow", manejarPageShow);
       window.removeEventListener("online", manejarOnline);
       document.removeEventListener("visibilitychange", manejarVisibilidad);
       if (timerRef.current) {

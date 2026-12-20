@@ -3663,20 +3663,33 @@ def _bump_version_sync(modulo: str) -> None:
         pass
 
 
+_RUTAS_POST_SOLO_LECTURA = (
+    "/simular",
+    "/preview",
+    "/calcular",
+    "/validar",
+    "/exportar",
+    "/escaner-sesion",
+)
+
+
 @app.middleware("http")
 async def middleware_sync_cambios(request: Request, call_next):
     respuesta = await call_next(request)
+    ruta_req = request.url.path
+    es_solo_lectura = any(frag in ruta_req for frag in _RUTAS_POST_SOLO_LECTURA)
     if (
         request.method in ("POST", "PUT", "PATCH", "DELETE")
         and 200 <= respuesta.status_code < 300
-        and request.url.path.startswith("/api/")
-        and not request.url.path.startswith("/api/auth")
-        and not request.url.path.startswith("/api/sistema/sync-version")
+        and ruta_req.startswith("/api/")
+        and not ruta_req.startswith("/api/auth")
+        and not ruta_req.startswith("/api/sistema/sync-version")
+        and not es_solo_lectura
     ):
-        _bump_version_sync(_extraer_modulo_sync(request.url.path))
+        _bump_version_sync(_extraer_modulo_sync(ruta_req))
     if (
         request.method == "GET"
-        and request.url.path.startswith("/api/")
+        and ruta_req.startswith("/api/")
         and "cache-control" not in respuesta.headers
     ):
         respuesta.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"

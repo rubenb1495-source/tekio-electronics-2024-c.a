@@ -117,7 +117,7 @@ export default function DisenoDashboard({
       setSyncReciente(true);
       if (timerFlash) clearTimeout(timerFlash);
       timerFlash = setTimeout(() => setSyncReciente(false), 2500);
-      if (detalle?.modulo?.startsWith("tasas") || detalle?.origen === "servidor") {
+      if (detalle?.modulo?.startsWith("tasas")) {
         void sincronizarTasaHoy();
       }
     };
@@ -131,7 +131,7 @@ export default function DisenoDashboard({
     void verificarVersionServidor();
     const intervalo = setInterval(() => {
       void verificarVersionServidor();
-    }, 5000);
+    }, 12000);
 
     window.addEventListener(EVENTO_SYNC_GLOBAL, manejarEventoSync);
     window.addEventListener("focus", manejarFoco);
