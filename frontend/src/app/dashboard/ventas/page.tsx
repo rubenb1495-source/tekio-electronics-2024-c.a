@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertCircle,
   Ban,
+  BarChart3,
   CheckCircle2,
   Copy,
   FileDown,
@@ -71,6 +72,26 @@ export default function PaginaHistorialVentas() {
     }[]
   >([]);
   const [exportandoExcel, setExportandoExcel] = useState(false);
+
+  // Reporte de Ventas por Canal (PDF con rango de fechas)
+  const hoyCaracas = useMemo(() => {
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Caracas",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    return fmt.format(new Date());
+  }, []);
+  const [modalCanales, setModalCanales] = useState(false);
+  const [canalesDesde, setCanalesDesde] = useState(() => `${hoyCaracas.slice(0, 8)}01`);
+  const [canalesHasta, setCanalesHasta] = useState(() => hoyCaracas);
+  const [generandoCanalesPdf, setGenerandoCanalesPdf] = useState(false);
+  const puedeVerReporteCanales =
+    esAdmin ||
+    usuario?.rol === "LIDER_VENTAS" ||
+    usuario?.rol === "LIDER" ||
+    usuario?.rol === "ENCARGADO";
 
   const cargarVentas = useCallback(async () => {
     setCargando(true);
@@ -193,6 +214,42 @@ export default function PaginaHistorialVentas() {
     }
   };
 
+  const manejarReporteCanalesPdf = async (modo: "ver" | "descargar") => {
+    setError(null);
+    if (!canalesDesde || !canalesHasta) {
+      setError("Selecciona ambas fechas para generar el reporte de canales.");
+      return;
+    }
+    if (canalesDesde > canalesHasta) {
+      setError("La fecha 'Desde' no puede ser mayor que la fecha 'Hasta'.");
+      return;
+    }
+    setGenerandoCanalesPdf(true);
+    try {
+      const qs = new URLSearchParams({
+        fecha_desde: canalesDesde,
+        fecha_hasta: canalesHasta,
+      }).toString();
+      const ruta = `/api/ventas/reporte-canales-pdf?${qs}`;
+      const nombre = `Tekio_Reporte_Ventas_Canales_${canalesDesde}_al_${canalesHasta}.pdf`;
+      if (modo === "ver") {
+        await abrirPdfEnPestanaApi(ruta);
+      } else {
+        await descargarPdfApi(ruta, nombre);
+      }
+      setModalCanales(false);
+      setExito(`Reporte de Ventas por Canal (${canalesDesde} al ${canalesHasta}) generado.`);
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo generar el reporte de ventas por canal."
+      );
+    } finally {
+      setGenerandoCanalesPdf(false);
+    }
+  };
+
   const manejarAnular = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!ventaAnular) return;
@@ -266,6 +323,19 @@ export default function PaginaHistorialVentas() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {puedeVerReporteCanales && (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setModalCanales(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-orange-50 text-[#191818] border border-[#E85A28]/40 text-sm font-bold cursor-pointer transition"
+            >
+              <BarChart3 className="w-4 h-4 text-[#E85A28]" />
+              Reporte Canales (PDF)
+            </button>
+          )}
           {(esAdmin || usuario?.rol === "LIDER_VENTAS") && (
             <button
               type="button"
@@ -717,6 +787,107 @@ export default function PaginaHistorialVentas() {
         </div>
       )}
         </>
+      )}
+
+      {modalCanales && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-[#E85A28]" />
+                  Reporte de Ventas por Canal
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Formato corporativo Tekio Electronics (PDF) con desglose por canal, detal vs. aliados, sede y asesor.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalCanales(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Fecha desde
+                </label>
+                <input
+                  type="date"
+                  value={canalesDesde}
+                  onChange={(e) => setCanalesDesde(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Fecha hasta
+                </label>
+                <input
+                  type="date"
+                  value={canalesHasta}
+                  onChange={(e) => setCanalesHasta(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setCanalesDesde(`${hoyCaracas.slice(0, 8)}01`);
+                  setCanalesHasta(hoyCaracas);
+                }}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              >
+                Mes actual
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCanalesDesde(hoyCaracas);
+                  setCanalesHasta(hoyCaracas);
+                }}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              >
+                Hoy
+              </button>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setModalCanales(false)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={generandoCanalesPdf}
+                onClick={() => void manejarReporteCanalesPdf("ver")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#191818] hover:bg-neutral-800 text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+              >
+                <Printer className="w-4 h-4" />
+                Ver PDF
+              </button>
+              <button
+                type="button"
+                disabled={generandoCanalesPdf}
+                onClick={() => void manejarReporteCanalesPdf("descargar")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+              >
+                <FileDown className="w-4 h-4" />
+                {generandoCanalesPdf ? "Generando..." : "Descargar PDF"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

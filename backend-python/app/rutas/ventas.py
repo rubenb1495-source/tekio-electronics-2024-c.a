@@ -68,6 +68,7 @@ from app.servicios.pdf_etiqueta_envio import (
     normalizar_tipo_entrega,
 )
 from app.servicios.pdf_nota import generar_pdf_nota_entrega
+from app.servicios.pdf_reporte_canales import generar_pdf_reporte_canales
 
 
 enrutador = APIRouter(prefix="/api", tags=["Ventas y Devoluciones"])
@@ -1458,6 +1459,89 @@ def crear_venta(
     return sanear_respuesta_costos(
         serializar_venta(venta_completa, puede_ver_costos(usuario_actual.rol)),
         usuario_actual.rol,
+    )
+
+
+@enrutador.get("/ventas/reporte-canales-pdf")
+def descargar_reporte_ventas_canales_pdf(
+    fecha_desde: date | None = Query(default=None),
+    fecha_hasta: date | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    roles_permitidos = {
+        RolUsuario.DIRECCION.value,
+        RolUsuario.ADMINISTRACION.value,
+        RolUsuario.LIDER.value,
+        RolUsuario.LIDER_VENTAS.value,
+        RolUsuario.ENCARGADO.value,
+    }
+    if usuario_actual.rol not in roles_permitidos:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tiene permisos para descargar el reporte de ventas por canal.",
+        )
+
+    hoy = obtener_fecha_hoy()
+    fin = fecha_hasta or hoy
+    inicio = fecha_desde or fin.replace(day=1)
+    if inicio > fin:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La fecha de inicio no puede ser mayor que la fecha de fin.",
+        )
+
+    sede_nombre: str | None = None
+    if sucursal_id is not None:
+        suc = bd.query(Sucursal).filter(Sucursal.id == sucursal_id).first()
+        if suc is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sucursal no encontrada.")
+        sede_nombre = suc.nombre
+
+    q = (
+        bd.query(Venta)
+        .options(
+            joinedload(Venta.sucursal),
+            joinedload(Venta.cliente),
+            joinedload(Venta.asesor),
+        )
+        .filter(
+            Venta.estado != EstadoVenta.ANULADA.value,
+            func.date(Venta.fecha) >= inicio,
+            func.date(Venta.fecha) <= fin,
+        )
+    )
+    if sucursal_id is not None:
+        q = q.filter(Venta.sucursal_id == sucursal_id)
+
+    ventas = q.order_by(Venta.fecha.asc(), Venta.id.asc()).all()
+    filas = [
+        {
+            "canal_visita": v.canal_visita,
+            "sucursal": v.sucursal.nombre if v.sucursal else "Sin sede",
+            "asesor": v.asesor.nombre if v.asesor else "Tienda / Sin asesor",
+            "cliente": v.cliente.nombre if v.cliente else "",
+            "tipo_entrega": v.tipo_entrega,
+            "total_promo_usd": v.total_promo_usd,
+            "total_regular_usd": v.total_regular_usd,
+            "nota": v.nota,
+        }
+        for v in ventas
+    ]
+
+    pdf_bytes = generar_pdf_reporte_canales(
+        filas,
+        fecha_desde=inicio,
+        fecha_hasta=fin,
+        sede_nombre=sede_nombre,
+        generado_por=usuario_actual.nombre,
+    )
+    nombre_archivo = f"Tekio_Reporte_Ventas_Canales_{inicio.isoformat()}_al_{fin.isoformat()}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nombre_archivo}"'},
     )
 
 
