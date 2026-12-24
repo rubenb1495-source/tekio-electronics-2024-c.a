@@ -458,6 +458,15 @@ export default function PaginaPreparaciones() {
             <Printer className="w-4 h-4" />
             {mostrarReporteDiario ? "Ocultar Reporte Diario" : "Reporte Diario (Recibidos y Preparados)"}
           </button>
+          <a
+            href="/descargas/MESH_TEKIO_USB.zip"
+            download="MESH_TEKIO_USB.zip"
+            title="Descarga el paquete portable Tekio Mesh v2 (.bat + .ps1) para ejecutar desde pendrive USB en cada laptop"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-900 cursor-pointer transition"
+          >
+            <Download className="w-4 h-4 text-emerald-700" />
+            Descargar MESH USB (.zip)
+          </a>
           <button
             type="button"
             onClick={() =>
