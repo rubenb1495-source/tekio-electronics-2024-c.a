@@ -1166,8 +1166,8 @@ def detalle_estado_cuenta_tercero(
         .all()
     )
 
-    compra_ids = [c.id for c in compras]
-    cxc_ids = [c.id for c in cxcs]
+    compra_ids = [str(c.id) for c in compras]
+    cxc_ids = [str(c.id) for c in cxcs]
 
     filtros_asiento = []
     if compra_ids:
