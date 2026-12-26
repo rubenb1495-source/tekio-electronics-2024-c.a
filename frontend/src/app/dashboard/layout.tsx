@@ -417,6 +417,12 @@ export default function DisenoDashboard({
           visible: tieneMod("tesoreria", esAdmin),
         },
         {
+          href: "/dashboard/finanzas/pagos",
+          etiqueta: "CxC, CxP y Pagos",
+          icono: <CheckSquare className="w-4 h-4 shrink-0 text-[#E85A28]" />,
+          visible: tieneMod("clientes", esAdmin),
+        },
+        {
           href: "/dashboard/finanzas/vueltos",
           etiqueta: "Vueltos Pago Móvil",
           icono: <Wallet className="w-4 h-4 shrink-0 text-[#E85A28]" />,
@@ -478,12 +484,6 @@ export default function DisenoDashboard({
           etiqueta: "Auditoría Interna",
           icono: <Shield className="w-4 h-4 shrink-0" />,
           visible: tieneMod("auditoria", esAdmin),
-        },
-        {
-          href: "/dashboard/finanzas/pagos",
-          etiqueta: "Pagos y CxC",
-          icono: <CheckSquare className="w-4 h-4 shrink-0" />,
-          visible: tieneMod("clientes", esAdmin),
         },
         {
           href: "/dashboard/finanzas/cashea",
