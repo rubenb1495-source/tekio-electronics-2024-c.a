@@ -23,6 +23,7 @@ import {
   ModalCruzarCxcCxp,
   type CxpObjetivo,
 } from "@/components/ModalesCompensacionCxcCxp";
+import PanelEstadoCuentaTerceros from "@/components/PanelEstadoCuentaTerceros";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import {
@@ -53,7 +54,12 @@ interface CxpPendienteResumen {
   saldo_pendiente_usd: number;
 }
 
-type TabPagosCxc = "cxc_clientes" | "cxp_proveedores" | "pagos_digitales" | "cashea";
+type TabPagosCxc =
+  | "cxc_clientes"
+  | "cxp_proveedores"
+  | "estado_cuenta"
+  | "pagos_digitales"
+  | "cashea";
 
 export default function PaginaFinanzasPagos() {
   const { usuario } = usarSesion();
@@ -637,9 +643,10 @@ export default function PaginaFinanzasPagos() {
           [
             { id: "cxc_clientes", label: "CxC Clientes / Aliados", count: cuentas.length },
             { id: "cxp_proveedores", label: "CxP Proveedores", count: cxpPendientes.length },
+            { id: "estado_cuenta", label: "Estado de Cuenta (Historial)", count: null },
             { id: "pagos_digitales", label: "Pagos Digitales", count: pagos.length },
             { id: "cashea", label: "Cashea por Cobrar", count: cuentasCashea.length },
-          ] as { id: TabPagosCxc; label: string; count: number }[]
+          ] as { id: TabPagosCxc; label: string; count: number | null }[]
         ).map((t) => (
           <button
             key={t.id}
@@ -652,19 +659,24 @@ export default function PaginaFinanzasPagos() {
             }`}
           >
             <span>{t.label}</span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-xs font-black ${
-                tabActiva === t.id
-                  ? "bg-white text-[#E85A28]"
-                  : "bg-slate-100 text-slate-700"
-              }`}
-            >
-              {t.count}
-            </span>
+            {t.count !== null && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-xs font-black ${
+                  tabActiva === t.id
+                    ? "bg-white text-[#E85A28]"
+                    : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                {t.count}
+              </span>
+            )}
           </button>
         ))}
       </div>
 
+      {tabActiva === "estado_cuenta" && <PanelEstadoCuentaTerceros />}
+
+      {tabActiva !== "estado_cuenta" && (
       <div className="bg-white rounded-2xl border border-slate-200 p-4">
         <BuscadorTabla
           valor={busqueda}
@@ -698,6 +710,7 @@ export default function PaginaFinanzasPagos() {
           }
         />
       </div>
+      )}
 
       {/* Pestaña 3: Bandeja de pagos */}
       {tabActiva === "pagos_digitales" && (

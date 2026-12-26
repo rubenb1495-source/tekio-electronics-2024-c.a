@@ -14,14 +14,14 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
 from app.modelos import RolUsuario, Sucursal, Usuario
 from app.modelos_admin_finanzas import AuditoriaSistema
-from app.modelos_contabilidad import AsientoContable, AsientoLinea
-from app.modelos_finanzas import CuentaPorCobrar, EstadoCuentaPorCobrar
+from app.modelos_contabilidad import AsientoContable, AsientoLinea, PlanCuenta
+from app.modelos_finanzas import CuentaPorCobrar, EstadoCuentaPorCobrar, Venta
 from app.modelos_logistica import (
     Compra,
     Equipo,
@@ -29,6 +29,7 @@ from app.modelos_logistica import (
     EstadoEquipo,
     MovimientoInventario,
     OrigenCompra,
+    Tercero,
     TipoMovimientoInventario,
 )
 from app.rutas.finanzas import verificar_mes_abierto
@@ -1072,3 +1073,202 @@ def descargar_comprobante_compensacion_pdf(
             "Content-Disposition": f'attachment; filename="Comprobante_Compensacion_{asiento_id}.pdf"'
         },
     )
+
+
+# =====================================================================
+# ESTADO DE CUENTA INTEGRAL POR TERCERO (CxC + CxP + CRUCES HISTÓRICOS)
+# =====================================================================
+
+
+@enrutador.get("/estado-cuenta-terceros")
+def listar_estado_cuenta_terceros(
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_COMPENSACION)),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, Any]]:
+    """Lista todos los terceros (aliados, proveedores, clientes) con historial de CxC o CxP."""
+    ids_cxc = {
+        r[0]
+        for r in bd.query(CuentaPorCobrar.cliente_id)
+        .filter(CuentaPorCobrar.cliente_id.isnot(None), CuentaPorCobrar.tipo == "CLIENTE")
+        .distinct()
+        .all()
+    }
+    ids_cxp = {
+        r[0]
+        for r in bd.query(Compra.proveedor_id)
+        .filter(Compra.proveedor_id.isnot(None))
+        .distinct()
+        .all()
+    }
+    todos_ids = sorted(ids_cxc | ids_cxp)
+    if not todos_ids:
+        return []
+
+    terceros = bd.query(Tercero).filter(Tercero.id.in_(todos_ids)).all()
+    resultado: list[dict[str, Any]] = []
+
+    for t in terceros:
+        cxcs = (
+            bd.query(CuentaPorCobrar)
+            .filter(CuentaPorCobrar.cliente_id == t.id, CuentaPorCobrar.tipo == "CLIENTE")
+            .all()
+        )
+        compras = bd.query(Compra).filter(Compra.proveedor_id == t.id).all()
+        cxc_pend = sum((_d2(c.saldo_pendiente_usd) for c in cxcs if _d2(c.saldo_pendiente_usd) > 0), Decimal("0.00"))
+        cxp_pend = sum((_d2(c.saldo_pendiente_usd) for c in compras if _d2(c.saldo_pendiente_usd) > 0), Decimal("0.00"))
+        saldo_neto = _d2(cxc_pend - cxp_pend)
+        resultado.append(
+            {
+                "tercero_id": t.id,
+                "nombre": t.nombre,
+                "rif_cedula": t.rif_cedula or "",
+                "cxc_pendiente_usd": float(cxc_pend),
+                "cxp_pendiente_usd": float(cxp_pend),
+                "saldo_neto_usd": float(saldo_neto),
+                "total_cxc_docs": len(cxcs),
+                "total_cxp_docs": len(compras),
+                "total_operaciones": len(cxcs) + len(compras),
+            }
+        )
+
+    resultado.sort(
+        key=lambda x: (
+            -(abs(x["cxc_pendiente_usd"]) + abs(x["cxp_pendiente_usd"])),
+            -x["total_operaciones"],
+            x["nombre"].lower(),
+        )
+    )
+    return resultado
+
+
+@enrutador.get("/estado-cuenta-terceros/{tercero_id}")
+def detalle_estado_cuenta_tercero(
+    tercero_id: int,
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_COMPENSACION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve el historial completo de CxC, CxP (pendientes y saldadas) y asientos/cruces de un tercero."""
+    tercero = bd.query(Tercero).filter(Tercero.id == tercero_id).first()
+    if tercero is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tercero no encontrado.")
+
+    compras = (
+        bd.query(Compra)
+        .filter(Compra.proveedor_id == tercero.id)
+        .order_by(Compra.fecha.desc(), Compra.id.desc())
+        .all()
+    )
+    cxcs = (
+        bd.query(CuentaPorCobrar)
+        .options(joinedload(CuentaPorCobrar.venta))
+        .filter(CuentaPorCobrar.cliente_id == tercero.id)
+        .order_by(CuentaPorCobrar.id.desc())
+        .all()
+    )
+
+    compra_ids = [c.id for c in compras]
+    cxc_ids = [c.id for c in cxcs]
+
+    filtros_asiento = []
+    if compra_ids:
+        filtros_asiento.append(
+            (AsientoContable.modulo_origen.in_(["COMPRAS", "COMPENSACION_CXC_CXP"]))
+            & (AsientoContable.entidad_id.in_(compra_ids))
+        )
+    if cxc_ids:
+        filtros_asiento.append(
+            (AsientoContable.modulo_origen.in_(["COBRANZA_CXC", "COMPENSACION_CXC_CXP"]))
+            & (AsientoContable.entidad_id.in_(cxc_ids))
+        )
+    token_nombre = (tercero.nombre or "").strip().split(" ")[0]
+    if len(token_nombre) >= 4:
+        filtros_asiento.append(AsientoContable.descripcion.ilike(f"%{token_nombre}%"))
+
+    asientos: list[AsientoContable] = []
+    if filtros_asiento:
+        asientos = (
+            bd.query(AsientoContable)
+            .options(joinedload(AsientoContable.lineas).joinedload(AsientoLinea.cuenta))
+            .filter(or_(*filtros_asiento))
+            .order_by(AsientoContable.fecha.asc(), AsientoContable.id.asc())
+            .all()
+        )
+
+    cxc_pend = sum((_d2(c.saldo_pendiente_usd) for c in cxcs if _d2(c.saldo_pendiente_usd) > 0), Decimal("0.00"))
+    cxp_pend = sum((_d2(c.saldo_pendiente_usd) for c in compras if _d2(c.saldo_pendiente_usd) > 0), Decimal("0.00"))
+    tot_cxc_hist = sum((_d2(c.monto_original_usd) for c in cxcs), Decimal("0.00"))
+    tot_cxp_hist = sum((_d2(c.monto_mercancia_usd) for c in compras), Decimal("0.00"))
+
+    return {
+        "tercero": {
+            "id": tercero.id,
+            "nombre": tercero.nombre,
+            "rif_cedula": tercero.rif_cedula or "",
+            "telefono": getattr(tercero, "telefono", "") or "",
+        },
+        "resumen": {
+            "cxc_pendiente_usd": float(cxc_pend),
+            "cxp_pendiente_usd": float(cxp_pend),
+            "saldo_neto_usd": float(_d2(cxc_pend - cxp_pend)),
+            "total_cxc_historicas_usd": float(tot_cxc_hist),
+            "total_cxp_historicas_usd": float(tot_cxp_hist),
+        },
+        "compras_cxp": [
+            {
+                "id": c.id,
+                "numero_compra": c.numero_compra,
+                "fecha": c.fecha.isoformat() if c.fecha else "",
+                "factura_orden": c.factura_orden or "",
+                "monto_usd": float(_d2(c.monto_mercancia_usd)),
+                "saldo_pendiente_usd": float(_d2(c.saldo_pendiente_usd)),
+                "estado": c.estado,
+                "nota": c.nota or "",
+            }
+            for c in compras
+        ],
+        "cuentas_por_cobrar": [
+            {
+                "id": c.id,
+                "numero_venta": (
+                    c.venta.numero_venta
+                    if c.venta is not None
+                    else (c.nro_nota_anterior or f"CXC-{c.id}")
+                ),
+                "fecha": (
+                    c.venta.fecha.date().isoformat()
+                    if c.venta is not None and hasattr(c.venta.fecha, "date")
+                    else (
+                        c.venta.fecha.isoformat()
+                        if c.venta is not None and c.venta.fecha
+                        else (c.fecha_venta_original.isoformat() if c.fecha_venta_original else "")
+                    )
+                ),
+                "tipo": c.tipo,
+                "monto_original_usd": float(_d2(c.monto_original_usd)),
+                "saldo_pendiente_usd": float(_d2(c.saldo_pendiente_usd)),
+                "estado": c.estado,
+                "observaciones": c.observaciones or "",
+            }
+            for c in cxcs
+        ],
+        "movimientos_contables": [
+            {
+                "asiento_id": a.id,
+                "fecha": a.fecha.isoformat() if a.fecha else "",
+                "referencia": a.referencia or "",
+                "modulo": a.modulo_origen or "",
+                "descripcion": a.descripcion or "",
+                "lineas": [
+                    {
+                        "cuenta_codigo": l.cuenta.codigo if l.cuenta else "",
+                        "cuenta_nombre": l.cuenta.nombre if l.cuenta else "",
+                        "debe_usd": float(_d2(l.debe_usd)),
+                        "haber_usd": float(_d2(l.haber_usd)),
+                        "descripcion": l.descripcion or "",
+                    }
+                    for l in a.lineas
+                ],
+            }
+            for a in asientos
+        ],
+    }
