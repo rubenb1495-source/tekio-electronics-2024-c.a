@@ -113,7 +113,7 @@ def _dibujar_encabezado(pdf: canvas.Canvas, ancho: float, alto: float, venta: Ve
         pdf.drawString(MARGEN_X, alto - 0.93 * inch, "TEKIO ELECTRONICS 2024, C.A. · RIF: J-50637518-4")
         pdf.setFillColorRGB(0.38, 0.38, 0.38)
         pdf.setFont("Helvetica", 7.6)
-        pdf.drawString(MARGEN_X, alto - 1.05 * inch, "Somos tu solución · Valencia, Edo. Carabobo · WhatsApp: +58 424-4152658")
+        pdf.drawString(MARGEN_X, alto - 1.05 * inch, "Somos tu solución · Central: 0412-5284961 · Gran Bazar: 0422-5556609")
     else:
         pdf.setFillColorRGB(0.098, 0.094, 0.094)
         pdf.setFont("Helvetica-Bold", 14.0)
@@ -122,7 +122,7 @@ def _dibujar_encabezado(pdf: canvas.Canvas, ancho: float, alto: float, venta: Ve
         pdf.drawString(MARGEN_X, alto - 0.82 * inch, "RIF: J-50637518-4 · Valencia, Edo. Carabobo, Venezuela")
         pdf.setFillColorRGB(0.38, 0.38, 0.38)
         pdf.setFont("Helvetica", 7.8)
-        pdf.drawString(MARGEN_X, alto - 0.96 * inch, "Somos tu solución · WhatsApp: +58 424-4152658")
+        pdf.drawString(MARGEN_X, alto - 0.96 * inch, "Somos tu solución · Central: 0412-5284961 · Gran Bazar: 0422-5556609")
 
     # Bloque derecho: Nota de Entrega
     sufijo_pag = f" (Pág. {pagina})" if pagina > 1 else ""

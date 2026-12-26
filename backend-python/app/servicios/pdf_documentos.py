@@ -103,7 +103,7 @@ def _dibujar_encabezado_corporativo(
         pdf.drawString(
             0.50 * inch,
             alto - 0.83 * inch,
-            "Somos tu solución · Valencia, Edo. Carabobo · WhatsApp: +58 424-4152658",
+            "Somos tu solución · Central: 0412-5284961 · Gran Bazar: 0422-5556609",
         )
     else:
         pdf.setFillColorRGB(0.098, 0.094, 0.094)
@@ -113,7 +113,7 @@ def _dibujar_encabezado_corporativo(
         pdf.drawString(0.50 * inch, alto - 0.60 * inch, "RIF: J-50637518-4 · Valencia, Edo. Carabobo, Venezuela")
         pdf.setFillColorRGB(0.38, 0.38, 0.38)
         pdf.setFont("Helvetica", 8)
-        pdf.drawString(0.50 * inch, alto - 0.76 * inch, "Somos tu solución · WhatsApp: +58 424-4152658")
+        pdf.drawString(0.50 * inch, alto - 0.76 * inch, "Somos tu solución · Central: 0412-5284961 · Gran Bazar: 0422-5556609")
 
     sufijo_pag = f" (Pág. {pagina})" if pagina > 1 else ""
     pdf.setFillColorRGB(0.91, 0.35, 0.16)
@@ -1359,7 +1359,7 @@ def generar_pdf_recepcion_taller(caso: Any) -> bytes:
     pdf.drawCentredString(
         ancho / 2,
         0.28 * inch,
-        "TEKIO ELECTRONICS 2024, C.A. · RIF: J-50637518-4 · Somos tu solución · Valencia, Edo. Carabobo · WhatsApp: +58 424-4152658",
+        "TEKIO ELECTRONICS 2024, C.A. · RIF: J-50637518-4 · Central: 0412-5284961 · Gran Bazar: 0422-5556609",
     )
 
     pdf.save()
