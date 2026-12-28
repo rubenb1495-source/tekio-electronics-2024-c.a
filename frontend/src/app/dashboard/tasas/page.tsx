@@ -40,6 +40,7 @@ export default function PaginaTasas() {
 
   // Formulario rápido de hoy
   const [tasaBcv, setTasaBcv] = useState("");
+  const [tasaBcvEur, setTasaBcvEur] = useState("");
   const [tasaUsdt, setTasaUsdt] = useState("");
   const [recargo, setRecargo] = useState("");
   const [nota, setNota] = useState("");
@@ -77,6 +78,9 @@ export default function PaginaTasas() {
   useEffect(() => {
     if (!tasaHoy) return;
     if (tasaHoy.tasa_bcv !== null) setTasaBcv(String(tasaHoy.tasa_bcv));
+    if (tasaHoy.tasa_bcv_eur !== undefined && tasaHoy.tasa_bcv_eur !== null) {
+      setTasaBcvEur(String(tasaHoy.tasa_bcv_eur));
+    }
     if (tasaHoy.tasa_usdt !== null) setTasaUsdt(String(tasaHoy.tasa_usdt));
     if (tasaHoy.recargo_porcentaje !== null) {
       setRecargo(String(tasaHoy.recargo_porcentaje));
@@ -90,6 +94,7 @@ export default function PaginaTasas() {
     setMensajeExito(null);
 
     const bcvNum = Number(tasaBcv);
+    const bcvEurNum = tasaBcvEur.trim() === "" ? null : Number(tasaBcvEur);
     const usdtNum = Number(tasaUsdt);
     const recargoNum = recargo.trim() === "" ? null : Number(recargo);
 
@@ -112,6 +117,7 @@ export default function PaginaTasas() {
         method: "PUT",
         body: JSON.stringify({
           tasa_bcv: bcvNum,
+          tasa_bcv_eur: bcvEurNum && bcvEurNum > 0 ? bcvEurNum : null,
           tasa_usdt: usdtNum,
           recargo_porcentaje: recargoNum,
           nota: nota.trim(),
@@ -190,10 +196,10 @@ export default function PaginaTasas() {
       )}
 
       {/* Tarjetas de resumen del día */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200">
           <p className="text-xs font-bold uppercase text-slate-500">
-            Tasa BCV hoy
+            Dólar BCV hoy
           </p>
           <p className="text-2xl font-black text-emerald-700 mt-1">
             {formatearBs(tasaHoy?.tasa_bcv)}
@@ -203,6 +209,14 @@ export default function PaginaTasas() {
               ({tasaHoy.etiqueta_vigencia_bcv})
             </p>
           )}
+        </div>
+        <div className="bg-white p-5 rounded-2xl border border-slate-200">
+          <p className="text-xs font-bold uppercase text-slate-500">
+            Euro BCV hoy
+          </p>
+          <p className="text-2xl font-black text-indigo-700 mt-1">
+            {formatearBs(tasaHoy?.tasa_bcv_eur)}
+          </p>
         </div>
         <div className="bg-white p-5 rounded-2xl border border-slate-200">
           <p className="text-xs font-bold uppercase text-slate-500">
@@ -255,11 +269,11 @@ export default function PaginaTasas() {
 
           <form
             onSubmit={manejarGuardarHoy}
-            className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end"
+            className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end"
           >
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Tasa BCV (Bs)
+                Dólar BCV (Bs)
               </label>
               <input
                 type="number"
@@ -269,6 +283,20 @@ export default function PaginaTasas() {
                 value={tasaBcv}
                 onChange={(e) => setTasaBcv(e.target.value)}
                 placeholder="Ej: 62.45"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Euro BCV (Bs)
+              </label>
+              <input
+                type="number"
+                step="0.0001"
+                min="0.0001"
+                value={tasaBcvEur}
+                onChange={(e) => setTasaBcvEur(e.target.value)}
+                placeholder="Ej: 67.80"
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>
@@ -363,7 +391,8 @@ export default function PaginaTasas() {
               <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Fecha</th>
-                  <th className="px-4 py-3">BCV</th>
+                  <th className="px-4 py-3">BCV USD</th>
+                  <th className="px-4 py-3">BCV EUR</th>
                   <th className="px-4 py-3">USDT</th>
                   <th className="px-4 py-3">Brecha</th>
                   <th className="px-4 py-3">Recargo</th>
@@ -380,6 +409,9 @@ export default function PaginaTasas() {
                     </td>
                     <td className="px-4 py-3 text-emerald-700 font-semibold">
                       {formatearBs(t.tasa_bcv)}
+                    </td>
+                    <td className="px-4 py-3 text-indigo-700 font-semibold">
+                      {formatearBs(t.tasa_bcv_eur)}
                     </td>
                     <td className="px-4 py-3 text-sky-700 font-semibold">
                       {formatearBs(t.tasa_usdt)}

@@ -1,4 +1,4 @@
-const CACHE_NAME = "tekio-erp-static-v1";
+const CACHE_NAME = "tekio-erp-static-v2";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/icon-192x192.png",

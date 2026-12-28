@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
 import PanelAdelantosMultimoneda from "@/components/PanelAdelantosMultimoneda";
+import { subirArchivoComprobanteEgreso } from "@/components/VisorComprobanteEgreso";
+import BotonReciboEgresoPdf from "@/components/BotonReciboEgresoPdf";
 import ModalEditarDescripcion, {
   type ObjetivoEdicionDescripcion,
 } from "@/componentes/ModalEditarDescripcion";
@@ -172,7 +174,7 @@ function quincenaDesdeFecha(fechaIso: string): string {
 }
 
 export default function PaginaNominaLaboral() {
-  const { usuario } = usarSesion();
+  const { usuario, tasaHoy } = usarSesion();
   const esDireccionOAdmin =
     usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION";
   const hoy = fechaHoyCaracas();
@@ -223,6 +225,11 @@ export default function PaginaNominaLaboral() {
   const [busquedaEmp, setBusquedaEmp] = useState("");
   const [empRapidoSel, setEmpRapidoSel] = useState<EmpleadoNomina | null>(null);
   const [montoRapido, setMontoRapido] = useState("");
+  const [montoBsRapido, setMontoBsRapido] = useState("");
+  const [tipoTasaRapido, setTipoTasaRapido] = useState<"USDT" | "BCV_USD" | "BCV_EUR" | "MANUAL">("USDT");
+  const [tasaManualRapido, setTasaManualRapido] = useState("");
+  const [fotoComprobanteRapido, setFotoComprobanteRapido] = useState<File | null>(null);
+  const [ultimoEgresoRecibo, setUltimoEgresoRecibo] = useState<{ tipo: "ADELANTO" | "NOMINA_PERSONAL"; id: number } | null>(null);
   const [descuentoDeuda, setDescuentoDeuda] = useState("0");
   const [diasLabProrrateo, setDiasLabProrrateo] = useState("15");
   const [diasExtras, setDiasExtras] = useState("0");
@@ -424,7 +431,25 @@ export default function PaginaNominaLaboral() {
       setError("Selecciona el banco o caja de salida.");
       return;
     }
-    const montoNum = Number(montoRapido);
+    const instSelRapido = instrumentos.find((i) => String(i.id) === instRapidoId);
+    const esBsRapido = instSelRapido?.moneda === "BS";
+    const tasaUsdtDia = Number(tasaHoy?.tasa_usdt || 0);
+    const tasaBcvUsdDia = Number(tasaHoy?.tasa_bcv_usd ?? tasaHoy?.tasa_bcv ?? 0);
+    const tasaBcvEurDia = Number(tasaHoy?.tasa_bcv_eur ?? tasaBcvUsdDia);
+    const tasaEfectivaRapido =
+      Number(tasaManualRapido) > 0
+        ? Number(tasaManualRapido)
+        : tipoTasaRapido === "USDT"
+        ? tasaUsdtDia
+        : tipoTasaRapido === "BCV_EUR"
+        ? tasaBcvEurDia
+        : tasaBcvUsdDia;
+
+    const montoBsNum = Number(montoBsRapido);
+    let montoNum = Number(montoRapido);
+    if (esBsRapido && (!Number.isFinite(montoNum) || montoNum <= 0) && Number.isFinite(montoBsNum) && montoBsNum > 0 && tasaEfectivaRapido > 0) {
+      montoNum = Math.round((montoBsNum / tasaEfectivaRapido) * 100) / 100;
+    }
     if (!Number.isFinite(montoNum) || montoNum <= 0) {
       setError("Indica un monto válido mayor a $0.00.");
       return;
@@ -444,6 +469,7 @@ export default function PaginaNominaLaboral() {
     setError(null);
     setExito(null);
     setUltimoComprobantePdfId(null);
+    setUltimoEgresoRecibo(null);
     try {
       const res = await solicitarApi<{
         mensaje: string;
@@ -453,6 +479,7 @@ export default function PaginaNominaLaboral() {
         cxc_id: number | null;
         descuento_deuda_usd?: number;
         nuevo_saldo_deuda_usd?: number | null;
+        equivalente_usdt?: number | null;
       }>("/api/finanzas/nomina/pago-rapido", {
         method: "POST",
         body: JSON.stringify({
@@ -460,6 +487,13 @@ export default function PaginaNominaLaboral() {
           tipo_pago: modoRapido === "ADELANTO" ? "ADELANTO_SUELDO" : modoRapido,
           quincena: quincenaSel,
           monto_usd: montoNum,
+          ...(esBsRapido
+            ? {
+                monto_bs: Number.isFinite(montoBsNum) && montoBsNum > 0 ? montoBsNum : undefined,
+                tipo_tasa: tipoTasaRapido,
+                tasa_aplicada: tasaEfectivaRapido > 0 ? tasaEfectivaRapido : undefined,
+              }
+            : {}),
           descuento_deuda_usd: descNum,
           ...(modoRapido === "QUINCENA"
             ? {
@@ -478,6 +512,19 @@ export default function PaginaNominaLaboral() {
           notas: notaRapida.trim(),
         }),
       });
+      let msgFoto = "";
+      if (fotoComprobanteRapido) {
+        const tipoComp = res.cxc_id ? "ADELANTO" : "PAGO";
+        const idComp = res.cxc_id ?? res.pago_egreso_id;
+        if (idComp) {
+          try {
+            await subirArchivoComprobanteEgreso(tipoComp, idComp, fotoComprobanteRapido);
+            msgFoto = " Con comprobante adjunto.";
+          } catch {
+            msgFoto = " (Movimiento guardado; puedes subir el comprobante desde el historial).";
+          }
+        }
+      }
       const extraDesc =
         res.descuento_deuda_usd && res.descuento_deuda_usd > 0
           ? ` Descontado: ${formatearUsd(res.descuento_deuda_usd)} (Deuda restante: ${formatearUsd(
@@ -486,15 +533,23 @@ export default function PaginaNominaLaboral() {
           : "";
       setExito(
         res.cxc_id
-          ? `${res.mensaje} Registrado en Deudas y Adelantos y contabilizado.`
-          : `${res.mensaje}${extraDesc} Descontado del banco/caja y contabilizado.`
+          ? `${res.mensaje} Registrado en Deudas y Adelantos y contabilizado.${msgFoto}`
+          : `${res.mensaje}${extraDesc} Descontado del banco/caja y contabilizado.${msgFoto}`
       );
       const compId = res.comprobante_id ?? res.pago_egreso_id ?? res.recibo_id;
       if (compId) {
         setUltimoComprobantePdfId(compId);
       }
+      if (res.cxc_id) {
+        setUltimoEgresoRecibo({ tipo: "ADELANTO", id: res.cxc_id });
+      } else if (res.pago_egreso_id) {
+        setUltimoEgresoRecibo({ tipo: "NOMINA_PERSONAL", id: res.pago_egreso_id });
+      }
       setRefRapida("");
       setNotaRapida("");
+      setMontoBsRapido("");
+      setTasaManualRapido("");
+      setFotoComprobanteRapido(null);
       setDescuentoDeuda("0");
       if (modoRapido !== "QUINCENA") {
         setMontoRapido("");
@@ -643,21 +698,30 @@ export default function PaginaNominaLaboral() {
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" /> <span>{exito}</span>
           </div>
-          {ultimoComprobantePdfId && (
-            <button
-              type="button"
-              onClick={() =>
-                void descargarPdfApi(
-                  `/api/finanzas/nomina/pagos/${ultimoComprobantePdfId}/comprobante-pdf`,
-                  `Comprobante_Nomina_${ultimoComprobantePdfId}.pdf`
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#D14D1F] text-white font-bold cursor-pointer"
-            >
-              <FileDown className="w-3.5 h-3.5" />
-              Imprimir Comprobante (PDF)
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {ultimoComprobantePdfId && (
+              <button
+                type="button"
+                onClick={() =>
+                  void descargarPdfApi(
+                    `/api/finanzas/nomina/pagos/${ultimoComprobantePdfId}/comprobante-pdf`,
+                    `Comprobante_Nomina_${ultimoComprobantePdfId}.pdf`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E85A28] hover:bg-[#D14D1F] text-white font-bold cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                Imprimir Comprobante (PDF)
+              </button>
+            )}
+            {ultimoEgresoRecibo && (
+              <BotonReciboEgresoPdf
+                tipo={ultimoEgresoRecibo.tipo}
+                id={ultimoEgresoRecibo.id}
+                etiqueta="Recibo de Egreso (PDF)"
+              />
+            )}
+          </div>
         </div>
       )}
 
@@ -1213,92 +1277,244 @@ export default function PaginaNominaLaboral() {
               );
             })()}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
-                  Banco / Caja de salida *
-                </label>
-                <select
-                  required
-                  value={instRapidoId}
-                  onChange={(e) => setInstRapidoId(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-semibold"
-                >
-                  <option value="">Seleccionar...</option>
-                  {instrumentos.map((i) => (
-                    <option key={i.id} value={String(i.id)}>
-                      {i.nombre} ({i.moneda})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {(() => {
+              const instSelRap = instrumentos.find((i) => String(i.id) === instRapidoId);
+              const esBsRap = instSelRap?.moneda === "BS";
+              const tUsdt = Number(tasaHoy?.tasa_usdt || 0);
+              const tBcvUsd = Number(tasaHoy?.tasa_bcv_usd ?? tasaHoy?.tasa_bcv ?? 0);
+              const tBcvEur = Number(tasaHoy?.tasa_bcv_eur ?? tBcvUsd);
+              const tEf =
+                Number(tasaManualRapido) > 0
+                  ? Number(tasaManualRapido)
+                  : tipoTasaRapido === "USDT"
+                  ? tUsdt
+                  : tipoTasaRapido === "BCV_EUR"
+                  ? tBcvEur
+                  : tBcvUsd;
+              const descN = modoRapido === "QUINCENA" ? Math.max(0, Number(descuentoDeuda) || 0) : 0;
+              const netoUsdPreview = Math.max(0, (Number(montoRapido) || 0) - descN);
+              const bsCalc =
+                Number(montoBsRapido) > 0
+                  ? Number(montoBsRapido)
+                  : tEf > 0
+                  ? Math.round(netoUsdPreview * tEf * 100) / 100
+                  : 0;
+              const realUsdtCalc = tUsdt > 0 && bsCalc > 0 ? bsCalc / tUsdt : netoUsdPreview;
 
-              <div>
-                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
-                  Monto a pagar (USD) *
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  value={montoRapido}
-                  onChange={(e) => setMontoRapido(e.target.value)}
-                  placeholder={
-                    modoRapido === "QUINCENA"
-                      ? calcularQuincenaEmpleado(empRapidoSel).toFixed(2)
-                      : "Ej. 50.00"
-                  }
-                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-mono font-bold tabular-nums"
-                />
-              </div>
+              return (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                        Banco / Caja de salida *
+                      </label>
+                      <select
+                        required
+                        value={instRapidoId}
+                        onChange={(e) => {
+                          setInstRapidoId(e.target.value);
+                          const f = instrumentos.find((i) => String(i.id) === e.target.value);
+                          if (f?.moneda === "BS") {
+                            setTipoTasaRapido(modoRapido === "QUINCENA" ? "BCV_USD" : "USDT");
+                            setTasaManualRapido("");
+                          } else {
+                            setMontoBsRapido("");
+                          }
+                        }}
+                        className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-semibold"
+                      >
+                        <option value="">Seleccionar...</option>
+                        {instrumentos.map((i) => (
+                          <option key={i.id} value={String(i.id)}>
+                            {i.nombre} ({i.moneda})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
-                  Referencia / Comprobante
-                </label>
-                <input
-                  type="text"
-                  value={refRapida}
-                  onChange={(e) => setRefRapida(e.target.value)}
-                  placeholder="Ej. 00459182 / Efectivo"
-                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-mono"
-                />
-              </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                        Monto a pagar (USD) *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required={!esBsRap || !montoBsRapido}
+                        value={montoRapido}
+                        onChange={(e) => {
+                          setMontoRapido(e.target.value);
+                          if (esBsRap && tEf > 0 && Number(e.target.value) > 0) {
+                            const neto = Math.max(0, Number(e.target.value) - descN);
+                            setMontoBsRapido((neto * tEf).toFixed(2));
+                          }
+                        }}
+                        placeholder={
+                          modoRapido === "QUINCENA"
+                            ? calcularQuincenaEmpleado(empRapidoSel).toFixed(2)
+                            : "Ej. 50.00"
+                        }
+                        className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-mono font-bold tabular-nums"
+                      />
+                    </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
-                  Observación (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={notaRapida}
-                  onChange={(e) => setNotaRapida(e.target.value)}
-                  placeholder="Ej. 1ra quincena dic..."
-                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs"
-                />
-              </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                        Referencia / Comprobante
+                      </label>
+                      <input
+                        type="text"
+                        value={refRapida}
+                        onChange={(e) => setRefRapida(e.target.value)}
+                        placeholder="Ej. 00459182 / Efectivo"
+                        className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-mono"
+                      />
+                    </div>
 
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  disabled={
-                    enviandoRapido ||
-                    (modoRapido === "QUINCENA" && Boolean(estadoQuincena?.quincena_pagada_completa))
-                  }
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-black cursor-pointer"
-                >
-                  <Banknote className="w-4 h-4" />
-                  {enviandoRapido
-                    ? "Registrando..."
-                    : modoRapido === "QUINCENA"
-                    ? "Pagar Quincena"
-                    : modoRapido === "PRESTAMO"
-                    ? "Otorgar Préstamo"
-                    : "Registrar Adelanto"}
-                </button>
-              </div>
-            </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                        Observación (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={notaRapida}
+                        onChange={(e) => setNotaRapida(e.target.value)}
+                        placeholder="Ej. 1ra quincena dic..."
+                        className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs"
+                      />
+                    </div>
+
+                    <div className="flex items-end">
+                      <button
+                        type="submit"
+                        disabled={
+                          enviandoRapido ||
+                          (modoRapido === "QUINCENA" && Boolean(estadoQuincena?.quincena_pagada_completa))
+                        }
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#E85A28] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-black cursor-pointer"
+                      >
+                        <Banknote className="w-4 h-4" />
+                        {enviandoRapido
+                          ? "Registrando..."
+                          : modoRapido === "QUINCENA"
+                          ? "Pagar Quincena"
+                          : modoRapido === "PRESTAMO"
+                          ? "Otorgar Préstamo"
+                          : "Registrar Adelanto"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {esBsRap && (
+                    <div className="p-3 rounded-xl bg-orange-50/80 border border-orange-200 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-black text-slate-700 mr-1">
+                          Tasa del Día ({modoRapido === "QUINCENA" ? "Nómina Bs" : "Adelanto Bs — USDT por defecto"}):
+                        </span>
+                        {(
+                          [
+                            { id: "USDT", label: `USDT (${tUsdt || "—"})` },
+                            { id: "BCV_USD", label: `Dólar BCV (${tBcvUsd || "—"})` },
+                            { id: "BCV_EUR", label: `Euro BCV (${tBcvEur || "—"})` },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setTipoTasaRapido(opt.id);
+                              setTasaManualRapido("");
+                              const nuevaTasa =
+                                opt.id === "USDT" ? tUsdt : opt.id === "BCV_EUR" ? tBcvEur : tBcvUsd;
+                              if (nuevaTasa > 0 && Number(montoBsRapido) > 0) {
+                                setMontoRapido((Number(montoBsRapido) / nuevaTasa).toFixed(2));
+                              } else if (nuevaTasa > 0 && netoUsdPreview > 0) {
+                                setMontoBsRapido((netoUsdPreview * nuevaTasa).toFixed(2));
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                              tipoTasaRapido === opt.id && !tasaManualRapido
+                                ? "bg-[#E85A28] text-white"
+                                : "bg-white border border-orange-200 text-slate-700 hover:bg-orange-100"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          step="0.0001"
+                          value={tasaManualRapido}
+                          onChange={(e) => {
+                            setTasaManualRapido(e.target.value);
+                            if (e.target.value) setTipoTasaRapido("MANUAL");
+                          }}
+                          placeholder="Tasa manual..."
+                          className="w-28 px-2 py-1 rounded-lg border border-orange-300 bg-white text-[11px] tabular-nums"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <label className="text-[11px] font-bold text-slate-700">Monto en Bs:</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            value={montoBsRapido}
+                            onChange={(e) => {
+                              setMontoBsRapido(e.target.value);
+                              if (tEf > 0 && Number(e.target.value) > 0) {
+                                setMontoRapido((Number(e.target.value) / tEf).toFixed(2));
+                              }
+                            }}
+                            placeholder="Ej. 22000.00"
+                            className="w-40 px-2.5 py-1.5 rounded-lg border border-orange-300 bg-white text-xs font-mono font-bold tabular-nums"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                          <span className="font-bold text-slate-700">
+                            {modoRapido === "QUINCENA" ? "Neto a transferir:" : "Congelado a descontar:"}{" "}
+                            <strong className="text-[#191818]">
+                              {formatearUsd(netoUsdPreview)} ({bsCalc.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs)
+                            </strong>
+                          </span>
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black">
+                            Costo Real USDT: {formatearUsd(realUsdtCalc)} USDT
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer">
+                      <span>
+                        📎{" "}
+                        {fotoComprobanteRapido
+                          ? `Comprobante: ${fotoComprobanteRapido.name}`
+                          : "Adjuntar foto/PDF del comprobante de pago (opcional)"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        className="hidden"
+                        onChange={(e) => setFotoComprobanteRapido(e.target.files?.[0] || null)}
+                      />
+                    </label>
+                    {fotoComprobanteRapido && (
+                      <button
+                        type="button"
+                        onClick={() => setFotoComprobanteRapido(null)}
+                        className="text-red-600 font-bold hover:underline cursor-pointer"
+                      >
+                        Quitar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </form>

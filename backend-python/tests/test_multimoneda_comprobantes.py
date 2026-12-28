@@ -13,6 +13,7 @@ from sqlalchemy.pool import StaticPool
 from app.base_datos import Base, obtener_bd
 from app.main import app
 from app.modelos import OrigenTasa, RolUsuario, Sucursal, TasaDiaria, Usuario
+from app.modelos_admin_finanzas import NominaEmpleado
 from app.modelos_contabilidad import AsientoLinea, PlanCuenta
 from app.modelos_finanzas import InstrumentoFinanciero, Pago
 from app.seguridad import crear_token_acceso, generar_hash_clave
@@ -78,6 +79,9 @@ def _preparar_entorno():
         ("1.1.02", "Cuentas por Cobrar", "ACTIVO"),
         ("4.2.01", "Ganancia por Diferencial Cambiario", "INGRESO"),
         ("6.2.01", "Gastos Operativos Administrativos", "GASTO"),
+        ("6.2.02", "Gastos de Nómina y Personal", "GASTO"),
+        ("2.1.03", "Préstamos por Pagar", "PASIVO"),
+        ("6.3.01", "Intereses Financieros", "GASTO"),
         ("6.3.02", "Pérdida por Diferencial Cambiario", "GASTO"),
     ]:
         bd.add(PlanCuenta(codigo=cod, nombre=nom, tipo=tipo))
@@ -213,7 +217,108 @@ def test_multimoneda_gastos_adelantos_comprobantes_y_partida_doble():
         r_pdf_a = client.get(f"/api/egresos/recibo-pdf?tipo=ADELANTO&id={d_ad['id']}", headers=hdr_dir)
         assert r_pdf_a.status_code == 200 and r_pdf_a.content.startswith(b"%PDF-")
 
-        # 5. Partida Doble Global == $0.00
+        # 5. Nómina pago-rapido: Adelanto en Banesco (BS) por defecto USDT + Quincena en Bs a BCV_EUR
+        with SessionLocal() as bd_emp:
+            emp = NominaEmpleado(
+                usuario_id=u_ase.id,
+                sucursal_id=suc.id,
+                cedula="V-27851309",
+                cargo="Asesora",
+                salario_base_usd=Decimal("200.00"),
+                bono_cestaticket_usd=Decimal("40.00"),
+                activo=True,
+            )
+            bd_emp.add(emp)
+            bd_emp.commit()
+            emp_id = emp.id
+
+        r_adl_rap = client.post(
+            "/api/finanzas/nomina/pago-rapido",
+            headers=hdr_dir,
+            json={
+                "empleado_id": emp_id,
+                "tipo_pago": "ADELANTO_SUELDO",
+                "monto_bs": 11000.00,
+                "instrumento_id": inst_bs.id,
+                "fecha_pago": "2026-12-28",
+                "referencia_pago": "PM-ADL-01",
+                "notas": "Adelanto rápido Bs",
+            },
+        )
+        assert r_adl_rap.status_code == 201, r_adl_rap.text
+        d_adl_rap = r_adl_rap.json()
+        assert d_adl_rap["tipo_tasa"] == "USDT"
+        assert d_adl_rap["tasa_aplicada"] == 1100.0
+        assert d_adl_rap["monto_usd"] == 10.00
+        assert d_adl_rap["equivalente_usdt"] == 10.00
+
+        r_qnc_rap = client.post(
+            "/api/finanzas/nomina/pago-rapido",
+            headers=hdr_dir,
+            json={
+                "empleado_id": emp_id,
+                "tipo_pago": "QUINCENA",
+                "quincena": "2026-12-Q2",
+                "monto_usd": 50.00,
+                "tipo_tasa": "BCV_EUR",
+                "instrumento_id": inst_bs.id,
+                "fecha_pago": "2026-12-28",
+                "referencia_pago": "PM-QNC-01",
+            },
+        )
+        assert r_qnc_rap.status_code == 201, r_qnc_rap.text
+        d_qnc_rap = r_qnc_rap.json()
+        assert d_qnc_rap["tipo_tasa"] == "BCV_EUR"
+        assert d_qnc_rap["tasa_aplicada"] == 1020.0
+        assert d_qnc_rap["monto_bs"] == 51000.0
+        assert d_qnc_rap["equivalente_usdt"] == 46.36
+
+        # 6. Préstamo desembolso en Bs (BCV_EUR) + Pago de cuota en Bs (BCV_USD) + comprobante desembolso
+        r_pr = client.post(
+            "/api/finanzas/prestamos",
+            headers=hdr_dir,
+            json={
+                "acreedor": "Inversionista Test",
+                "monto_principal_usd": 100.00,
+                "tasa_interes_mensual_pct": 5.0,
+                "plazo_meses": 2,
+                "fecha_inicio": "2026-12-28",
+                "instrumento_desembolso_id": inst_bs.id,
+                "tipo_tasa_referencia": "BCV_EUR",
+            },
+        )
+        assert r_pr.status_code == 201, r_pr.text
+        d_pr = r_pr.json()
+        assert d_pr["desembolso_tipo_tasa"] == "BCV_EUR"
+        assert d_pr["desembolso_monto_bs"] == 102000.0
+        assert d_pr["desembolso_equivalente_usdt"] == 92.73
+        assert d_pr["pago_desembolso_id"] is not None
+
+        r_up_des = client.post(
+            f"/api/egresos/comprobante?tipo=PAGO&id={d_pr['pago_desembolso_id']}",
+            headers=hdr_dir,
+            files={"archivo": ("desembolso.png", png_bytes, "image/png")},
+        )
+        assert r_up_des.status_code == 200 and r_up_des.json()["tiene_comprobante"] is True
+
+        primera_cuota_id = d_pr["cuotas"][0]["id"]
+        r_pag_c = client.post(
+            f"/api/finanzas/prestamos/{d_pr['id']}/cuotas/{primera_cuota_id}/pagar",
+            headers=hdr_dir,
+            json={
+                "instrumento_id": inst_bs.id,
+                "fecha_pago": "2026-12-28",
+                "referencia_pago": "PM-CUOTA-1",
+                "modalidad_pago": "SOLO_INTERES",
+                "tipo_tasa_referencia": "BCV_USD",
+            },
+        )
+        assert r_pag_c.status_code == 200, r_pag_c.text
+        cuota_pagada = next(c for c in r_pag_c.json()["cuotas"] if c["id"] == primera_cuota_id)
+        assert cuota_pagada["tipo_tasa_referencia"] == "BCV_USD"
+        assert cuota_pagada["equivalente_usdt"] is not None
+
+        # 7. Partida Doble Global == $0.00
         with SessionLocal() as bd_chk:
             lineas = bd_chk.query(AsientoLinea).all()
             tot_d = sum((Decimal(str(l.debe_usd)) for l in lineas), Decimal("0.00"))

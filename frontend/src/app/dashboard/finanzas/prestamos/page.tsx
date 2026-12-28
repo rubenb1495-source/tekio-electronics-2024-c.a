@@ -16,6 +16,9 @@ import {
   X,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import VisorComprobanteEgreso, {
+  subirArchivoComprobanteEgreso,
+} from "@/components/VisorComprobanteEgreso";
 import {
   descargarPdfApi,
   extraerMensajeError,
@@ -40,6 +43,11 @@ interface CuotaPrestamo {
   pago_egreso_id: number | null;
   referencia_pago: string;
   tiene_comprobante?: boolean;
+  moneda_pago?: string | null;
+  monto_bs?: number | null;
+  tipo_tasa_referencia?: string | null;
+  tasa_referencia_aplicada?: number | null;
+  equivalente_usdt?: number | null;
 }
 
 interface PrestamoResumen {
@@ -53,6 +61,13 @@ interface PrestamoResumen {
   estado: string;
   instrumento_desembolso_id: number | null;
   instrumento_desembolso: string | null;
+  pago_desembolso_id?: number | null;
+  desembolso_moneda?: string | null;
+  desembolso_monto_bs?: number | null;
+  desembolso_tipo_tasa?: string | null;
+  desembolso_tasa_aplicada?: number | null;
+  desembolso_equivalente_usdt?: number | null;
+  desembolso_tiene_comprobante?: boolean;
   notas: string;
   capital_pagado_usd: number;
   intereses_pagados_usd: number;
@@ -71,7 +86,7 @@ interface PrestamoResumen {
 type ModalidadPagoCuota = "SOLO_INTERES" | "CUOTA_COMPLETA" | "ABONO_CAPITAL";
 
 export default function PaginaPrestamos() {
-  const { usuario } = usarSesion();
+  const { usuario, tasaHoy } = usarSesion();
   const esDireccion = usuario?.rol === "DIRECCION";
 
   const [prestamos, setPrestamos] = useState<PrestamoResumen[]>([]);
@@ -99,6 +114,10 @@ export default function PaginaPrestamos() {
   const [plazoMeses, setPlazoMeses] = useState("6");
   const [fechaInicio, setFechaInicio] = useState(fechaHoyCaracas());
   const [instrumentoDesembolsoId, setInstrumentoDesembolsoId] = useState("");
+  const [tipoTasaDesembolso, setTipoTasaDesembolso] = useState<"BCV_USD" | "BCV_EUR" | "USDT" | "MANUAL">("BCV_USD");
+  const [tasaManualDesembolso, setTasaManualDesembolso] = useState("");
+  const [montoBsDesembolso, setMontoBsDesembolso] = useState("");
+  const [fotoComprobanteDesembolso, setFotoComprobanteDesembolso] = useState<File | null>(null);
   const [notas, setNotas] = useState("");
   const [guardando, setGuardando] = useState(false);
 
@@ -113,6 +132,9 @@ export default function PaginaPrestamos() {
     useState<ModalidadPagoCuota>("CUOTA_COMPLETA");
   const [montoCapitalAbono, setMontoCapitalAbono] = useState("");
   const [instrumentoPagoId, setInstrumentoPagoId] = useState("");
+  const [tipoTasaCuota, setTipoTasaCuota] = useState<"BCV_USD" | "BCV_EUR" | "USDT" | "MANUAL">("BCV_USD");
+  const [tasaManualCuota, setTasaManualCuota] = useState("");
+  const [montoBsCuota, setMontoBsCuota] = useState("");
   const [referenciaPago, setReferenciaPago] = useState("");
   const [fotoComprobantePago, setFotoComprobantePago] = useState<File | null>(null);
   const [subiendoFotoCuotaId, setSubiendoFotoCuotaId] = useState<number | null>(null);
@@ -156,7 +178,21 @@ export default function PaginaPrestamos() {
     setExito(null);
     setGuardando(true);
     try {
-      await solicitarApi("/api/finanzas/prestamos", {
+      const instDes = instrumentos.find((i) => String(i.id) === instrumentoDesembolsoId);
+      const esBsDes = instDes?.moneda === "BS";
+      const tUsdt = Number(tasaHoy?.tasa_usdt || 0);
+      const tBcvUsd = Number(tasaHoy?.tasa_bcv_usd ?? tasaHoy?.tasa_bcv ?? 0);
+      const tBcvEur = Number(tasaHoy?.tasa_bcv_eur ?? tBcvUsd);
+      const tEfDes =
+        Number(tasaManualDesembolso) > 0
+          ? Number(tasaManualDesembolso)
+          : tipoTasaDesembolso === "USDT"
+          ? tUsdt
+          : tipoTasaDesembolso === "BCV_EUR"
+          ? tBcvEur
+          : tBcvUsd;
+
+      const creado = await solicitarApi<PrestamoResumen>("/api/finanzas/prestamos", {
         method: "POST",
         body: JSON.stringify({
           acreedor: acreedor.trim(),
@@ -167,13 +203,32 @@ export default function PaginaPrestamos() {
           instrumento_desembolso_id: instrumentoDesembolsoId
             ? Number(instrumentoDesembolsoId)
             : null,
+          ...(esBsDes
+            ? {
+                tipo_tasa_referencia: tipoTasaDesembolso,
+                tasa_referencia_aplicada: tEfDes > 0 ? tEfDes : undefined,
+                monto_bs: Number(montoBsDesembolso) > 0 ? Number(montoBsDesembolso) : undefined,
+              }
+            : {}),
           notas: notas.trim(),
         }),
       });
+      let msgFoto = "";
+      if (fotoComprobanteDesembolso && creado.pago_desembolso_id) {
+        try {
+          await subirArchivoComprobanteEgreso("PAGO", creado.pago_desembolso_id, fotoComprobanteDesembolso);
+          msgFoto = " Con comprobante de desembolso adjunto.";
+        } catch {
+          msgFoto = " (Préstamo creado; puedes subir la foto del desembolso desde la tarjeta).";
+        }
+      }
       setAcreedor("");
       setMontoPrincipal("");
+      setMontoBsDesembolso("");
+      setTasaManualDesembolso("");
+      setFotoComprobanteDesembolso(null);
       setNotas("");
-      setExito("Préstamo registrado con tabla de amortización y asiento contable automático.");
+      setExito(`Préstamo registrado con tabla de amortización y asiento contable automático.${msgFoto}`);
       await cargarTodo();
     } catch (err) {
       setError(extraerMensajeError(err, "No se pudo registrar el préstamo."));
@@ -207,11 +262,32 @@ export default function PaginaPrestamos() {
     setError(null);
     setExito(null);
     try {
+      const instPag = instrumentos.find((i) => String(i.id) === instrumentoPagoId);
+      const esBsPag = instPag?.moneda === "BS";
+      const tUsdt = Number(tasaHoy?.tasa_usdt || 0);
+      const tBcvUsd = Number(tasaHoy?.tasa_bcv_usd ?? tasaHoy?.tasa_bcv ?? 0);
+      const tBcvEur = Number(tasaHoy?.tasa_bcv_eur ?? tBcvUsd);
+      const tEfPag =
+        Number(tasaManualCuota) > 0
+          ? Number(tasaManualCuota)
+          : tipoTasaCuota === "USDT"
+          ? tUsdt
+          : tipoTasaCuota === "BCV_EUR"
+          ? tBcvEur
+          : tBcvUsd;
+
       const payload: Record<string, unknown> = {
         instrumento_id: Number(instrumentoPagoId),
         fecha_pago: fechaHoyCaracas(),
         referencia_pago: referenciaPago.trim(),
         modalidad_pago: modalidadPago,
+        ...(esBsPag
+          ? {
+              tipo_tasa_referencia: tipoTasaCuota,
+              tasa_referencia_aplicada: tEfPag > 0 ? tEfPag : undefined,
+              monto_bs: Number(montoBsCuota) > 0 ? Number(montoBsCuota) : undefined,
+            }
+          : {}),
       };
       if (modalidadPago === "ABONO_CAPITAL" && montoCapitalNumerico !== undefined) {
         payload.monto_capital_usd = montoCapitalNumerico;
@@ -256,6 +332,8 @@ export default function PaginaPrestamos() {
       setCuotaSeleccionada(null);
       setModalidadPago("CUOTA_COMPLETA");
       setMontoCapitalAbono("");
+      setMontoBsCuota("");
+      setTasaManualCuota("");
       setReferenciaPago("");
       setFotoComprobantePago(null);
       await cargarTodo();
@@ -636,7 +714,11 @@ export default function PaginaPrestamos() {
             </label>
             <select
               value={instrumentoDesembolsoId}
-              onChange={(e) => setInstrumentoDesembolsoId(e.target.value)}
+              onChange={(e) => {
+                setInstrumentoDesembolsoId(e.target.value);
+                setMontoBsDesembolso("");
+                setTasaManualDesembolso("");
+              }}
               className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
             >
               <option value="">Solo registro contable</option>
@@ -648,14 +730,106 @@ export default function PaginaPrestamos() {
             </select>
           </div>
         </div>
+        {(() => {
+          const instDes = instrumentos.find((i) => String(i.id) === instrumentoDesembolsoId);
+          const esBsDes = instDes?.moneda === "BS";
+          if (!esBsDes) return null;
+          const tUsdt = Number(tasaHoy?.tasa_usdt || 0);
+          const tBcvUsd = Number(tasaHoy?.tasa_bcv_usd ?? tasaHoy?.tasa_bcv ?? 0);
+          const tBcvEur = Number(tasaHoy?.tasa_bcv_eur ?? tBcvUsd);
+          const tEf =
+            Number(tasaManualDesembolso) > 0
+              ? Number(tasaManualDesembolso)
+              : tipoTasaDesembolso === "USDT"
+              ? tUsdt
+              : tipoTasaDesembolso === "BCV_EUR"
+              ? tBcvEur
+              : tBcvUsd;
+          const bsCalc =
+            Number(montoBsDesembolso) > 0
+              ? Number(montoBsDesembolso)
+              : tEf > 0
+              ? Math.round(Number(montoPrincipal || 0) * tEf * 100) / 100
+              : 0;
+          const realUsdt = tUsdt > 0 && bsCalc > 0 ? bsCalc / tUsdt : Number(montoPrincipal || 0);
+          return (
+            <div className="p-3 rounded-xl bg-orange-50/80 border border-orange-200 space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-black text-slate-700 mr-1">Tasa Desembolso Bs:</span>
+                {(
+                  [
+                    { id: "BCV_USD", label: `Dólar BCV (${tBcvUsd || "—"})` },
+                    { id: "BCV_EUR", label: `Euro BCV (${tBcvEur || "—"})` },
+                    { id: "USDT", label: `USDT (${tUsdt || "—"})` },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setTipoTasaDesembolso(opt.id);
+                      setTasaManualDesembolso("");
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      tipoTasaDesembolso === opt.id && !tasaManualDesembolso
+                        ? "bg-[#E85A28] text-white"
+                        : "bg-white border border-orange-200 text-slate-700 hover:bg-orange-100"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  step="0.0001"
+                  value={tasaManualDesembolso}
+                  onChange={(e) => {
+                    setTasaManualDesembolso(e.target.value);
+                    if (e.target.value) setTipoTasaDesembolso("MANUAL");
+                  }}
+                  placeholder="Tasa manual..."
+                  className="w-28 px-2 py-1 rounded-lg border border-orange-300 bg-white text-[11px] tabular-nums"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                <div className="flex items-center gap-2">
+                  <label className="font-bold text-slate-700">Monto en Bs (opcional):</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={montoBsDesembolso}
+                    onChange={(e) => setMontoBsDesembolso(e.target.value)}
+                    placeholder={bsCalc > 0 ? bsCalc.toFixed(2) : "Calculado auto"}
+                    className="w-36 px-2 py-1 rounded-lg border border-orange-300 bg-white text-xs font-mono"
+                  />
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black">
+                  Equivalente Real USDT: {formatearUsd(realUsdt)} USDT ({bsCalc.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs)
+                </span>
+              </div>
+            </div>
+          );
+        })()}
         <div className="flex flex-wrap items-center gap-3">
           <input
             type="text"
             value={notas}
             onChange={(e) => setNotas(e.target.value)}
             placeholder="Notas u observaciones del contrato..."
-            className="flex-1 min-w-[240px] px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
+            className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
           />
+          {instrumentoDesembolsoId && (
+            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-bold text-neutral-700 cursor-pointer">
+              <Camera className="w-3.5 h-3.5 text-[#E85A28]" />
+              {fotoComprobanteDesembolso ? fotoComprobanteDesembolso.name : "Foto/PDF desembolso"}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                className="hidden"
+                onChange={(e) => setFotoComprobanteDesembolso(e.target.files?.[0] || null)}
+              />
+            </label>
+          )}
           <button
             type="submit"
             disabled={guardando}
@@ -904,7 +1078,11 @@ export default function PaginaPrestamos() {
               <select
                 required
                 value={instrumentoPagoId}
-                onChange={(e) => setInstrumentoPagoId(e.target.value)}
+                onChange={(e) => {
+                  setInstrumentoPagoId(e.target.value);
+                  setMontoBsCuota("");
+                  setTasaManualCuota("");
+                }}
                 className="px-3 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
               >
                 {instrumentos.map((i) => (
@@ -934,6 +1112,86 @@ export default function PaginaPrestamos() {
                   : "Confirmar Pago de Cuota"}
               </button>
             </div>
+
+            {(() => {
+              const instPag = instrumentos.find((i) => String(i.id) === instrumentoPagoId);
+              if (instPag?.moneda !== "BS") return null;
+              const tUsdt = Number(tasaHoy?.tasa_usdt || 0);
+              const tBcvUsd = Number(tasaHoy?.tasa_bcv_usd ?? tasaHoy?.tasa_bcv ?? 0);
+              const tBcvEur = Number(tasaHoy?.tasa_bcv_eur ?? tBcvUsd);
+              const tEf =
+                Number(tasaManualCuota) > 0
+                  ? Number(tasaManualCuota)
+                  : tipoTasaCuota === "USDT"
+                  ? tUsdt
+                  : tipoTasaCuota === "BCV_EUR"
+                  ? tBcvEur
+                  : tBcvUsd;
+              const bsCalc =
+                Number(montoBsCuota) > 0
+                  ? Number(montoBsCuota)
+                  : tEf > 0
+                  ? Math.round(totalAPagar * tEf * 100) / 100
+                  : 0;
+              const realUsdt = tUsdt > 0 && bsCalc > 0 ? bsCalc / tUsdt : totalAPagar;
+              return (
+                <div className="p-3 rounded-xl bg-white border border-orange-200 space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-black text-slate-700 mr-1">Tasa Pago en Bs:</span>
+                    {(
+                      [
+                        { id: "BCV_USD", label: `Dólar BCV (${tBcvUsd || "—"})` },
+                        { id: "BCV_EUR", label: `Euro BCV (${tBcvEur || "—"})` },
+                        { id: "USDT", label: `USDT (${tUsdt || "—"})` },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setTipoTasaCuota(opt.id);
+                          setTasaManualCuota("");
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          tipoTasaCuota === opt.id && !tasaManualCuota
+                            ? "bg-[#E85A28] text-white"
+                            : "bg-orange-50 border border-orange-200 text-slate-700 hover:bg-orange-100"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      step="0.0001"
+                      value={tasaManualCuota}
+                      onChange={(e) => {
+                        setTasaManualCuota(e.target.value);
+                        if (e.target.value) setTipoTasaCuota("MANUAL");
+                      }}
+                      placeholder="Tasa manual..."
+                      className="w-28 px-2 py-1 rounded-lg border border-orange-300 bg-white text-[11px] tabular-nums"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                    <div className="flex items-center gap-2">
+                      <label className="font-bold text-slate-700">Monto en Bs:</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={montoBsCuota}
+                        onChange={(e) => setMontoBsCuota(e.target.value)}
+                        placeholder={bsCalc > 0 ? bsCalc.toFixed(2) : "Calculado auto"}
+                        className="w-36 px-2 py-1 rounded-lg border border-orange-300 bg-white text-xs font-mono"
+                      />
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black">
+                      Costo Real USDT: {formatearUsd(realUsdt)} USDT ({bsCalc.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs)
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
           </form>
         );
       })()}
@@ -982,6 +1240,22 @@ export default function PaginaPrestamos() {
                     )}
                     % · Cuotas: {p.cuotas_pagadas}/{p.cuotas_totales}
                   </p>
+                  {p.pago_desembolso_id && (
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                      {p.desembolso_moneda === "BS" && p.desembolso_equivalente_usdt != null && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800 tabular-nums">
+                          Desembolso Real: {formatearUsd(p.desembolso_equivalente_usdt)} USDT
+                          {p.desembolso_tipo_tasa ? ` · ${p.desembolso_tipo_tasa}` : ""}
+                        </span>
+                      )}
+                      <VisorComprobanteEgreso
+                        tipo="PAGO"
+                        id={p.pago_desembolso_id}
+                        tieneComprobante={Boolean(p.desembolso_tiene_comprobante)}
+                        alCambiar={() => void cargarTodo()}
+                      />
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-5 text-right tabular-nums">
                   <div>
@@ -1051,7 +1325,13 @@ export default function PaginaPrestamos() {
                           {formatearUsd(c.interes_usd)}
                         </td>
                         <td className="px-4 py-2.5 text-right font-bold text-[#191818]">
-                          {formatearUsd(c.cuota_total_usd)}
+                          <div>{formatearUsd(c.cuota_total_usd)}</div>
+                          {c.moneda_pago === "BS" && c.equivalente_usdt != null && (
+                            <div className="text-[10px] font-semibold text-emerald-700">
+                              Real: {formatearUsd(c.equivalente_usdt)} USDT
+                              {c.tipo_tasa_referencia ? ` · ${c.tipo_tasa_referencia}` : ""}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-2.5">
                           <span

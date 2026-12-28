@@ -98,6 +98,7 @@ export interface TasaDiaria {
   etiqueta_vigencia_bcv?: string | null;
   alerta_proximo_dia_habil?: string | null;
   tasa_bcv: number;
+  tasa_bcv_eur?: number | null;
   tasa_usdt: number;
   recargo_porcentaje: number;
   brecha_porcentaje: number;

@@ -72,6 +72,9 @@ class PrestamoCrearEntrada(BaseModel):
     plazo_meses: int = Field(ge=1, le=120)
     fecha_inicio: date | None = None
     instrumento_desembolso_id: int | None = None
+    monto_bs: Decimal | None = Field(default=None, gt=0)
+    tipo_tasa_referencia: Literal["USDT", "BCV_USD", "BCV_EUR", "MANUAL"] | None = None
+    tasa_referencia_aplicada: Decimal | None = Field(default=None, gt=0)
     notas: str = Field(default="", max_length=1000)
 
 
@@ -81,6 +84,9 @@ class PrestamoCuotaPagarEntrada(BaseModel):
     referencia_pago: str = Field(default="", max_length=120)
     modalidad_pago: Literal["CUOTA_COMPLETA", "SOLO_INTERES", "ABONO_CAPITAL"] = "CUOTA_COMPLETA"
     monto_capital_usd: Decimal | None = Field(default=None, ge=0)
+    monto_bs: Decimal | None = Field(default=None, gt=0)
+    tipo_tasa_referencia: Literal["USDT", "BCV_USD", "BCV_EUR", "MANUAL"] | None = None
+    tasa_referencia_aplicada: Decimal | None = Field(default=None, gt=0)
 
 
 def _sumar_meses(fecha_base: date, meses: int) -> date:
@@ -160,6 +166,38 @@ def _tasa_bcv_usdt_corte(bd: Session, fecha_ref: date) -> tuple[Decimal, Decimal
     if tasa is None:
         return Decimal("0"), Decimal("0")
     return tasa.tasa_bcv, tasa.tasa_usdt
+
+
+def _tasas_3_corte(bd: Session, fecha_ref: date) -> tuple[Decimal, Decimal, Decimal]:
+    tasa = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= fecha_ref)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
+    if tasa is None:
+        return Decimal("0"), Decimal("0"), Decimal("0")
+    bcv_usd = Decimal(str(tasa.tasa_bcv or 0))
+    bcv_eur = Decimal(str(tasa.tasa_bcv_eur or 0)) if tasa.tasa_bcv_eur else bcv_usd
+    usdt = Decimal(str(tasa.tasa_usdt or 0))
+    return bcv_usd, bcv_eur, usdt
+
+
+def _resolver_tasa_prestamo_bs(
+    tipo_tasa: str | None,
+    tasa_manual: Decimal | None,
+    tasa_bcv: Decimal,
+    tasa_bcv_eur: Decimal,
+    tasa_usdt: Decimal,
+) -> tuple[str, Decimal]:
+    tipo = tipo_tasa or "BCV_USD"
+    if tasa_manual is not None and tasa_manual > Decimal("0"):
+        return tipo, tasa_manual
+    if tipo == "USDT":
+        return tipo, tasa_usdt or tasa_bcv
+    if tipo == "BCV_EUR":
+        return tipo, tasa_bcv_eur or tasa_bcv
+    return tipo, tasa_bcv or tasa_usdt
 
 
 # =====================================================================
@@ -248,7 +286,7 @@ def listar_asientos_contables(
 # 2. MÓDULO DE PRÉSTAMOS Y TABLA DE AMORTIZACIÓN
 # =====================================================================
 
-def _serializar_prestamo(p: Prestamo) -> dict[str, Any]:
+def _serializar_prestamo(p: Prestamo, bd: Session | None = None) -> dict[str, Any]:
     capital_pagado = sum(
         (c.capital_usd for c in p.cuotas if c.estado == "PAGADA"), Decimal("0.00")
     )
@@ -257,6 +295,17 @@ def _serializar_prestamo(p: Prestamo) -> dict[str, Any]:
     )
     saldo_capital = max(Decimal("0.00"), p.monto_principal_usd - capital_pagado)
     proxima = next((c for c in p.cuotas if c.estado == "PENDIENTE"), None)
+    pago_desemb: Pago | None = None
+    if bd is not None:
+        pago_desemb = (
+            bd.query(Pago)
+            .filter(
+                Pago.tipo_documento == "PRESTAMO_DESEMBOLSO",
+                Pago.referencia == f"PREST-{p.id}",
+            )
+            .order_by(Pago.id.desc())
+            .first()
+        )
     return {
         "id": p.id,
         "acreedor": p.acreedor,
@@ -268,6 +317,25 @@ def _serializar_prestamo(p: Prestamo) -> dict[str, Any]:
         "estado": p.estado,
         "instrumento_desembolso_id": p.instrumento_desembolso_id,
         "instrumento_desembolso": p.instrumento_desembolso.nombre if p.instrumento_desembolso else None,
+        "pago_desembolso_id": pago_desemb.id if pago_desemb else None,
+        "desembolso_moneda": pago_desemb.moneda if pago_desemb else None,
+        "desembolso_monto_bs": (
+            float(pago_desemb.monto_moneda_origen)
+            if pago_desemb and pago_desemb.moneda == MonedaInstrumento.BS.value
+            else None
+        ),
+        "desembolso_tipo_tasa": pago_desemb.tipo_tasa_referencia if pago_desemb else None,
+        "desembolso_tasa_aplicada": (
+            float(pago_desemb.tasa_referencia_aplicada)
+            if pago_desemb and pago_desemb.tasa_referencia_aplicada
+            else None
+        ),
+        "desembolso_equivalente_usdt": (
+            float(pago_desemb.equivalente_usdt)
+            if pago_desemb and pago_desemb.equivalente_usdt is not None
+            else None
+        ),
+        "desembolso_tiene_comprobante": bool(pago_desemb and pago_desemb.comprobante_imagen_b64),
         "notas": p.notas,
         "capital_pagado_usd": redondear_usd(capital_pagado),
         "intereses_pagados_usd": redondear_usd(intereses_pagados),
@@ -296,7 +364,24 @@ def _serializar_prestamo(p: Prestamo) -> dict[str, Any]:
                 "fecha_pago": c.fecha_pago.isoformat() if c.fecha_pago else None,
                 "pago_egreso_id": c.pago_egreso_id,
                 "referencia_pago": c.referencia_pago,
-                "tiene_comprobante": bool(c.comprobante_imagen_b64),
+                "tiene_comprobante": bool(c.comprobante_imagen_b64 or (c.pago_egreso and c.pago_egreso.comprobante_imagen_b64)),
+                "moneda_pago": c.pago_egreso.moneda if c.pago_egreso else None,
+                "monto_bs": (
+                    float(c.pago_egreso.monto_moneda_origen)
+                    if c.pago_egreso and c.pago_egreso.moneda == MonedaInstrumento.BS.value
+                    else None
+                ),
+                "tipo_tasa_referencia": c.pago_egreso.tipo_tasa_referencia if c.pago_egreso else None,
+                "tasa_referencia_aplicada": (
+                    float(c.pago_egreso.tasa_referencia_aplicada)
+                    if c.pago_egreso and c.pago_egreso.tasa_referencia_aplicada
+                    else None
+                ),
+                "equivalente_usdt": (
+                    float(c.pago_egreso.equivalente_usdt)
+                    if c.pago_egreso and c.pago_egreso.equivalente_usdt is not None
+                    else None
+                ),
             }
             for c in p.cuotas
         ],
@@ -311,13 +396,13 @@ def listar_prestamos(
     prestamos = (
         bd.query(Prestamo)
         .options(
-            joinedload(Prestamo.cuotas),
+            joinedload(Prestamo.cuotas).joinedload(PrestamoCuota.pago_egreso),
             joinedload(Prestamo.instrumento_desembolso),
         )
         .order_by(Prestamo.id.desc())
         .all()
     )
-    return [_serializar_prestamo(p) for p in prestamos]
+    return [_serializar_prestamo(p, bd) for p in prestamos]
 
 
 @enrutador.post("/prestamos", status_code=status.HTTP_201_CREATED)
@@ -383,10 +468,29 @@ def crear_prestamo(
         )
 
     if inst is not None:
-        tasa_bcv, tasa_usdt = _tasa_bcv_usdt_corte(bd, fecha_ini)
-        if inst.moneda == MonedaInstrumento.BS.value and tasa_bcv > 0:
-            monto_orig = (prestamo.monto_principal_usd * tasa_bcv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            usd_real = (monto_orig / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if tasa_usdt > 0 else prestamo.monto_principal_usd
+        tasa_bcv, tasa_bcv_eur, tasa_usdt = _tasas_3_corte(bd, fecha_ini)
+        es_bs_des = inst.moneda == MonedaInstrumento.BS.value
+        tipo_tasa_des: str | None = None
+        tasa_ref_des = Decimal("0")
+        if es_bs_des:
+            tipo_tasa_des, tasa_ref_des = _resolver_tasa_prestamo_bs(
+                datos.tipo_tasa_referencia,
+                datos.tasa_referencia_aplicada,
+                tasa_bcv,
+                tasa_bcv_eur,
+                tasa_usdt,
+            )
+            if datos.monto_bs is not None:
+                monto_orig = datos.monto_bs.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            elif tasa_ref_des > 0:
+                monto_orig = (prestamo.monto_principal_usd * tasa_ref_des).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            else:
+                monto_orig = prestamo.monto_principal_usd
+            usd_real = (
+                (monto_orig / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if tasa_usdt > 0
+                else prestamo.monto_principal_usd
+            )
         else:
             monto_orig = prestamo.monto_principal_usd
             usd_real = prestamo.monto_principal_usd
@@ -401,6 +505,9 @@ def crear_prestamo(
                 moneda=inst.moneda,
                 tasa_bcv_dia=tasa_bcv,
                 tasa_usdt_dia=tasa_usdt,
+                tipo_tasa_referencia=tipo_tasa_des if es_bs_des else None,
+                tasa_referencia_aplicada=tasa_ref_des if es_bs_des and tasa_ref_des > 0 else None,
+                equivalente_usdt=usd_real,
                 usd_nominal=prestamo.monto_principal_usd,
                 usd_real=usd_real,
                 referencia=f"PREST-{prestamo.id}",
@@ -449,13 +556,13 @@ def crear_prestamo(
     prestamo_full = (
         bd.query(Prestamo)
         .options(
-            joinedload(Prestamo.cuotas),
+            joinedload(Prestamo.cuotas).joinedload(PrestamoCuota.pago_egreso),
             joinedload(Prestamo.instrumento_desembolso),
         )
         .filter(Prestamo.id == prestamo.id)
         .first()
     )
-    return _serializar_prestamo(prestamo_full)
+    return _serializar_prestamo(prestamo_full, bd)
 
 
 @enrutador.post("/prestamos/{prestamo_id}/cuotas/{cuota_id}/pagar")
@@ -568,10 +675,29 @@ def pagar_cuota_prestamo(
         etiqueta_modalidad = "Cuota programada"
 
     fecha_pago = datos.fecha_pago or obtener_fecha_hoy()
-    tasa_bcv, tasa_usdt = _tasa_bcv_usdt_corte(bd, fecha_pago)
-    if inst.moneda == MonedaInstrumento.BS.value and tasa_bcv > 0:
-        monto_orig = (cuota.cuota_total_usd * tasa_bcv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        usd_real = (monto_orig / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if tasa_usdt > 0 else cuota.cuota_total_usd
+    tasa_bcv, tasa_bcv_eur, tasa_usdt = _tasas_3_corte(bd, fecha_pago)
+    es_bs_pago = inst.moneda == MonedaInstrumento.BS.value
+    tipo_tasa_pago: str | None = None
+    tasa_ref_pago = Decimal("0")
+    if es_bs_pago:
+        tipo_tasa_pago, tasa_ref_pago = _resolver_tasa_prestamo_bs(
+            datos.tipo_tasa_referencia,
+            datos.tasa_referencia_aplicada,
+            tasa_bcv,
+            tasa_bcv_eur,
+            tasa_usdt,
+        )
+        if datos.monto_bs is not None:
+            monto_orig = datos.monto_bs.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        elif tasa_ref_pago > 0:
+            monto_orig = (cuota.cuota_total_usd * tasa_ref_pago).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            monto_orig = cuota.cuota_total_usd
+        usd_real = (
+            (monto_orig / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if tasa_usdt > 0
+            else cuota.cuota_total_usd
+        )
     else:
         monto_orig = cuota.cuota_total_usd
         usd_real = cuota.cuota_total_usd
@@ -587,6 +713,9 @@ def pagar_cuota_prestamo(
         moneda=inst.moneda,
         tasa_bcv_dia=tasa_bcv,
         tasa_usdt_dia=tasa_usdt,
+        tipo_tasa_referencia=tipo_tasa_pago if es_bs_pago else None,
+        tasa_referencia_aplicada=tasa_ref_pago if es_bs_pago and tasa_ref_pago > 0 else None,
+        equivalente_usdt=usd_real,
         usd_nominal=cuota.cuota_total_usd,
         usd_real=usd_real,
         referencia=ref,
@@ -712,13 +841,13 @@ def pagar_cuota_prestamo(
     prestamo_full = (
         bd.query(Prestamo)
         .options(
-            joinedload(Prestamo.cuotas),
+            joinedload(Prestamo.cuotas).joinedload(PrestamoCuota.pago_egreso),
             joinedload(Prestamo.instrumento_desembolso),
         )
         .filter(Prestamo.id == prestamo_id)
         .first()
     )
-    return _serializar_prestamo(prestamo_full)
+    return _serializar_prestamo(prestamo_full, bd)
 
 
 def _preparar_datos_recibo_abono(

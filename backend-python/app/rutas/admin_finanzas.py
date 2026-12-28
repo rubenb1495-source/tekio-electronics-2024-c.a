@@ -251,6 +251,16 @@ def _tasa_bcv_usdt(bd: Session, fecha_ref: date) -> tuple[Decimal, Decimal]:
     return tasa.tasa_bcv, tasa.tasa_usdt
 
 
+def _tasas_3_dia(bd: Session, fecha_ref: date) -> tuple[Decimal, Decimal, Decimal]:
+    tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha <= fecha_ref).order_by(TasaDiaria.fecha.desc()).first()
+    if tasa is None:
+        return Decimal("0"), Decimal("0"), Decimal("0")
+    bcv_usd = Decimal(str(tasa.tasa_bcv or 0))
+    bcv_eur = Decimal(str(tasa.tasa_bcv_eur or 0)) if tasa.tasa_bcv_eur else bcv_usd
+    usdt = Decimal(str(tasa.tasa_usdt or 0))
+    return bcv_usd, bcv_eur, usdt
+
+
 # =====================================================================
 # 1. CONTABILIDAD: GASTOS OPERATIVOS Y ESTADO DE RESULTADOS (P&L)
 # =====================================================================
@@ -2309,6 +2319,9 @@ class NominaPagoRapidoEntrada(BaseModel):
     tipo_pago: Literal["QUINCENA", "ADELANTO", "ADELANTO_SUELDO", "PRESTAMO"] = "QUINCENA"
     quincena: str | None = Field(default=None, max_length=20)
     monto_usd: Decimal | None = Field(default=None, gt=0)
+    monto_bs: Decimal | None = Field(default=None, gt=0)
+    tipo_tasa: Literal["USDT", "BCV_USD", "BCV_EUR", "MANUAL"] | None = None
+    tasa_aplicada: Decimal | None = Field(default=None, gt=0)
     descuento_deuda_usd: Decimal = Field(default=Decimal("0"), ge=0)
     dias_laborados_prorrateo: Decimal | None = Field(default=None, ge=0, le=30)
     dias_extras: Decimal = Field(default=Decimal("0.00"), ge=0, le=30)
@@ -2394,6 +2407,21 @@ def registrar_pago_rapido_nomina(
     )
     faltante_q = Decimal(str(estado_q["faltante_sueldo"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+    tasa_bcv, tasa_bcv_eur, tasa_usdt = _tasas_3_dia(bd, fecha_op)
+    es_bs = inst.moneda == MonedaInstrumento.BS.value
+    tipo_tasa_ef: str | None = None
+    tasa_usada = Decimal("0")
+    if es_bs:
+        tipo_tasa_ef = datos.tipo_tasa or ("USDT" if tipo_pago_norm in ("ADELANTO", "PRESTAMO") else "BCV_USD")
+        if datos.tasa_aplicada is not None and datos.tasa_aplicada > Decimal("0"):
+            tasa_usada = datos.tasa_aplicada
+        elif tipo_tasa_ef == "USDT":
+            tasa_usada = tasa_usdt or tasa_bcv
+        elif tipo_tasa_ef == "BCV_EUR":
+            tasa_usada = tasa_bcv_eur or tasa_bcv
+        else:
+            tasa_usada = tasa_bcv or tasa_usdt
+
     if tipo_pago_norm == "QUINCENA":
         if estado_q["quincena_pagada_completa"]:
             raise HTTPException(
@@ -2405,6 +2433,8 @@ def registrar_pago_rapido_nomina(
             )
         if datos.monto_usd is not None:
             monto_bruto_usd = datos.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        elif es_bs and datos.monto_bs is not None and tasa_usada > Decimal("0"):
+            monto_bruto_usd = (datos.monto_bs / tasa_usada).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         elif faltante_q > Decimal("0.00"):
             monto_bruto_usd = faltante_q
         else:
@@ -2424,13 +2454,16 @@ def registrar_pago_rapido_nomina(
                 ),
             )
     else:
-        if datos.monto_usd is None:
+        if datos.monto_usd is not None:
+            monto_bruto_usd = datos.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        elif es_bs and datos.monto_bs is not None and tasa_usada > Decimal("0"):
+            monto_bruto_usd = (datos.monto_bs / tasa_usada).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
             et_req = "préstamo al personal" if tipo_pago_norm == "PRESTAMO" else "adelanto de sueldo"
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Indica el monto en USD del {et_req}.",
+                detail=f"Indica el monto en USD o en Bs del {et_req}.",
             )
-        monto_bruto_usd = datos.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     descuento_usd = Decimal("0.00")
     deudas_emp: list[Any] = []
@@ -2463,16 +2496,16 @@ def registrar_pago_rapido_nomina(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
 
-    tasa_bcv, tasa_usdt = _tasa_bcv_usdt(bd, fecha_op)
-    if inst.moneda == MonedaInstrumento.BS.value:
-        monto_orig = (
-            (neto_desembolsar_usd * tasa_bcv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            if tasa_bcv > 0
-            else neto_desembolsar_usd
-        )
+    if es_bs:
+        if datos.monto_bs is not None and descuento_usd == Decimal("0.00"):
+            monto_orig = datos.monto_bs.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        elif tasa_usada > Decimal("0"):
+            monto_orig = (neto_desembolsar_usd * tasa_usada).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            monto_orig = neto_desembolsar_usd
         usd_real = (
             (monto_orig / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            if tasa_usdt > 0
+            if tasa_usdt > Decimal("0")
             else neto_desembolsar_usd
         )
     else:
@@ -2505,6 +2538,9 @@ def registrar_pago_rapido_nomina(
             moneda=inst.moneda,
             tasa_bcv_dia=tasa_bcv,
             tasa_usdt_dia=tasa_usdt,
+            tipo_tasa_referencia=tipo_tasa_ef if es_bs else None,
+            tasa_referencia_aplicada=tasa_usada if es_bs and tasa_usada > 0 else None,
+            equivalente_usdt=usd_real,
             usd_nominal=neto_desembolsar_usd,
             usd_real=usd_real,
             referencia=ref,
@@ -2690,6 +2726,10 @@ def registrar_pago_rapido_nomina(
             monto_original_usd=monto_bruto_usd,
             neto_esperado_usd=monto_bruto_usd,
             saldo_pendiente_usd=monto_bruto_usd,
+            moneda_entrega=inst.moneda,
+            monto_bs=monto_orig if es_bs else None,
+            tipo_tasa=tipo_tasa_ef if es_bs else None,
+            tasa_aplicada=tasa_usada if es_bs and tasa_usada > 0 else None,
             observaciones=f"{tag_obs} {emp_nombre} ({emp.cedula or 'S/C'}) · {datos.notas.strip()}".strip(" ·"),
             estado=EstadoCuentaPorCobrar.PENDIENTE.value,
         )
@@ -2753,6 +2793,12 @@ def registrar_pago_rapido_nomina(
         "nuevo_saldo_deuda_usd": redondear_usd(nuevo_saldo_deuda_usd) if nuevo_saldo_deuda_usd is not None else None,
         "monto_origen": redondear_usd(monto_orig),
         "moneda": inst.moneda,
+        "moneda_entrega": inst.moneda,
+        "monto_bs": float(monto_orig) if es_bs else None,
+        "tipo_tasa": tipo_tasa_ef if es_bs else None,
+        "tasa_aplicada": float(tasa_usada) if es_bs and tasa_usada > 0 else None,
+        "tasa_usdt_dia": float(tasa_usdt) if tasa_usdt > 0 else None,
+        "equivalente_usdt": redondear_usd(usd_real),
         "instrumento": inst.nombre,
         "referencia_pago": ref,
         "pago_egreso_id": pago_id,
