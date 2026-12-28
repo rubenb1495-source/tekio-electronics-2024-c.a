@@ -61,6 +61,8 @@ def serializar_tasa(tasa: TasaDiaria) -> TasaSalida:
         etiqueta_vigencia_bcv=etiqueta,
         alerta_proximo_dia_habil=alerta_prox,
         tasa_bcv=float(tasa.tasa_bcv),
+        tasa_bcv_usd=float(tasa.tasa_bcv),
+        tasa_bcv_eur=float(tasa.tasa_bcv_eur) if tasa.tasa_bcv_eur is not None else None,
         tasa_usdt=float(tasa.tasa_usdt),
         recargo_porcentaje=float(tasa.recargo_porcentaje),
         brecha_porcentaje=calcular_brecha_porcentaje(tasa.tasa_bcv, tasa.tasa_usdt),
@@ -123,6 +125,8 @@ def obtener_tasa_hoy(
         permite_bolivares=True,
         alerta=alerta_prox,
         tasa_bcv=float(tasa.tasa_bcv),
+        tasa_bcv_usd=float(tasa.tasa_bcv),
+        tasa_bcv_eur=float(tasa.tasa_bcv_eur) if tasa.tasa_bcv_eur is not None else None,
         tasa_usdt=float(tasa.tasa_usdt),
         recargo_porcentaje=float(tasa.recargo_porcentaje),
         brecha_porcentaje=calcular_brecha_porcentaje(tasa.tasa_bcv, tasa.tasa_usdt),
@@ -199,6 +203,7 @@ def crear_tasa(
         fecha=datos.fecha,
         fecha_valor_bcv=fv_nueva,
         tasa_bcv=datos.tasa_bcv,
+        tasa_bcv_eur=datos.tasa_bcv_eur,
         tasa_usdt=datos.tasa_usdt,
         recargo_porcentaje=recargo,
         origen=OrigenTasa.MANUAL.value,
@@ -254,6 +259,7 @@ def actualizar_tasa_hoy(
             fecha=hoy,
             fecha_valor_bcv=fv_hoy,
             tasa_bcv=datos.tasa_bcv,
+            tasa_bcv_eur=datos.tasa_bcv_eur,
             tasa_usdt=datos.tasa_usdt,
             recargo_porcentaje=recargo,
             origen=OrigenTasa.MANUAL.value,
@@ -269,6 +275,8 @@ def actualizar_tasa_hoy(
             tasa.fecha_valor_bcv = fv_hoy
         if datos.tasa_bcv is not None:
             tasa.tasa_bcv = datos.tasa_bcv
+        if datos.tasa_bcv_eur is not None:
+            tasa.tasa_bcv_eur = datos.tasa_bcv_eur
         if datos.tasa_usdt is not None:
             tasa.tasa_usdt = datos.tasa_usdt
         if datos.recargo_porcentaje is not None:

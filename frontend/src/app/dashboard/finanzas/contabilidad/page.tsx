@@ -14,6 +14,9 @@ import {
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import BotonReciboEgresoPdf from "@/components/BotonReciboEgresoPdf";
+import VisorComprobanteEgreso, {
+  subirArchivoComprobanteEgreso,
+} from "@/components/VisorComprobanteEgreso";
 import ModalResumenEjecutivoPL from "@/components/ModalResumenEjecutivoPL";
 import PanelImportacionAdmin from "@/components/PanelImportacionAdmin";
 import { usePermisos } from "@/lib/permisos";
@@ -25,7 +28,7 @@ import {
   formatearUsd,
   solicitarApi,
 } from "@/servicios/api";
-import type { Sucursal } from "@/tipos/dominio";
+import type { Sucursal, TasaHoy } from "@/tipos/dominio";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
@@ -43,6 +46,12 @@ interface GastoItem {
   moneda: string;
   monto_origen: number;
   tasa_bcv?: number;
+  tipo_tasa_referencia?: string;
+  tasa_referencia_aplicada?: number;
+  tasa_usdt_dia?: number | null;
+  equivalente_usdt?: number;
+  tiene_comprobante?: boolean;
+  comprobante_mime?: string | null;
   monto_usd: number;
   instrumento_id?: number;
   instrumento: string;
@@ -118,6 +127,10 @@ export default function PaginaContabilidadPyL() {
   const [instrumentoId, setInstrumentoId] = useState("");
   const [moneda, setMoneda] = useState<"USD" | "USDT" | "BS">("USD");
   const [montoOrigen, setMontoOrigen] = useState("");
+  const [tasaHoy, setTasaHoy] = useState<TasaHoy | null>(null);
+  const [tipoTasaRef, setTipoTasaRef] = useState<"BCV_USD" | "BCV_EUR" | "USDT" | "MANUAL">("BCV_USD");
+  const [tasaManualGasto, setTasaManualGasto] = useState("");
+  const [fotoComprobanteNuevo, setFotoComprobanteNuevo] = useState<File | null>(null);
   const [proveedor, setProveedor] = useState("");
   const [factura, setFactura] = useState("");
   const [referenciaPago, setReferenciaPago] = useState("");
@@ -140,11 +153,30 @@ export default function PaginaContabilidadPyL() {
     Promise.all([
       solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
       solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true").catch(() => []),
-    ]).then(([s, i]) => {
+      solicitarApi<TasaHoy>("/api/tasas/hoy").catch(() => null),
+    ]).then(([s, i, t]) => {
       setSucursales(s);
       setInstrumentos(i);
+      setTasaHoy(t);
     });
   }, []);
+
+  const tasaSeleccionadaGasto = useMemo(() => {
+    const manualNum = Number(tasaManualGasto);
+    if (manualNum > 0) return manualNum;
+    if (tipoTasaRef === "BCV_EUR") return Number(tasaHoy?.tasa_bcv_eur || 0);
+    if (tipoTasaRef === "USDT") return Number(tasaHoy?.tasa_usdt || 0);
+    return Number(tasaHoy?.tasa_bcv_usd || tasaHoy?.tasa_bcv || 0);
+  }, [tasaManualGasto, tipoTasaRef, tasaHoy]);
+
+  const previewGastoMultimoneda = useMemo(() => {
+    const m = Number(montoOrigen || 0);
+    if (moneda !== "BS" || m <= 0) return null;
+    const usdSegunTasa = tasaSeleccionadaGasto > 0 ? m / tasaSeleccionadaGasto : 0;
+    const tasaUsdt = Number(tasaHoy?.tasa_usdt || 0);
+    const realUsdt = tasaUsdt > 0 ? m / tasaUsdt : usdSegunTasa;
+    return { usdSegunTasa, realUsdt, tasaUsdt };
+  }, [moneda, montoOrigen, tasaSeleccionadaGasto, tasaHoy]);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -183,7 +215,7 @@ export default function PaginaContabilidadPyL() {
             ? `Mantenimiento / Otros: ${otroServicioDetalle.trim()}`
             : subcategoriaServicio
           : null;
-      const res = await solicitarApi<{ codigo: string }>("/api/finanzas/gastos", {
+      const res = await solicitarApi<{ id: number; codigo: string }>("/api/finanzas/gastos", {
         method: "POST",
         body: JSON.stringify({
           fecha: fechaGasto,
@@ -196,11 +228,24 @@ export default function PaginaContabilidadPyL() {
           descripcion: descripcion.trim(),
           moneda,
           monto_origen: Number(montoOrigen),
+          tipo_tasa_referencia: moneda === "BS" ? tipoTasaRef : null,
+          tasa_referencia_aplicada: moneda === "BS" && tasaSeleccionadaGasto > 0 ? tasaSeleccionadaGasto : null,
           instrumento_id: Number(instrumentoId),
         }),
       });
-      setExito(`Gasto ${res.codigo} registrado y descontado del instrumento seleccionado.`);
+      let msgFoto = "";
+      if (fotoComprobanteNuevo && res.id) {
+        try {
+          await subirArchivoComprobanteEgreso("GASTO", res.id, fotoComprobanteNuevo);
+          msgFoto = " Con comprobante adjunto.";
+        } catch {
+          msgFoto = " (Gasto guardado; no se pudo adjuntar la foto, puedes subirla desde el historial).";
+        }
+      }
+      setExito(`Gasto ${res.codigo} registrado y descontado del instrumento seleccionado.${msgFoto}`);
       setMontoOrigen("");
+      setTasaManualGasto("");
+      setFotoComprobanteNuevo(null);
       setProveedor("");
       setFactura("");
       setReferenciaPago("");
@@ -454,6 +499,82 @@ export default function PaginaContabilidadPyL() {
           <input type="text" value={factura} onChange={(e) => setFactura(e.target.value)} placeholder="Nro. Factura / Comprobante" className="px-3 py-2 rounded-xl border border-neutral-200 bg-white" />
           <input type="text" value={referenciaPago} onChange={(e) => setReferenciaPago(e.target.value)} placeholder="Ref. Salida (Transf. / PM / Zelle / Caja)" className="px-3 py-2 rounded-xl border border-[#E85A28]/40 bg-white font-semibold" />
 
+          {moneda === "BS" && (
+            <div className="md:col-span-4 p-3 rounded-xl bg-orange-50/70 border border-orange-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-black text-slate-700 mr-1">Tasa de Referencia:</span>
+                {(
+                  [
+                    { id: "BCV_USD", label: `Dólar BCV (${tasaHoy?.tasa_bcv_usd ?? tasaHoy?.tasa_bcv ?? "—"})` },
+                    { id: "BCV_EUR", label: `Euro BCV (${tasaHoy?.tasa_bcv_eur ?? "—"})` },
+                    { id: "USDT", label: `USDT (${tasaHoy?.tasa_usdt ?? "—"})` },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setTipoTasaRef(opt.id);
+                      setTasaManualGasto("");
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                      tipoTasaRef === opt.id && !tasaManualGasto
+                        ? "bg-[#E85A28] text-white"
+                        : "bg-white border border-orange-200 text-slate-700 hover:bg-orange-100"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  step="0.0001"
+                  value={tasaManualGasto}
+                  onChange={(e) => {
+                    setTasaManualGasto(e.target.value);
+                    if (e.target.value) setTipoTasaRef("MANUAL");
+                  }}
+                  placeholder="Tasa manual..."
+                  className="w-28 px-2 py-1 rounded-lg border border-orange-300 bg-white text-[11px] tabular-nums"
+                />
+              </div>
+              {previewGastoMultimoneda && (
+                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                  <span className="font-bold text-slate-700">
+                    Gasto ({tipoTasaRef}):{" "}
+                    <strong className="text-[#191818]">
+                      {formatearUsd(previewGastoMultimoneda.usdSegunTasa)}
+                    </strong>
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black">
+                    Costo Real USDT: {formatearUsd(previewGastoMultimoneda.realUsdt)} USDT
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="md:col-span-4 flex flex-wrap items-center gap-2 text-xs">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer">
+              <span>📎 {fotoComprobanteNuevo ? `Adjunto: ${fotoComprobanteNuevo.name}` : "Adjuntar foto/PDF del comprobante (opcional)"}</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                className="hidden"
+                onChange={(e) => setFotoComprobanteNuevo(e.target.files?.[0] || null)}
+              />
+            </label>
+            {fotoComprobanteNuevo && (
+              <button
+                type="button"
+                onClick={() => setFotoComprobanteNuevo(null)}
+                className="text-red-600 font-bold hover:underline cursor-pointer"
+              >
+                Quitar
+              </button>
+            )}
+          </div>
+
           {categoria === "SERVICIOS" && (
             <>
               <select
@@ -556,6 +677,7 @@ export default function PaginaContabilidadPyL() {
                   <th className="px-3 py-2">Proveedor / Factura</th>
                   <th className="px-3 py-2">Cuenta</th>
                   <th className="px-3 py-2 text-right">Monto USD</th>
+                  <th className="px-3 py-2 text-right">Real USDT</th>
                   <th className="px-3 py-2 text-right">Acciones</th>
                 </tr>
               </thead>
@@ -589,8 +711,19 @@ export default function PaginaContabilidadPyL() {
                     <td className="px-3 py-2 text-right font-black text-red-700">
                       -{formatearUsd(g.monto_usd)}
                     </td>
+                    <td className="px-3 py-2 text-right font-bold text-emerald-800">
+                      {formatearUsd(g.equivalente_usdt ?? g.monto_usd)}
+                    </td>
                     <td className="px-3 py-2 text-right">
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <VisorComprobanteEgreso
+                          tipo="GASTO"
+                          id={g.id}
+                          tieneComprobante={Boolean(g.tiene_comprobante)}
+                          comprobanteMime={g.comprobante_mime}
+                          alCambiar={() => void cargar()}
+                          onError={setError}
+                        />
                         <BotonReciboEgresoPdf
                           tipo="GASTO"
                           id={g.id}

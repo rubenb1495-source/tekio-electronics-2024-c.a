@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -38,10 +39,11 @@ from app.modelos_finanzas import (
     TipoMovimientoPago,
     Venta,
 )
-from app.modelos_logistica import Compra
+from app.modelos_logistica import Compra, Tercero
 from app.modelos_operaciones import LiquidacionComision, MovimientoTesoreria
 from app.rutas.tasas import obtener_fecha_hoy
 from app.rutas.ventas import generar_correlativo_corto, redondear_usd
+from app.seguridad import requerir_roles
 from app.servicios.admin_finanzas_export import (
     confirmar_importacion_admin_atomica,
     generar_pdf_auditoria,
@@ -79,7 +81,23 @@ class GastoCrearEntrada(BaseModel):
     descripcion: str = Field(default="", max_length=500)
     moneda: str = Field(default="USD", pattern="^(USD|USDT|BS)$")
     monto_origen: Decimal = Field(gt=0)
+    tipo_tasa_referencia: str | None = Field(default=None, pattern="^(BCV_USD|BCV_EUR|USDT|MANUAL)$")
+    tasa_referencia_aplicada: Decimal | None = Field(default=None, gt=0)
     instrumento_id: int
+
+
+class AdelantoPersonalCrearEntrada(BaseModel):
+    fecha: date | None = None
+    empleado_usuario_id: int | None = None
+    empleado_nombre: str = Field(default="", max_length=160)
+    sucursal_id: int | None = None
+    instrumento_id: int
+    moneda_entrega: str = Field(default="USD", pattern="^(USD|USDT|BS)$")
+    monto_origen: Decimal = Field(gt=0)
+    tipo_tasa: str | None = Field(default=None, pattern="^(USDT|BCV_USD|BCV_EUR|MANUAL)$")
+    tasa_aplicada: Decimal | None = Field(default=None, gt=0)
+    referencia_pago: str = Field(default="", max_length=120)
+    observaciones: str = Field(default="", max_length=500)
 
 
 class DocumentoFiscalCrearEntrada(BaseModel):
@@ -289,6 +307,12 @@ def listar_gastos_operativos(
             "moneda": g.moneda,
             "monto_origen": redondear_usd(g.monto_origen),
             "tasa_bcv": float(g.tasa_bcv),
+            "tipo_tasa_referencia": g.tipo_tasa_referencia or ("BCV_USD" if g.moneda == "BS" else "USD"),
+            "tasa_referencia_aplicada": float(g.tasa_referencia_aplicada) if g.tasa_referencia_aplicada is not None else float(g.tasa_bcv or 0),
+            "tasa_usdt_dia": float(g.tasa_usdt_dia) if g.tasa_usdt_dia is not None else None,
+            "equivalente_usdt": redondear_usd(g.equivalente_usdt) if g.equivalente_usdt is not None else redondear_usd(g.monto_usd),
+            "tiene_comprobante": bool(g.comprobante_imagen_b64),
+            "comprobante_mime": g.comprobante_mime or None,
             "monto_usd": redondear_usd(g.monto_usd),
             "instrumento_id": g.instrumento_id,
             "instrumento": g.instrumento.nombre if g.instrumento else "",
@@ -312,14 +336,38 @@ def crear_gasto_operativo(
     validar_instrumento_liquido(inst, "el pago de gastos operativos")
 
     fecha_op = datos.fecha or obtener_fecha_hoy()
-    tasa_bcv, tasa_usdt = _tasa_bcv_usdt(bd, fecha_op)
+    tasa_reg = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= fecha_op)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
+    tasa_bcv = Decimal(str(tasa_reg.tasa_bcv)) if tasa_reg else Decimal("0")
+    tasa_bcv_eur = (
+        Decimal(str(tasa_reg.tasa_bcv_eur))
+        if tasa_reg and tasa_reg.tasa_bcv_eur is not None
+        else Decimal("0")
+    )
+    tasa_usdt = Decimal(str(tasa_reg.tasa_usdt)) if tasa_reg else Decimal("0")
+
+    tipo_tasa_ref: str | None = None
+    tasa_ref_aplicada: Decimal | None = None
     if datos.moneda == "BS":
-        if tasa_bcv <= 0:
+        tipo_tasa_ref = (datos.tipo_tasa_referencia or "BCV_USD").upper()
+        if datos.tasa_referencia_aplicada is not None and datos.tasa_referencia_aplicada > 0:
+            tasa_ref_aplicada = Decimal(str(datos.tasa_referencia_aplicada))
+        elif tipo_tasa_ref == "BCV_EUR":
+            tasa_ref_aplicada = tasa_bcv_eur
+        elif tipo_tasa_ref == "USDT":
+            tasa_ref_aplicada = tasa_usdt
+        else:
+            tasa_ref_aplicada = tasa_bcv
+        if tasa_ref_aplicada <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No hay tasa BCV registrada para convertir el gasto en Bs.",
+                detail=f"No hay tasa {tipo_tasa_ref} registrada para convertir el gasto en Bs.",
             )
-        monto_usd = (datos.monto_origen / tasa_bcv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        monto_usd = (datos.monto_origen / tasa_ref_aplicada).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         usd_real = (
             (datos.monto_origen / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if tasa_usdt > 0
@@ -328,6 +376,8 @@ def crear_gasto_operativo(
     else:
         monto_usd = datos.monto_origen.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         usd_real = monto_usd
+        tipo_tasa_ref = datos.moneda
+        tasa_ref_aplicada = Decimal("1.0000")
 
     codigo = generar_correlativo_corto(bd, GastoOperativo, GastoOperativo.codigo, "GAS")
     ref_pago = (datos.referencia_pago or "").strip() or None
@@ -343,8 +393,13 @@ def crear_gasto_operativo(
         tipo_documento=TipoDocumentoPago.GASTO_OPERATIVO.value,
         monto_moneda_origen=datos.monto_origen,
         moneda=datos.moneda,
+        tasa_bcv_dia=tasa_bcv,
+        tasa_usdt_dia=tasa_usdt,
         usd_nominal=monto_usd,
         usd_real=usd_real,
+        tipo_tasa_referencia=tipo_tasa_ref,
+        tasa_referencia_aplicada=tasa_ref_aplicada,
+        equivalente_usdt=usd_real,
         referencia=ref_pago or datos.factura_comprobante.strip() or codigo,
         estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
         verificado_por_id=usuario_actual.id,
@@ -366,6 +421,10 @@ def crear_gasto_operativo(
         moneda=datos.moneda,
         monto_origen=datos.monto_origen,
         tasa_bcv=tasa_bcv,
+        tipo_tasa_referencia=tipo_tasa_ref,
+        tasa_referencia_aplicada=tasa_ref_aplicada,
+        tasa_usdt_dia=tasa_usdt if tasa_usdt > 0 else None,
+        equivalente_usdt=usd_real,
         monto_usd=monto_usd,
         instrumento_id=inst.id,
         pago_egreso_id=pago.id,
@@ -384,11 +443,27 @@ def crear_gasto_operativo(
             "subcategoria_servicio": subcat_serv or "",
             "referencia_pago": ref_pago or "",
             "monto_usd": float(monto_usd),
+            "equivalente_usdt": float(usd_real),
+            "tipo_tasa_referencia": tipo_tasa_ref or "",
             "instrumento": inst.nombre,
         },
     )
     if monto_usd > Decimal("0.00"):
         from app.servicios.contabilidad_service import registrar_asiento
+
+        lineas_gasto = [
+            {"codigo_cuenta": "6.2.01", "debe_usd": monto_usd, "descripcion": f"Gasto {etiqueta_cat}"},
+            {"codigo_cuenta": "1.1.01", "haber_usd": usd_real, "descripcion": f"Egreso real USDT desde {inst.nombre}"},
+        ]
+        diff_camb = (monto_usd - usd_real).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if diff_camb > Decimal("0.00"):
+            lineas_gasto.append(
+                {"codigo_cuenta": "4.2.01", "haber_usd": diff_camb, "descripcion": f"Ganancia diferencial cambiario {codigo} ({tipo_tasa_ref} vs USDT)"}
+            )
+        elif diff_camb < Decimal("0.00"):
+            lineas_gasto.append(
+                {"codigo_cuenta": "6.3.02", "debe_usd": abs(diff_camb), "descripcion": f"Pérdida diferencial cambiario {codigo} ({tipo_tasa_ref} vs USDT)"}
+            )
 
         registrar_asiento(
             bd,
@@ -397,10 +472,7 @@ def crear_gasto_operativo(
             modulo_origen="GASTOS",
             entidad_id=gasto.id,
             descripcion=f"Gasto operativo {codigo} · {etiqueta_cat}",
-            lineas=[
-                {"codigo_cuenta": "6.2.01", "debe_usd": monto_usd, "descripcion": f"Gasto {etiqueta_cat}"},
-                {"codigo_cuenta": "1.1.01", "haber_usd": monto_usd, "descripcion": f"Egreso desde {inst.nombre}"},
-            ],
+            lineas=lineas_gasto,
             creado_por_id=usuario_actual.id,
         )
     bd.commit()
@@ -411,8 +483,208 @@ def crear_gasto_operativo(
         "categoria": gasto.categoria,
         "subcategoria_servicio": gasto.subcategoria_servicio or "",
         "referencia_pago": gasto.referencia_pago or "",
+        "tipo_tasa_referencia": tipo_tasa_ref or "",
+        "tasa_referencia_aplicada": float(tasa_ref_aplicada or 0),
+        "tasa_usdt_dia": float(tasa_usdt or 0),
+        "equivalente_usdt": redondear_usd(usd_real),
         "monto_usd": redondear_usd(gasto.monto_usd),
+        "tiene_comprobante": False,
         "pago_egreso_id": pago.id,
+    }
+
+
+@enrutador.get("/nomina/adelantos")
+def listar_adelantos_personal(
+    _usuario: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, Any]]:
+    cxcs = (
+        bd.query(CuentaPorCobrar)
+        .options(joinedload(CuentaPorCobrar.cliente), joinedload(CuentaPorCobrar.sucursal))
+        .filter(
+            CuentaPorCobrar.tipo == "CLIENTE",
+            CuentaPorCobrar.observaciones.ilike("%ADELANTO%") | CuentaPorCobrar.observaciones.ilike("%PRÉSTAMO EMPLEADO%") | CuentaPorCobrar.observaciones.ilike("%PRESTAMO EMPLEADO%"),
+        )
+        .order_by(CuentaPorCobrar.id.desc())
+        .limit(200)
+        .all()
+    )
+    return [
+        {
+            "id": c.id,
+            "fecha": c.fecha_venta_original.isoformat() if c.fecha_venta_original else "",
+            "empleado": c.cliente.nombre if c.cliente else "Colaborador",
+            "sucursal": c.sucursal.nombre if c.sucursal else "General",
+            "moneda_entrega": c.moneda_entrega or "USD",
+            "monto_bs": float(c.monto_bs) if c.monto_bs is not None else None,
+            "tipo_tasa": c.tipo_tasa or "USD",
+            "tasa_aplicada": float(c.tasa_aplicada) if c.tasa_aplicada is not None else None,
+            "monto_usd": redondear_usd(c.monto_original_usd),
+            "saldo_pendiente_usd": redondear_usd(c.saldo_pendiente_usd),
+            "estado": c.estado,
+            "observaciones": c.observaciones or "",
+            "tiene_comprobante": bool(c.comprobante_imagen_b64),
+            "comprobante_mime": c.comprobante_mime or None,
+        }
+        for c in cxcs
+    ]
+
+
+@enrutador.post("/nomina/adelantos", status_code=status.HTTP_201_CREATED)
+def crear_adelanto_personal(
+    datos: AdelantoPersonalCrearEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Registra un adelanto de sueldo en BS (por defecto a tasa USDT del día) o USD, congelando monto_usd para nómina."""
+    inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_id).first()
+    if inst is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento financiero no encontrado.")
+    from app.utils.tesoreria import validar_instrumento_liquido
+    validar_instrumento_liquido(inst, "el pago de adelanto de personal")
+
+    nombre_emp = datos.empleado_nombre.strip()
+    if datos.empleado_usuario_id is not None:
+        u_emp = bd.query(Usuario).filter(Usuario.id == datos.empleado_usuario_id).first()
+        if u_emp is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Empleado no encontrado.")
+        nombre_emp = u_emp.nombre
+    if not nombre_emp:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Debe indicar el empleado beneficiario del adelanto.")
+
+    tercero = bd.query(Tercero).filter(func.lower(Tercero.nombre) == nombre_emp.lower()).first()
+    if tercero is None:
+        tercero = Tercero(nombre=nombre_emp, tipo="CLIENTE", rif_cedula="")
+        bd.add(tercero)
+        bd.flush()
+
+    fecha_op = datos.fecha or obtener_fecha_hoy()
+    tasa_reg = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= fecha_op)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
+    tasa_bcv = Decimal(str(tasa_reg.tasa_bcv)) if tasa_reg else Decimal("0")
+    tasa_bcv_eur = Decimal(str(tasa_reg.tasa_bcv_eur)) if tasa_reg and tasa_reg.tasa_bcv_eur else Decimal("0")
+    tasa_usdt = Decimal(str(tasa_reg.tasa_usdt)) if tasa_reg else Decimal("0")
+
+    mon = datos.moneda_entrega.upper()
+    if mon == "BS":
+        tipo_tasa = (datos.tipo_tasa or "USDT").upper()
+        if datos.tasa_aplicada is not None and datos.tasa_aplicada > 0:
+            tasa_ap = Decimal(str(datos.tasa_aplicada))
+        elif tipo_tasa == "BCV_USD":
+            tasa_ap = tasa_bcv
+        elif tipo_tasa == "BCV_EUR":
+            tasa_ap = tasa_bcv_eur
+        else:
+            tasa_ap = tasa_usdt
+        if tasa_ap <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"No hay tasa {tipo_tasa} disponible para calcular el adelanto en Bs.",
+            )
+        monto_bs = datos.monto_origen.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        monto_usd = (monto_bs / tasa_ap).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        eq_usdt = (monto_bs / tasa_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if tasa_usdt > 0 else monto_usd
+        ref_tasa_txt = f"Bs {float(monto_bs):,.2f} @ {tipo_tasa} {float(tasa_ap):,.4f}"
+    else:
+        tipo_tasa = mon
+        tasa_ap = Decimal("1.0000")
+        monto_bs = None
+        monto_usd = datos.monto_origen.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        eq_usdt = monto_usd
+        ref_tasa_txt = f"${float(monto_usd):,.2f} {mon}"
+
+    obs_completa = f"[ADELANTO SUELDO] {nombre_emp} · {ref_tasa_txt}"
+    if datos.observaciones.strip():
+        obs_completa += f" · {datos.observaciones.strip()}"
+
+    pago = Pago(
+        venta_id=None,
+        instrumento_id=inst.id,
+        fecha=fecha_op,
+        tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+        tipo_documento=TipoDocumentoPago.GASTO_OPERATIVO.value,
+        monto_moneda_origen=datos.monto_origen.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        moneda=mon,
+        tasa_bcv_dia=tasa_bcv,
+        tasa_usdt_dia=tasa_usdt,
+        usd_nominal=monto_usd,
+        usd_real=eq_usdt,
+        tipo_tasa_referencia=tipo_tasa,
+        tasa_referencia_aplicada=tasa_ap,
+        equivalente_usdt=eq_usdt,
+        referencia=datos.referencia_pago.strip() or f"ADEL-{fecha_op.strftime('%Y%m%d')}",
+        estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+        verificado_por_id=usuario_actual.id,
+        nota=obs_completa,
+    )
+    bd.add(pago)
+    bd.flush()
+
+    cxc = CuentaPorCobrar(
+        venta_id=None,
+        sucursal_id=datos.sucursal_id,
+        tipo="CLIENTE",
+        cliente_id=tercero.id,
+        nro_nota_anterior=f"ADEL-{pago.id}",
+        fecha_venta_original=fecha_op,
+        monto_original_usd=monto_usd,
+        saldo_pendiente_usd=monto_usd,
+        observaciones=obs_completa,
+        estado="PENDIENTE",
+        moneda_entrega=mon,
+        monto_bs=monto_bs,
+        tipo_tasa=tipo_tasa,
+        tasa_aplicada=tasa_ap,
+    )
+    bd.add(cxc)
+    bd.flush()
+
+    from app.servicios.contabilidad_service import registrar_asiento
+    lineas_ad = [
+        {"codigo_cuenta": "1.1.02", "debe_usd": monto_usd, "descripcion": f"Adelanto sueldo {nombre_emp} ({ref_tasa_txt})"},
+        {"codigo_cuenta": "1.1.01", "haber_usd": eq_usdt, "descripcion": f"Egreso adelanto desde {inst.nombre}"},
+    ]
+    diff_ad = (monto_usd - eq_usdt).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if diff_ad > Decimal("0.00"):
+        lineas_ad.append({"codigo_cuenta": "4.2.01", "haber_usd": diff_ad, "descripcion": f"Ganancia diferencial cambiario adelanto #{cxc.id}"})
+    elif diff_ad < Decimal("0.00"):
+        lineas_ad.append({"codigo_cuenta": "6.3.02", "debe_usd": abs(diff_ad), "descripcion": f"Pérdida diferencial cambiario adelanto #{cxc.id}"})
+
+    registrar_asiento(
+        bd,
+        fecha=fecha_op,
+        referencia=pago.referencia,
+        modulo_origen="NOMINA_ADELANTO",
+        entidad_id=cxc.id,
+        descripcion=f"Adelanto de sueldo {nombre_emp} · {ref_tasa_txt}",
+        lineas=lineas_ad,
+        creado_por_id=usuario_actual.id,
+    )
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "NOMINA",
+        "REGISTRAR_ADELANTO",
+        f"ADEL-{cxc.id}",
+        {},
+        {"empleado": nombre_emp, "moneda": mon, "monto_usd": float(monto_usd), "equivalente_usdt": float(eq_usdt)},
+    )
+    bd.commit()
+    return {
+        "id": cxc.id,
+        "pago_id": pago.id,
+        "empleado": nombre_emp,
+        "moneda_entrega": mon,
+        "monto_bs": float(monto_bs) if monto_bs is not None else None,
+        "tipo_tasa": tipo_tasa,
+        "tasa_aplicada": float(tasa_ap),
+        "monto_usd": redondear_usd(monto_usd),
+        "equivalente_usdt": redondear_usd(eq_usdt),
+        "tiene_comprobante": False,
     }
 
 

@@ -25,6 +25,7 @@ import {
 } from "@/components/ModalesCompensacionCxcCxp";
 import PanelEstadoCuentaTerceros from "@/components/PanelEstadoCuentaTerceros";
 import BotonReciboEgresoPdf from "@/components/BotonReciboEgresoPdf";
+import VisorComprobanteEgreso from "@/components/VisorComprobanteEgreso";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import {
@@ -945,6 +946,13 @@ export default function PaginaFinanzasPagos() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <VisorComprobanteEgreso
+                            tipo="COMPRA_CXP"
+                            id={cxp.id}
+                            tieneComprobante={false}
+                            alCambiar={() => void cargarDatos()}
+                            onError={setError}
+                          />
                           <BotonReciboEgresoPdf
                             tipo="COMPRA_CXP"
                             id={cxp.id}

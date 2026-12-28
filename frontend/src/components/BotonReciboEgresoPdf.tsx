@@ -8,6 +8,7 @@ export type TipoReciboEgreso =
   | "GASTO"
   | "COMPRA_CXP"
   | "NOMINA_PERSONAL"
+  | "ADELANTO"
   | "DEVOLUCION"
   | "CUENTA_CORRIENTE"
   | "PRESTAMO";

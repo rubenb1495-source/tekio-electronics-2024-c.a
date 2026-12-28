@@ -19,6 +19,7 @@ from app.rutas.tasas import obtener_fecha_hoy, obtener_ultimo_recargo
 
 URL_BCV_OFICIAL = "https://www.bcv.org.ve/"
 URL_DOLARAPI_VE = "https://ve.dolarapi.com/v1/dolares"
+URL_DOLARAPI_EUR_VE = "https://ve.dolarapi.com/v1/euros/oficial"
 HORAS_REFRESCO_AUTO = 4
 ALERTA_VERIFICAR_PROXIMO_HABIL = "Verificar tasa BCV del próximo día hábil"
 
@@ -299,6 +300,50 @@ def consultar_bcv_oficial_directo(timeout: float = 12.0) -> tuple[Decimal, date 
     return tasa_bcv, fecha_valor
 
 
+def consultar_bcv_euro_oficial(timeout: float = 8.0) -> Decimal | None:
+    """Consulta la tasa oficial EUR del BCV (bcv.org.ve #euro o fallback ve.dolarapi.com/v1/euros/oficial)."""
+    try:
+        req = urllib.request.Request(
+            URL_BCV_OFICIAL,
+            headers={
+                "Accept": "text/html,application/xhtml+xml",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+        except Exception:
+            ctx = ssl._create_unverified_context()
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+        m_eur = re.search(
+            r'id=["\']euro["\'].*?<strong[^>]*>\s*([0-9.,]+)\s*</strong>',
+            html,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if m_eur:
+            val = _a_decimal_4(m_eur.group(1).strip().replace(".", "").replace(",", "."))
+            if val > 0:
+                return val
+    except Exception:
+        pass
+    try:
+        req2 = urllib.request.Request(
+            URL_DOLARAPI_EUR_VE,
+            headers={"Accept": "application/json", "User-Agent": "TekioAdmin/1.0"},
+        )
+        with urllib.request.urlopen(req2, timeout=min(timeout, 5.0)) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(data, dict) and data.get("promedio"):
+            val = _a_decimal_4(data["promedio"])
+            if val > 0:
+                return val
+    except Exception:
+        pass
+    return None
+
+
 def consultar_fuente_bcv_con_fecha_valor(
     timeout: float = 12.0,
 ) -> tuple[Decimal, Decimal, str, date | None]:
@@ -538,6 +583,16 @@ def sincronizar_tasas_dia(
 
     assert tasa_bcv is not None and tasa_usdt is not None
 
+    tasa_bcv_eur: Decimal | None = None
+    try:
+        tasa_bcv_eur = consultar_bcv_euro_oficial(timeout=6.0)
+    except Exception:
+        tasa_bcv_eur = None
+    if tasa_bcv_eur is None and tasa is not None and tasa.tasa_bcv_eur is not None:
+        tasa_bcv_eur = tasa.tasa_bcv_eur
+    elif tasa_bcv_eur is None and tasa_anterior is not None and tasa_anterior.tasa_bcv_eur is not None:
+        tasa_bcv_eur = tasa_anterior.tasa_bcv_eur
+
     nota_sync = (
         f"Tasa BCV próximo día hábil ({fecha_valor_final.isoformat()})"
         if requiere_proximo_habil
@@ -550,6 +605,7 @@ def sincronizar_tasas_dia(
             fecha=hoy,
             fecha_valor_bcv=fecha_valor_final,
             tasa_bcv=tasa_bcv,
+            tasa_bcv_eur=tasa_bcv_eur,
             tasa_usdt=tasa_usdt,
             recargo_porcentaje=recargo_heredado if recargo_heredado is not None else Decimal("0"),
             origen=OrigenTasa.AUTOMATICO.value,
@@ -563,6 +619,8 @@ def sincronizar_tasas_dia(
     else:
         tasa.fecha_valor_bcv = fecha_valor_final
         tasa.tasa_bcv = tasa_bcv
+        if tasa_bcv_eur is not None:
+            tasa.tasa_bcv_eur = tasa_bcv_eur
         tasa.tasa_usdt = tasa_usdt
         tasa.fuente = fuente
         tasa.verificar_proximo_dia_habil = verificar_proximo

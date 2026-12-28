@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import PanelAdelantosMultimoneda from "@/components/PanelAdelantosMultimoneda";
 import ModalEditarDescripcion, {
   type ObjetivoEdicionDescripcion,
 } from "@/componentes/ModalEditarDescripcion";
@@ -661,7 +662,16 @@ export default function PaginaNominaLaboral() {
       )}
 
       {tabActiva === "DEUDAS" ? (
-        <div className="bg-white/90 backdrop-blur-md border border-neutral-200 rounded-2xl p-5 shadow-xs space-y-4">
+        <div className="space-y-5">
+          {esDireccionOAdmin && (
+            <PanelAdelantosMultimoneda
+              empleados={empleados.map((e) => ({
+                usuario_id: e.usuario_id,
+                nombre: e.usuario_nombre,
+              }))}
+            />
+          )}
+          <div className="bg-white/90 backdrop-blur-md border border-neutral-200 rounded-2xl p-5 shadow-xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-base font-black text-[#191818]">
@@ -776,6 +786,7 @@ export default function PaginaNominaLaboral() {
               </div>
             ))}
           </div>
+        </div>
         </div>
       ) : (
         <>

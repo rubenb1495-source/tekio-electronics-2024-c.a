@@ -550,6 +550,8 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     ("/api/finanzas/equipos-disponibles-compensacion", ("clientes", "compras_logistica")),
     ("/api/finanzas/cruzar-cxc-cxp", ("clientes", "compras_logistica")),
     ("/api/finanzas/compensaciones", ("clientes", "compras_logistica")),
+    ("/api/finanzas/estado-cuenta-terceros", ("clientes", "compras_logistica", "gastos")),
+    ("/api/egresos", ("gastos", "gestion_laboral", "compras_logistica", "prestamos", "tesoreria")),
     ("/api/admin/respaldo", "auditoria"),
     ("/api/admin/reset-apertura", "apertura_saldos"),
     ("/api/respaldo", "auditoria"),

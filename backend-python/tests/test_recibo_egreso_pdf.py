@@ -36,6 +36,7 @@ def test_tipos_egreso_soportados_completos():
         "GASTO",
         "COMPRA_CXP",
         "NOMINA_PERSONAL",
+        "ADELANTO",
         "DEVOLUCION",
         "CUENTA_CORRIENTE",
         "PRESTAMO",

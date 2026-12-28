@@ -172,6 +172,7 @@ def asegurar_columnas_compatibles() -> None:
             ("ultima_sincronizacion", f"{tipo_ts} NULL"),
             ("fecha_valor_bcv", "DATE"),
             ("verificar_proximo_dia_habil", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("tasa_bcv_eur", "NUMERIC(14, 4) NULL"),
         ]
         for nombre_col, ddl_col in nuevas_tasas:
             if nombre_col not in columnas_tasas:
@@ -215,6 +216,12 @@ def asegurar_columnas_compatibles() -> None:
             ("fecha_vencimiento", "DATE NULL"),
             ("neto_esperado_usd", "NUMERIC(14, 2) NULL"),
             ("observaciones", "TEXT NOT NULL DEFAULT ''"),
+            ("moneda_entrega", "VARCHAR(10) NULL"),
+            ("monto_bs", "NUMERIC(14, 2) NULL"),
+            ("tipo_tasa", "VARCHAR(20) NULL"),
+            ("tasa_aplicada", "NUMERIC(14, 4) NULL"),
+            ("comprobante_imagen_b64", "TEXT NULL"),
+            ("comprobante_mime", "VARCHAR(40) NULL"),
         ]
         for nombre_col, ddl_col in nuevas_cxc:
             if nombre_col not in columnas_cxc:
@@ -388,11 +395,32 @@ def asegurar_columnas_compatibles() -> None:
         for nombre_col, ddl_col in (
             ("referencia_pago", "VARCHAR(120) NULL"),
             ("subcategoria_servicio", "VARCHAR(120) NULL"),
+            ("tipo_tasa_referencia", "VARCHAR(20) NULL"),
+            ("tasa_referencia_aplicada", "NUMERIC(14, 4) NULL"),
+            ("tasa_usdt_dia", "NUMERIC(14, 4) NULL"),
+            ("equivalente_usdt", "NUMERIC(14, 2) NULL"),
+            ("comprobante_imagen_b64", "TEXT NULL"),
+            ("comprobante_mime", "VARCHAR(40) NULL"),
         ):
             if nombre_col not in columnas_go:
                 with motor.begin() as conexion:
                     conexion.execute(
                         text(f"ALTER TABLE gastos_operativos ADD COLUMN {nombre_col} {ddl_col}")
+                    )
+
+    if inspector.has_table("pagos"):
+        columnas_pg = {col["name"] for col in inspector.get_columns("pagos")}
+        for nombre_col, ddl_col in (
+            ("tipo_tasa_referencia", "VARCHAR(20) NULL"),
+            ("tasa_referencia_aplicada", "NUMERIC(14, 4) NULL"),
+            ("equivalente_usdt", "NUMERIC(14, 2) NULL"),
+            ("comprobante_imagen_b64", "TEXT NULL"),
+            ("comprobante_mime", "VARCHAR(40) NULL"),
+        ):
+            if nombre_col not in columnas_pg:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE pagos ADD COLUMN {nombre_col} {ddl_col}")
                     )
 
     if inspector.has_table("cierres_caja"):

@@ -76,6 +76,8 @@ export interface TasaHoy {
   permite_bolivares: boolean;
   alerta: string | null;
   tasa_bcv: number | null;
+  tasa_bcv_usd?: number | null;
+  tasa_bcv_eur?: number | null;
   tasa_usdt: number | null;
   recargo_porcentaje: number | null;
   porcentaje_recargo?: number | null;

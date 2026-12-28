@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -13,7 +14,7 @@ from app.core.empresa import DOMICILIO_FISCAL_CORTO, RAZON_SOCIAL, RIF
 from app.modelos import Usuario
 from app.modelos_admin_finanzas import GastoOperativo, NominaRecibo
 from app.modelos_contabilidad import Prestamo, PrestamoCuota, RepartoUtilidadDetalle
-from app.modelos_finanzas import Pago
+from app.modelos_finanzas import CuentaPorCobrar, Pago
 from app.modelos_logistica import Compra
 from app.modelos_operaciones import DevolucionGarantia, LiquidacionComision, MovimientoTesoreria
 from app.utils.recibo_prestamo_doc import (
@@ -28,6 +29,7 @@ TIPOS_EGRESO_VALIDOS = {
     "GASTO",
     "COMPRA_CXP",
     "NOMINA_PERSONAL",
+    "ADELANTO",
     "DEVOLUCION",
     "CUENTA_CORRIENTE",
     "PRESTAMO",
@@ -352,6 +354,15 @@ def construir_recibo_egreso_por_tipo(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gasto operativo no encontrado.")
         mon = (gasto.moneda or "USD").upper()
         monto_bs = gasto.monto_origen if mon == "BS" else None
+        tasa_ref = gasto.tasa_referencia_aplicada or gasto.tasa_bcv
+        eq_usdt = gasto.equivalente_usdt
+        pie_usdt = f"Costo Real USDT: {_fmt_usd(eq_usdt)} USDT" if eq_usdt is not None else ""
+        comp_bytes = None
+        if gasto.comprobante_imagen_b64 and (gasto.comprobante_mime or "image/jpeg") != "application/pdf":
+            try:
+                comp_bytes = base64.b64decode(gasto.comprobante_imagen_b64)
+            except Exception:
+                comp_bytes = None
         datos = {
             "nro_recibo": gasto.codigo or f"GAS-{gasto.id:04d}",
             "titulo_badge": "COMPROBANTE DE EGRESO · GASTO",
@@ -362,12 +373,14 @@ def construir_recibo_egreso_por_tipo(
             "moneda_pago": mon,
             "referencia": gasto.referencia_pago or gasto.factura_comprobante or "N/A",
             "sede_modulo": gasto.sucursal.nombre if gasto.sucursal else "Administración Central",
-            "estado_saldo_txt": "PAGADO",
+            "estado_saldo_txt": "PAGADO · Con soporte" if gasto.comprobante_imagen_b64 else "PAGADO",
             "conceptos": [(gasto.descripcion or f"Gasto operativo {gasto.categoria}", _d2(gasto.monto_usd))],
             "total_usd": _d2(gasto.monto_usd),
             "monto_bs": monto_bs,
-            "tasa_bcv": gasto.tasa_bcv,
+            "tasa_bcv": tasa_ref,
             "observaciones": f"Factura / Comprobante: {gasto.factura_comprobante}" if gasto.factura_comprobante else "",
+            "pie_extra": pie_usdt,
+            "comprobante_bytes": comp_bytes,
             "fecha_emision": emision,
             "elaborado_por": elaborado_por,
         }
@@ -451,7 +464,51 @@ def construir_recibo_egreso_por_tipo(
         }
         return generar_recibo_egreso_pdf(datos), f"Recibo_Egreso_CxP_Pago_{pago.id}.pdf"
 
-    # 4. NOMINA_PERSONAL (LiquidacionComision, NominaRecibo o GastoOperativo de personal)
+    # 4. ADELANTO (CuentaPorCobrar de adelanto personal con soporte de tasa y foto)
+    if tipo_norm == "ADELANTO":
+        cxc = (
+            bd.query(CuentaPorCobrar)
+            .options(joinedload(CuentaPorCobrar.cliente), joinedload(CuentaPorCobrar.sucursal))
+            .filter(CuentaPorCobrar.id == movimiento_id)
+            .first()
+        )
+        if cxc is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Adelanto de personal no encontrado.")
+        comp_bytes = None
+        if cxc.comprobante_imagen_b64 and (cxc.comprobante_mime or "image/jpeg") != "application/pdf":
+            try:
+                comp_bytes = base64.b64decode(cxc.comprobante_imagen_b64)
+            except Exception:
+                comp_bytes = None
+        mon = (cxc.moneda_entrega or "USD").upper()
+        ref_tasa = (
+            f"Bs {float(cxc.monto_bs):,.2f} @ {cxc.tipo_tasa or 'USDT'} {float(cxc.tasa_aplicada or 0):,.4f}"
+            if mon == "BS" and cxc.monto_bs is not None
+            else f"{_fmt_usd(cxc.monto_original_usd)} {mon}"
+        )
+        datos = {
+            "nro_recibo": cxc.nro_nota_anterior or f"ADEL-{cxc.id:04d}",
+            "titulo_badge": "COMPROBANTE DE EGRESO · ADELANTO",
+            "fecha_pago": cxc.fecha_venta_original.strftime("%d/%m/%Y") if cxc.fecha_venta_original else "",
+            "beneficiario": cxc.cliente.nombre if cxc.cliente else "Colaborador",
+            "documento_origen": f"Adelanto Nómina #{cxc.id}",
+            "inst_nombre": "Tesorería / Caja",
+            "moneda_pago": mon,
+            "referencia": ref_tasa,
+            "sede_modulo": cxc.sucursal.nombre if cxc.sucursal else "Administración Central",
+            "estado_saldo_txt": f"Saldo a descontar: {_fmt_usd(cxc.saldo_pendiente_usd)}",
+            "conceptos": [(f"Adelanto de Sueldo ({ref_tasa})", _d2(cxc.monto_original_usd))],
+            "total_usd": _d2(cxc.monto_original_usd),
+            "monto_bs": cxc.monto_bs if mon == "BS" else None,
+            "tasa_bcv": cxc.tasa_aplicada if mon == "BS" else None,
+            "observaciones": cxc.observaciones or "",
+            "comprobante_bytes": comp_bytes,
+            "fecha_emision": emision,
+            "elaborado_por": elaborado_por,
+        }
+        return generar_recibo_egreso_pdf(datos), f"Recibo_Egreso_Adelanto_{cxc.id}.pdf"
+
+    # 5. NOMINA_PERSONAL (LiquidacionComision, NominaRecibo o GastoOperativo de personal)
     if tipo_norm == "NOMINA_PERSONAL":
         liq = (
             bd.query(LiquidacionComision)
