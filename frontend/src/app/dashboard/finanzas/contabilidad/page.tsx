@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import BotonReciboEgresoPdf from "@/components/BotonReciboEgresoPdf";
 import ModalResumenEjecutivoPL from "@/components/ModalResumenEjecutivoPL";
 import PanelImportacionAdmin from "@/components/PanelImportacionAdmin";
 import { usePermisos } from "@/lib/permisos";
@@ -555,7 +556,7 @@ export default function PaginaContabilidadPyL() {
                   <th className="px-3 py-2">Proveedor / Factura</th>
                   <th className="px-3 py-2">Cuenta</th>
                   <th className="px-3 py-2 text-right">Monto USD</th>
-                  {esDireccion && <th className="px-3 py-2 text-right">Acciones</th>}
+                  <th className="px-3 py-2 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 tabular-nums">
@@ -588,28 +589,36 @@ export default function PaginaContabilidadPyL() {
                     <td className="px-3 py-2 text-right font-black text-red-700">
                       -{formatearUsd(g.monto_usd)}
                     </td>
-                    {esDireccion && (
-                      <td className="px-3 py-2 text-right">
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => abrirEditarGasto(g)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
-                            Editar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void eliminarGasto(g)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Eliminar
-                          </button>
-                        </div>
-                      </td>
-                    )}
+                    <td className="px-3 py-2 text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <BotonReciboEgresoPdf
+                          tipo="GASTO"
+                          id={g.id}
+                          nombreArchivo={`Recibo_Egreso_${g.codigo}.pdf`}
+                          onError={setError}
+                        />
+                        {esDireccion && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => abrirEditarGasto(g)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5 text-[#E85A28]" />
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void eliminarGasto(g)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Eliminar
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

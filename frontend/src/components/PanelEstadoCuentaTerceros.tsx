@@ -10,6 +10,7 @@ import {
   Search,
 } from "lucide-react";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import BotonReciboEgresoPdf from "@/components/BotonReciboEgresoPdf";
 
 interface TerceroResumenEstado {
   tercero_id: number;
@@ -354,9 +355,9 @@ export default function PanelEstadoCuentaTerceros() {
                           <td className="px-3.5 py-2.5 text-right font-bold tabular-nums align-top">
                             {formatearUsd(c.monto_usd)}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right align-top whitespace-nowrap">
+                          <td className="px-3.5 py-2.5 text-right align-top whitespace-nowrap space-y-1.5">
                             <span
-                              className={`px-2 py-0.5 rounded-full font-black tabular-nums ${
+                              className={`inline-block px-2 py-0.5 rounded-full font-black tabular-nums ${
                                 c.saldo_pendiente_usd > 0
                                   ? "bg-indigo-100 text-indigo-800"
                                   : "bg-emerald-100 text-emerald-800"
@@ -366,6 +367,14 @@ export default function PanelEstadoCuentaTerceros() {
                                 ? formatearUsd(c.saldo_pendiente_usd)
                                 : "$0.00 · SALDADA"}
                             </span>
+                            <div>
+                              <BotonReciboEgresoPdf
+                                tipo="COMPRA_CXP"
+                                id={c.id}
+                                nombreArchivo={`Recibo_Egreso_CxP_${c.numero_compra}.pdf`}
+                                onError={setError}
+                              />
+                            </div>
                           </td>
                         </tr>
                       ))}

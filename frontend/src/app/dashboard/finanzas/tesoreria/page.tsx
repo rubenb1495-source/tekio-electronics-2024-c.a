@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import BotonReciboEgresoPdf from "@/components/BotonReciboEgresoPdf";
 import ModalEditarDescripcion, {
   type ObjetivoEdicionDescripcion,
 } from "@/componentes/ModalEditarDescripcion";
@@ -1393,6 +1394,12 @@ export default function PaginaTesoreriaDivisas() {
                         </td>
                         <td className="px-3 py-2.5 text-right">
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <BotonReciboEgresoPdf
+                              tipo="CUENTA_CORRIENTE"
+                              id={m.id}
+                              nombreArchivo={`Recibo_Egreso_${m.codigo}.pdf`}
+                              onError={setError}
+                            />
                             <button
                               type="button"
                               onClick={() => void copiarWa(m)}

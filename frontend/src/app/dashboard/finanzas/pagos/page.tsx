@@ -24,6 +24,7 @@ import {
   type CxpObjetivo,
 } from "@/components/ModalesCompensacionCxcCxp";
 import PanelEstadoCuentaTerceros from "@/components/PanelEstadoCuentaTerceros";
+import BotonReciboEgresoPdf from "@/components/BotonReciboEgresoPdf";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import {
@@ -943,23 +944,31 @@ export default function PaginaFinanzasPagos() {
                         {formatearUsd(cxp.saldo_pendiente_usd)}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {(esDireccion || esAdmin) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCxpMercancia({
-                                id: cxp.id,
-                                numero_compra: cxp.numero_compra,
-                                proveedor: cxp.proveedor,
-                                saldo_pendiente_usd: Number(cxp.saldo_pendiente_usd),
-                              })
-                            }
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold cursor-pointer"
-                          >
-                            <PackageCheck className="w-3.5 h-3.5" />
-                            Abonar con Mercancía
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <BotonReciboEgresoPdf
+                            tipo="COMPRA_CXP"
+                            id={cxp.id}
+                            nombreArchivo={`Recibo_Egreso_CxP_${cxp.numero_compra}.pdf`}
+                            onError={setError}
+                          />
+                          {(esDireccion || esAdmin) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCxpMercancia({
+                                  id: cxp.id,
+                                  numero_compra: cxp.numero_compra,
+                                  proveedor: cxp.proveedor,
+                                  saldo_pendiente_usd: Number(cxp.saldo_pendiente_usd),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold cursor-pointer"
+                            >
+                              <PackageCheck className="w-3.5 h-3.5" />
+                              Abonar con Mercancía
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
