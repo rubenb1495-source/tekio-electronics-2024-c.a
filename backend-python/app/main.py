@@ -22,7 +22,7 @@ from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_tabulador as _modelos_tabulador  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_finanzas, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, compensaciones_cxc_cxp, componentes_danados, contabilidad_prestamos, cotizador_expansiones, direccion_tesoreria, egresos_recibo, finanzas, garantias, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, nomina_export, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, tabulador_precios, taller, tasas, usuarios, ventas
+from app.rutas import activos_fijos, admin_finanzas, almacen_control, apertura_01_12, auditoria_inventario, autenticacion, auth_creator, cashea_conciliacion, catalogo, compensaciones_cxc_cxp, componentes_danados, contabilidad_prestamos, cotizador_expansiones, direccion_tesoreria, egresos_recibo, finanzas, garantias, lider_ventas, liquidaciones_caja, logistica, nivelacion_01_12, nomina_export, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, respaldo, subalmacenes, tabulador_precios, taller, tasas, usuarios, ventas
 from app.semilla import ejecutar_semilla
 from app.semilla_finanzas import ejecutar_semilla_finanzas
 from app.servicios.contabilidad_service import asegurar_plan_cuentas
@@ -641,6 +641,7 @@ def asegurar_columnas_compatibles() -> None:
             ("especificaciones_verificadas", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("version_etiqueta", "INTEGER NOT NULL DEFAULT 1"),
             ("etiqueta_impresa_en", f"{tipo_ts_eq} NULL"),
+            ("sub_almacen", "VARCHAR(30) NULL"),
         ]
         for nombre_col, ddl_col in nuevas_eq_et:
             if nombre_col not in columnas_eq_et:
@@ -3824,3 +3825,5 @@ app.include_router(tabulador_precios.enrutador)
 app.include_router(nomina_export.enrutador)
 app.include_router(compensaciones_cxc_cxp.enrutador)
 app.include_router(egresos_recibo.enrutador)
+app.include_router(subalmacenes.enrutador)
+app.include_router(almacen_control.enrutador)

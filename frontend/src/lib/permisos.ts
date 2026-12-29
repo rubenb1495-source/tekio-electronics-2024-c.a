@@ -173,6 +173,9 @@ const RUTAS_A_PERMISO: ReadonlyArray<{ prefijo: string; clave: string }> = [
   // Taller y Servicio Técnico
   { prefijo: "/dashboard/taller/recepcion", clave: "taller_recepcion" },
   { prefijo: "/dashboard/taller/preparaciones", clave: "taller_preparaciones" },
+  { prefijo: "/dashboard/subalmacenes", clave: "taller_preparaciones" },
+  { prefijo: "/dashboard/control-almacen", clave: "taller_repuestos" },
+  { prefijo: "/dashboard/tabulador-componentes", clave: "ver_costos_margenes" },
   { prefijo: "/dashboard/taller/casos", clave: "taller_servicio" },
   { prefijo: "/dashboard/taller/repuestos", clave: "taller_repuestos" },
   { prefijo: "/dashboard/taller/mi-resumen", clave: "taller_resumen" },

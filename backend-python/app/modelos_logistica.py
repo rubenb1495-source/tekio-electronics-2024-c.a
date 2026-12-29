@@ -54,6 +54,14 @@ class EstadoGuia(str, Enum):
     RECIBIDA = "RECIBIDA"
 
 
+class SubAlmacenTaller(str, Enum):
+    COMPONENTES = "COMPONENTES"
+    PREPARACION = "PREPARACION"
+    PRODUCTO_TERMINADO = "PRODUCTO_TERMINADO"
+    INCIDENCIAS = "INCIDENCIAS"
+    CEMENTERIO = "CEMENTERIO"
+
+
 class EstadoEquipo(str, Enum):
     EN_TRANSITO = "EN_TRANSITO"
     EN_REVISION = "EN_REVISION"
@@ -242,6 +250,7 @@ class Equipo(Base):
     categoria: Mapped[str] = mapped_column(String(100), default="Laptop", nullable=False)
     ubicacion_id: Mapped[int] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=False)
     estado: Mapped[str] = mapped_column(String(25), default=EstadoEquipo.EN_TRANSITO.value, nullable=False, index=True)
+    sub_almacen: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     estado_previo_traslado: Mapped[str | None] = mapped_column(String(25), nullable=True)
     costo_compra_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     costo_flete_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
@@ -530,4 +539,126 @@ class ComponenteDanado(Base):
     equipo = relationship("Equipo")
     registrado_por = relationship("Usuario", foreign_keys=[registrado_por_id])
     actualizado_por = relationship("Usuario", foreign_keys=[actualizado_por_id])
+
+
+class TabuladorComponente(Base):
+    """Tabulador oficial de costeo de componentes extraídos/despiece (RAM, SSD, Cargador, Pantalla, Teclado, Batería)."""
+
+    __tablename__ = "tabulador_componentes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    sku: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
+    categoria: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    nombre: Mapped[str] = mapped_column(String(180), nullable=False)
+    origen_tipico: Mapped[str] = mapped_column(String(80), default="DESPIECE_RECEPCION", nullable=False)
+    costo_usd: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+
+
+class ConfigSubAlmacenes(Base):
+    """Parámetros globales de sub-almacenes de taller (ej. tope_max_despiece_pct = 0.70)."""
+
+    __tablename__ = "config_subalmacenes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    clave: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
+    valor_decimal: Mapped[Decimal] = mapped_column(Numeric(10, 4), nullable=False)
+    descripcion: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+
+
+class HistorialCostoEquipo(Base):
+    """Hoja de Vida Financiera del Serial: trazabilidad de costos y cambios de estado/sub-almacén."""
+
+    __tablename__ = "historial_costos_equipo"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    equipo_id: Mapped[int] = mapped_column(ForeignKey("equipos.id"), index=True, nullable=False)
+    fecha: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    evento: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    descripcion: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    sku_componente: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    cantidad: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    monto_delta_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    costo_resultante_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    sub_almacen_destino: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    referencia: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+
+    equipo = relationship("Equipo")
+    usuario = relationship("Usuario")
+
+
+class EstadoRequisicionComponente(str, Enum):
+    PENDIENTE_APROBACION = "PENDIENTE_APROBACION"
+    APROBADA_DESPACHADA = "APROBADA_DESPACHADA"
+    RECHAZADA = "RECHAZADA"
+    CERRADA = "CERRADA"
+
+
+class EstadoRequisicionItem(str, Enum):
+    SOLICITADO = "SOLICITADO"
+    INSTALADO = "INSTALADO"
+    DEVOLUCION_PENDIENTE = "DEVOLUCION_PENDIENTE"
+    DEVUELTO_SANO = "DEVUELTO_SANO"
+    REPORTADO_DANADO = "REPORTADO_DANADO"
+
+
+class RequisicionComponente(Base):
+    """Requisición de componentes atada a serial (técnico solicita -> almacén/admin aprueba y despacha -> devolución sobrantes)."""
+
+    __tablename__ = "requisiciones_componentes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    codigo: Mapped[str] = mapped_column(String(40), unique=True, index=True, nullable=False)
+    tecnico_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), index=True, nullable=False)
+    responsable_almacen_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), index=True, nullable=True)
+    estado: Mapped[str] = mapped_column(
+        String(30), default=EstadoRequisicionComponente.PENDIENTE_APROBACION.value, nullable=False, index=True
+    )
+    observaciones: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    motivo_rechazo: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    despachada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    tecnico = relationship("Usuario", foreign_keys=[tecnico_id])
+    responsable_almacen = relationship("Usuario", foreign_keys=[responsable_almacen_id])
+    items = relationship("RequisicionComponenteItem", back_populates="requisicion", cascade="all, delete-orphan")
+
+
+class RequisicionComponenteItem(Base):
+    """Ítem individual de una requisición casado a un equipo/serial específico."""
+
+    __tablename__ = "requisicion_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    requisicion_id: Mapped[int] = mapped_column(
+        ForeignKey("requisiciones_componentes.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    equipo_id: Mapped[int] = mapped_column(ForeignKey("equipos.id"), index=True, nullable=False)
+    serial: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
+    sku_componente: Mapped[str] = mapped_column(String(60), index=True, nullable=False)
+    cantidad: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    costo_unitario_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    estado_item: Mapped[str] = mapped_column(
+        String(30), default=EstadoRequisicionItem.SOLICITADO.value, nullable=False, index=True
+    )
+    motivo_resolucion: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    devolucion_solicitada_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    devolucion_confirmada_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    devolucion_confirmada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    requisicion = relationship("RequisicionComponente", back_populates="items")
+    equipo = relationship("Equipo")
 

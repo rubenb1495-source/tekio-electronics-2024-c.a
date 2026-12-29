@@ -30,6 +30,7 @@ import {
   Shield,
   ShoppingBag,
   ShoppingCart,
+  Sliders,
   Truck,
   Users,
   Wallet,
@@ -351,6 +352,24 @@ export default function DisenoDashboard({
           etiqueta: "Preparaciones",
           icono: <Wrench className="w-4 h-4 shrink-0" />,
           visible: tieneMod("taller_preparaciones", esTallerOAdmin),
+        },
+        {
+          href: "/dashboard/subalmacenes",
+          etiqueta: "Sub-Almacenes / Despiece",
+          icono: <Boxes className="w-4 h-4 shrink-0" />,
+          visible: tieneMod("taller_preparaciones", esTallerOAdmin),
+        },
+        {
+          href: "/dashboard/control-almacen",
+          etiqueta: "Control Almacén / Req.",
+          icono: <ClipboardList className="w-4 h-4 shrink-0" />,
+          visible: tieneMod("taller_repuestos", esTallerOAdmin),
+        },
+        {
+          href: "/dashboard/tabulador-componentes",
+          etiqueta: "Tabulador Componentes",
+          icono: <Sliders className="w-4 h-4 shrink-0" />,
+          visible: usuario.rol === "DIRECCION" || usuario.rol === "ADMINISTRACION",
         },
         {
           href: "/dashboard/taller/casos",
